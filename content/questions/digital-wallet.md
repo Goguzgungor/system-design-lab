@@ -55,17 +55,18 @@ Design the backend. I care most about the core money movement: how balances are 
 **Traffic**
 - 500 M movements/day ÷ 86,400 s ≈ 5,800/s average.
 - Daily peaks run ~3× average and shopping events add another 3–4×, so design for 60,000/s.
-- Mix: ~60% wallet-to-wallet and merchant payments, ~25% top-ups, ~15% withdrawals and refunds.
+- Mix: ~40% wallet-to-wallet transfers, ~20% merchant payments, ~25% top-ups, ~15% withdrawals and refunds.
 
 **Ledger writes**
-- An internal transfer is one ledger transaction: 2 entries (debit payer, credit payee), 2 balance updates, 1 transaction row, 1 idempotency row and 1 outbox row ≈ 7 row writes.
-- Peak: 60,000 × 7 = 420,000 row writes/s. A well-tuned PostgreSQL primary with synchronous replication sustains roughly 3,000–5,000 such multi-row transactions per second, so one database is short by an order of magnitude.
-- 60,000 / 4,000 = 15 shards at full load; with 2× headroom, 32 physical shards. The account keyspace is hashed into 4,096 logical partitions mapped onto those 32 shards, so partitions can move later without rehashing.
+- A single-shard movement is one local transaction: 2 entries, 2 balance updates, 1 transaction row, 1 idempotency row and 1 outbox row ≈ 7 row writes. A cross-shard transfer (see Deep Dives) is two such transactions plus a one-row status update, ≈ 13 row writes.
+- Peak: transfers are 40% of 60,000/s = 24,000/s, ~97% of them cross-shard: ≈ 23,000 × 3 ≈ 70,000 local transactions. Treat the other ≈ 37,000/s (top-ups, withdrawals, payments to merchants with per-shard slices) as one each. Total ≈ 107,000 local transactions/s and ≈ 560,000 row writes/s.
+- A well-tuned PostgreSQL primary with synchronous replication and group commit sustains roughly 5,000–8,000 such small transactions per second, so one database is short by more than an order of magnitude.
+- 107,000 / 6,500 ≈ 17 shards at full load; with about 2× headroom, 32 physical shards. The account keyspace is hashed into 4,096 logical partitions mapped onto those 32 shards, so partitions can move later without rehashing.
 
 **Storage**
-- 500 M movements × ~2 entries = 1 B ledger entries/day.
-- Entry row ≈ 120 bytes; with the primary key and the (account_id, created_at) index ≈ 250 bytes → 250 GB/day ≈ 90 TB/year.
-- Keep the last 13 months in the sharded ledger: ≈ 100 TB, ≈ 3 TB per shard. Older entries move to compressed columnar storage (~10× smaller): ≈ 9 TB/year, ≈ 90 TB for 10 years.
+- Cross-shard transfers write 4 entries (payer, two transit slices, payee), everything else 2: 195 M × 4 + 305 M × 2 ≈ 1.4 B ledger entries/day.
+- Entry row ≈ 120 bytes; with the primary key and the (account_id, created_at) index ≈ 250 bytes → 350 GB/day ≈ 128 TB/year.
+- Keep the last 13 months in the sharded ledger: ≈ 140 TB, ≈ 4.4 TB per shard. Older entries move to compressed columnar storage (~10× smaller): ≈ 13 TB/year, ≈ 130 TB for 10 years.
 - Transactions table: 500 M × ~300 bytes ≈ 150 GB/day.
 - Idempotency keys: 500 M × ~100 bytes = 50 GB/day; with 7-day retention ≈ 350 GB across all shards.
 
@@ -368,14 +369,14 @@ Driving step 2: the Transfer Service runs it inline right after step 1 (each ste
 
 ### Hot accounts
 
-Personal wallets are almost never hot. The hot accounts are system accounts (PSP clearing is touched by every card top-up: 25% of 60,000/s = 15,000/s), fee revenue, and large merchants during a flash sale (say 5,000 payments/s to one merchant). A single row updated under a row lock, a few milliseconds per transaction, tops out at a few hundred to about a thousand updates per second.
+Personal wallets are almost never hot. The hot accounts are system accounts (PSP clearing is touched by every card top-up: up to 25% of 60,000/s = 15,000/s), fee revenue, and large merchants during a flash sale (say 5,000 payments/s to one merchant). A single row updated under a row lock, a few milliseconds per transaction, tops out at a few hundred to about a thousand updates per second.
 
 Options:
 - **Split into sub-accounts:** the logical account becomes N buckets (for example 64), each a real ledger account, spread across shards; a posting picks a bucket by hashing the transaction id; the balance is the sum of buckets. Debits such as merchant payouts need a bucket with enough money, or a sweep that consolidates buckets first.
 - **Append-only credits with asynchronous rollup:** credits to merchant and system accounts need no funds check, so the posting only appends an entry; a background job folds new entries into the balance row every second. Inserts of new rows do not contend on one row.
 - **Micro-batching:** collect postings to the same account for 5–10 ms and apply them as one balance update. High throughput, but it adds latency and ties unrelated transactions' failures together.
 
-Reference: system accounts and large merchants get one slice per shard, and a posting always uses the slice on the user's shard, so top-ups, fees and merchant payments stay single-shard transactions. Those slices are credited append-only with a one-second rollup. A merchant payout first sweeps the slices into one payout account; debits hit balance rows synchronously while credits are folded in late, so the balance a payout sees can only be lower than the true balance, never higher, and a payout cannot overdraw. User wallets keep the synchronous conditional update.
+Reference: system accounts and large merchants get one slice per shard, and a posting always uses the slice on the user's shard, so top-ups, fees and merchant payments stay single-shard transactions. Those slices are credited append-only with a one-second rollup. Transit slices are hot too (each takes ~700 credits and ~700 debits per second at peak), and because they may go negative, both their debits and credits are append-only. A merchant payout first sweeps the slices into one payout account; debits hit balance rows synchronously while credits are folded in late, so the balance a payout sees can only be lower than the true balance, never higher, and a payout cannot overdraw. User wallets keep the synchronous conditional update.
 
 ### External money movement and reconciliation
 
@@ -403,7 +404,6 @@ Corrections are always new, balanced adjusting entries with a reason code and an
     providers, fees and in-flight money; entries are append-only, balances are derivable from
     entries, and corrections are new entries, never edits.
   weight: 3
-  signals: [sql-db, sharded-db]
 - id: atomic-no-overdraft
   title: Atomic balance check and debit that prevents double spend
   description: >

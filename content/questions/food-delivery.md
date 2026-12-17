@@ -127,7 +127,8 @@ orders            sharded Postgres, key order_id
 order_items       (order_id, line_no) -> item_id, name_snapshot, unit_price_snapshot,
                   qty, options_json
 order_events      (order_id, seq) -> from_status, to_status, actor, ts, payload
-deliveries        delivery_id -> order_ids[] (a batch), courier_id, status, version
+deliveries        delivery_id -> order_ids[] (a batch), courier_id, current_offer_id,
+                  status, version
 outbox            (id) -> topic, key, payload, created_at     same transaction as the change
 idempotency_keys  (customer_id, key) unique -> order_id
 
@@ -184,6 +185,9 @@ nodes:
   - id: search
     type: search-index
     label: "OpenSearch: stores + dishes"
+  - id: cache
+    type: cache
+    label: "Redis: cell feeds, menus, store status"
   - id: menu
     type: service
     label: Merchant & Menu Service
@@ -238,8 +242,14 @@ edges:
   - from: discovery
     to: eta
     label: cached ETA per store
+  - from: discovery
+    to: cache
+    label: feed per cell, store status
   - from: gateway
     to: menu
+  - from: menu
+    to: cache
+    label: menu by version
   - from: menu
     to: menudb
   - from: menudb
@@ -355,8 +365,9 @@ Worked example: confirmed at 18:00 with a predicted p50 prep of 16 min, so ready
 18:16. The best courier is 7 min from the store. Dispatch starts offering at
 18:16 − 7 − 1 (expected acceptance time) − 2 (buffer) = 18:06. The courier arrives at
 18:14, picks up at 18:17, drives 11 min and needs 3 min to park and hand off: delivered
-at 18:31. At checkout the customer saw "30–40 min": the p50 (32 min) and p85 (~39 min)
-of the predicted total, rounded outward. A late order hurts far more than a wide range.
+at 18:31. At checkout the customer saw "30–40 min": roughly the p10 and p90 of a
+right-skewed predicted total (p50 ≈ 32 min), so ~80% of orders land inside, matching the
+ETA target. A late order hurts far more than a wide range.
 
 **Prep-time model.** Merchant-entered prep times are biased, so a model predicts the
 distribution from the store's history by hour and weekday, order size and item types,
@@ -394,8 +405,8 @@ min-cost flow on that solves in tens of milliseconds, far inside the round.
 
 Offers have a 40 s expiry. The courier's status moves `idle → offered` with an atomic
 compare-and-set in Redis so no courier holds two live offers. An accept is recorded with
-`UPDATE deliveries SET courier_id=? WHERE delivery_id=? AND courier_id IS NULL`; a late
-accept after expiry fails cleanly. Declines and timeouts return the delivery to the next
+`UPDATE deliveries SET courier_id=? WHERE delivery_id=? AND courier_id IS NULL AND
+current_offer_id=?`; expiry clears the offer id, so a late accept fails cleanly. Declines and timeouts return the delivery to the next
 round with that courier excluded.
 
 ### Discovery, deliverability and menu freshness
@@ -495,6 +506,7 @@ and returns `409 Conflict` with the updated cart if anything changed since the q
 - **Greedy dispatch at confirmation time** instead of periodic optimization rounds. Valid for small markets or an MVP; simpler and lower latency to first offer, at the cost of courier idle time and fewer batches.
 - **Polygon queries at request time** (`geo_shape` in the search index, PostGIS) instead of precomputed cells. Better when zones change frequently (dynamic zones that shrink when couriers are scarce) or traffic is modest.
 - **Single Postgres primary with read replicas** instead of sharding. At ~3,600 writes/s it is workable for years; sharding by order id is driven by multi-terabyte growth, backup time and regional isolation. A distributed SQL database is equally valid.
+- **DynamoDB or Cassandra for orders**, with per-order conditional writes and the table's change stream in place of an outbox. Valid because each transition touches one order; secondary views (by customer, by store) become derived tables.
 - **Polling order status** every 10–15 s plus push notifications instead of WebSockets. Acceptable for status; live map movement looks worse and the request count is higher.
 
 ## Common Mistakes

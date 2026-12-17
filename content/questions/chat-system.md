@@ -20,7 +20,7 @@ Design the backend for this at the scale of a global consumer messaging product.
 
 - **How many users and how much traffic?** Plan for 500M daily active users, each sending about 40 messages a day. Around 30% of daily users are connected at the evening peak.
 - **How large can groups get?** Up to 1,024 members; the average group has about 10. Broadcast channels with millions of followers are out of scope.
-- **Do we keep message history on the server?** Yes, durably, so offline devices can catch up and a newly linked device can load recent history. Size the storage per year.
+- **Do we keep message history on the server?** Yes, durably, so offline devices can catch up and a newly linked device can load recent history.
 - **Which devices does a user have?** One phone plus up to four linked devices (desktop, web, tablet), each with its own connection, all showing the same conversations.
 - **What can a message contain?** Text, plus images, video, voice notes and documents up to 100 MB. Focus on text; treat an attachment as a reference to an uploaded file.
 - **Is the content end-to-end encrypted?** Assume yes, but the cryptographic protocol and key distribution are out of scope. The server stores and forwards opaque payloads it cannot read or search.
@@ -73,7 +73,7 @@ Design the backend for this at the scale of a global consumer messaging product.
 
 **Bandwidth**
 - Message ingress at peak: 700K × ~300 B framed ≈ 210 MB/s ≈ 1.7 Gbps; delivery egress ≈ 3.1M × 300 B ≈ 930 MB/s ≈ 7.5 Gbps.
-- Kafka ingests the same ~210 MB/s; 1,024 partitions average ~700 messages/s each, so each sequencer worker owns a few partitions.
+- Kafka ingests ~210 MB/s into `messages` and the same into `sequenced`; 1,024 partitions average ~700 messages/s each, so each sequencer worker owns a few partitions.
 - Media upload: 200 TB/day / 86,400 s ≈ 2.3 GB/s ≈ 19 Gbps on average; downloads multiply by recipients and are served by the CDN.
 
 **Memory**
@@ -113,19 +113,13 @@ POST   /v1/devices                             {platform, push_token, identity_k
 
 ## Data Model
 
-Messages and per-user indexes live in a wide-column store (Cassandra or ScyllaDB): millions of small writes per second, every read is "a range of one conversation by seq", linear scaling with multi-datacenter replication, and no cross-row transactions needed.
+Messages and per-user indexes live in a wide-column store (Cassandra or ScyllaDB): millions of small writes per second, reads are seq ranges of one conversation, multi-datacenter replication, and no cross-row transactions needed.
 
 ```text
 messages                      -- Cassandra
   PRIMARY KEY ((conversation_id, bucket), seq)    -- bucket = seq / 10,000 → ≤ ~2 MB partitions
   msg_id (64-bit, time-ordered), sender_id, sender_device_id, client_msg_id,
   type, payload (opaque ciphertext), media_ref, server_ts, flags (edited, deleted)
-
-message_dedupe                -- Cassandra, TTL 7 days
-  PRIMARY KEY ((conversation_id, client_msg_id)) -> seq, msg_id
-
-conversation_state            -- Cassandra, written in the same batch as the message
-  PRIMARY KEY (conversation_id) -> last_seq
 
 user_conversations            -- Cassandra, one partition per user (~200 rows)
   PRIMARY KEY ((user_id), conversation_id)
@@ -136,6 +130,8 @@ receipt_cursors               -- Cassandra
 ```
 
 The bucket is derived from seq, so a reader always knows which partition holds a range, and a busy group never grows one unbounded partition.
+
+Sequencer state (last_seq and the last 7 days of client_msg_ids per conversation) lives in each sequencer's local RocksDB store with a compacted Kafka changelog and a warm standby, so it commits atomically with the sequencer's output.
 
 Conversations and membership are low-volume, need transactional admin operations and constraints (member cap, admin roles), and go in a relational store (MySQL or Postgres) sharded by conversation_id:
 
@@ -151,16 +147,16 @@ Redis holds ephemeral state: `sess:{user_id}` → hash of device_id → (gateway
 
 ## High-Level Design
 
-**Connect.** Each device opens a TLS WebSocket through an L4 load balancer to a gateway, which authenticates the device and registers the session through the Presence / Session Service in Redis (user, device → gateway, epoch). Gateways only hold connections and route frames, so they rarely need redeploying.
+**Connect.** Each device opens a TLS WebSocket through an L4 load balancer to a gateway, which authenticates the device and registers the session through the Presence / Session Service in Redis (user, device → gateway, epoch). Gateways hold no business logic, so they rarely need redeploying.
 
 **Send (write path).**
 1. The device sends `SEND` with a client-generated `client_msg_id` and keeps it in a local outbox until acknowledged.
 2. The gateway forwards it over a gRPC stream to the Chat Service instance chosen by hash(conversation_id), which checks rate limits and size and appends to Kafka topic `messages`, keyed by conversation_id (`acks=all`, min in-sync replicas 2).
 3. When Kafka acknowledges, the gateway returns `ACK`: the message is durable and the sender sees one tick.
-4. Sequencer workers consume `messages`, one consumer per partition, so a conversation's messages pass through one worker in order. The worker drops duplicates by (conversation_id, client_msg_id), checks cached membership, assigns `seq = last_seq + 1` and a time-ordered msg_id, writes message, dedupe row and last_seq in one logged batch, and commits the offset after fan-out is done or handed off.
+4. Sequencer workers consume `messages`, one owner per partition, so a conversation's messages pass through one worker in order. The worker drops duplicates by client_msg_id, checks cached membership, assigns `seq = last_seq + 1` and a time-ordered msg_id, and appends the result to topic `sequenced`. Output, state changes and consumed offsets commit in one Kafka transaction every ~20–50 ms, which fences a stale owner.
 
 **Deliver.**
-5. For 1:1 chats and groups of up to 32 members, the worker upserts last_seq into each member's `user_conversations` row, looks up sessions in Redis, and pushes `MESSAGE` to the gateway holding each connected device, including the sender's other devices. Larger groups are handed to Group Fan-out Workers through a second Kafka topic, so one large group cannot stall its partition.
+5. Delivery workers consume `sequenced` (read-committed) and upsert the message row. For 1:1 chats and groups of up to 32 members, they upsert last_seq into each member's `user_conversations` row, look up sessions in Redis, and push `MESSAGE` to the gateway holding each connected device, including the sender's other devices, committing offsets afterwards. Larger groups are handed to Group Fan-out Workers through a task topic, so one large group cannot stall its partition.
 6. Recipients with no connected device get a job on the Push Service (APNs / FCM), collapsed per conversation.
 7. The device stores the message and replies `DELIVERED(up_to_seq)`; the Chat Service advances the receipt cursor and sends `RECEIPT` to the sender's devices. `READ` works the same way.
 
@@ -190,9 +186,16 @@ nodes:
     type: event-stream
     label: "Kafka: messages (key = conversation_id)"
   - id: sequencer
-    type: worker
+    type: stream-processor
     label: Sequencer Workers
-    note: dedupe, assign seq, persist
+    note: dedupe, assign seq, exactly-once
+  - id: seqlog
+    type: event-stream
+    label: "Kafka: sequenced (transactional)"
+  - id: delivery
+    type: worker
+    label: Delivery Workers
+    note: persist, index, push
   - id: fanout
     type: worker
     label: Group Fan-out Workers
@@ -239,22 +242,33 @@ edges:
     label: append, acks=all
   - from: kafka
     to: sequencer
-    label: one consumer per partition
+    label: one owner per partition
     style: dashed
   - from: sequencer
-    to: cassandra
-    label: message + last_seq
+    to: seqlog
+    label: seq + state + offsets, one tx
+    style: dashed
   - from: sequencer
     to: groupdb
     label: membership (cached)
-  - from: sequencer
+  - from: seqlog
+    to: delivery
+    label: read-committed
+    style: dashed
+  - from: delivery
+    to: cassandra
+    label: message + member last_seq
+  - from: delivery
+    to: groupdb
+    label: member lists (cached)
+  - from: delivery
     to: sessions
     label: where are devices
-  - from: sequencer
+  - from: delivery
     to: gateway
     label: deliver to online devices
     style: dashed
-  - from: sequencer
+  - from: delivery
     to: fanout
     label: large-group tasks
     style: dashed
@@ -264,7 +278,7 @@ edges:
   - from: fanout
     to: gateway
     style: dashed
-  - from: sequencer
+  - from: delivery
     to: push
     label: offline recipients
     style: dashed
@@ -313,11 +327,11 @@ edges:
 
 200M connections are spread over ~1,500 gateways, and a recipient may be on any of them, on several devices, or nowhere.
 
-- **Session registry plus direct RPC (reference).** Redis maps user → device → (gateway, epoch); delivery is one lookup and one RPC. ~2M lookups/s at peak is a sharding problem, not a design problem. Stale entries after a crash are cleaned up by the epoch and a 90 s TTL, and a failed delivery RPC falls back to a push notification.
+- **Session registry plus direct RPC (reference).** Redis maps user → device → (gateway, epoch); delivery is one lookup and one RPC. Stale entries after a crash are cleaned up by the epoch and a 90 s TTL, and a failed delivery RPC falls back to a push notification.
 - **Pub/sub per user.** Gateways subscribe to `user:{id}` for their connected users and senders publish blindly. No lookup, but the broker is fire-and-forget and must track ~200M live subscriptions.
 - **Deterministic placement.** Each user connects to gateway hash(user_id), so no registry is needed, but every fleet change forces reconnects and the load balancer must understand users.
 
-The registry wins because failures degrade safely: socket delivery is only an optimisation, and the durable copy plus sync guarantee arrival anyway.
+The registry wins because failures degrade safely: socket delivery is an optimisation, and storage plus sync guarantee arrival.
 
 Gateways are the fragile, stateful part. Deploys drain hosts over several minutes with jittered reconnects. When a zone fails, ~60M devices reconnect at once; jittered exponential backoff (1–60 s), connection-rate limits at the load balancer and a delta-only sync keep the storm survivable. App-level pings every 30–60 s keep NAT mappings alive.
 
@@ -325,17 +339,20 @@ Gateways are the fragile, stateful part. Deploys drain hosts over several minute
 
 Timestamps cannot order a conversation: device clocks are wrong, server clocks skew, and two group members can send in the same millisecond. The system needs one dense sequence per conversation.
 
-- **Single writer through a partitioned log (reference).** Kafka keyed by conversation_id puts a conversation on one partition, and its single consumer assigns seq from an in-memory counter. No locks; one worker handles thousands of messages per second per conversation, far above human typing speed.
-- **Atomic counter in a store.** Redis `INCR` or a conditional database update per message: an extra round trip, numbers reissued after a Redis failover unless it persists synchronously, and four round trips for a Cassandra lightweight transaction.
+- **Single writer through a partitioned log (reference).** Kafka keyed by conversation_id puts a conversation on one partition, and its owner assigns seq from local state. No locks or per-message round trips, and one worker handles thousands of messages per second per conversation.
+- **Atomic counter in a store.** Redis `INCR` or a conditional database update per message: an extra round trip, and numbers reissued after a Redis failover unless it persists synchronously.
 - **Time-ordered global ids (Snowflake-style).** No coordination, but ids are not dense, so a client cannot detect a missed message, and cross-sender order depends on clock sync.
+
+**Fencing the single writer.** A consumer group guarantees one owner per partition only in the coordinator's view. A worker frozen in a long GC pause is replaced, then wakes and carries on. Writing straight to Cassandra, it could store X as seq 101 after its successor read last_seq = 100 and stored Y as 101, silently overwriting an acknowledged message. A lease check before each write cannot close the gap, since the pause can fall between check and write; the system written to must reject the stale owner.
+
+- **Compare-and-set per message** (`IF last_seq = 100`): simple and correct, but a Paxos round per message.
+- **Kafka transactions (reference).** Output, state changelog and offsets commit atomically, checked against the consumer-group generation. The stale owner's commit is rejected and its transaction aborted, so read-committed consumers never see its seqs, and the successor restores state from the changelog. The cost is one more hop and tens of milliseconds of commit interval.
 
 Dense sequences give gap detection: a device holding seq 41 that receives 43 waits about a second for 42, then fetches it. Delivery therefore need not be ordered, so fan-out can run in parallel. One sender's order is preserved because the gateway forwards a connection's frames in order to the Chat Service instance for that conversation, whose idempotent Kafka producer keeps partition order.
 
-Idempotency spans the path. The client retries an unacknowledged message with the same `client_msg_id`, possibly hours later and after syncing; the sequencer finds the dedupe row and drops the copy, and the client matches the sequenced original by `client_msg_id`. A worker that crashes before committing its offset is replaced by one that replays the tail; dedupe hits are not re-sequenced, but their idempotent fan-out is repeated, so nothing stays half-delivered. Device pushes are at-least-once, and devices drop seqs they already store. "Sent" means durable in Kafka, "delivered" means persisted on the device, and every failure in between is repaired by replay or sync.
+Idempotency spans the path. The client retries an unacknowledged message with the same `client_msg_id`; the sequencer finds it in its state and drops the copy, and the client matches the sequenced original by `client_msg_id`. A delivery worker that crashes before committing its offset is replaced by one that replays the tail of `sequenced`, rewriting identical rows and repeating idempotent pushes, so nothing stays half-delivered. Devices drop seqs they already store. "Sent" means durable in Kafka, "delivered" means persisted on the device, and every failure in between is repaired by replay or sync.
 
 ### Offline delivery, sync and multi-device
-
-Correctness depends on the path for devices that were not connected.
 
 - **Per-device inbox queue.** Fan-out writes a copy into each device's pending queue and deletes it on acknowledgement. Reconnect is trivial, but constant deletes build up tombstones in an LSM store, writes multiply by device count, and a new device gets no history.
 - **Per-user inbox with a per-user sequence.** Each device keeps one cursor and syncs with one range query, but this needs a second serialization point keyed by user and N full appends per group message.
@@ -349,15 +366,15 @@ Each device is just another endpoint: the sender's other devices receive the seq
 
 A group message is stored once, but each member needs an index upsert and each connected device a push: up to 1,024 upserts and ~1,500 pushes for the largest groups.
 
-- **Inline fan-out** in the sequencer is fastest for small groups but stalls every other conversation on that Kafka partition while a large group is processed.
-- **Chunked asynchronous fan-out (reference above 32 members).** The sequencer persists the message, then emits tasks of ~200 members each to a Kafka topic for Group Fan-out Workers. Chunks may finish out of order; clients order by seq.
+- **Inline fan-out** in the delivery worker is fastest for small groups but stalls every other conversation on that Kafka partition while a large group is processed.
+- **Chunked asynchronous fan-out (reference above 32 members).** The delivery worker persists the message, then emits tasks of ~200 members each to a Kafka topic for Group Fan-out Workers. Chunks may finish out of order; clients order by seq.
 - **Fan-out on read.** Devices pull the group's last_seq instead of receiving index writes. Right for channels with 100K+ followers, unnecessary at a 1,024 cap where write amplification is bounded.
 
-Membership must change at a precise point in the stream. An add or remove is written to the members table and appended as a system event to the group's Kafka partition, so the sequencer switches member lists at an exact seq: a removed member receives nothing after it, and a new member's `joined_seq` clamps history reads. With end-to-end encryption, sender keys let one ciphertext serve all members.
+Membership must change at a precise point in the stream. An add or remove is written to the members table and appended as a system event to the group's Kafka partition, so it gets a seq and delivery switches member lists at exactly that point: a removed member receives nothing after it, and a new member's `joined_seq` clamps history reads. With end-to-end encryption, sender keys let one ciphertext serve all members.
 
 ### Receipts, presence and typing at scale
 
-**Receipts as cursors.** Delivery and reading are monotonic within a conversation, so one high-water mark per (conversation, member) encodes every message's status. A row per message per recipient would be ~2.6 × 2 states × 20B ≈ 100B rows/day. In 1:1 chats a cursor change is forwarded to the sender's devices. In groups, "delivered to all" for message s means the minimum delivered_seq across members is at least s; the receipt handler keeps a Redis sorted set per active group (member → cursor) and notifies the sender when the minimum advances. "Message info" reads the `receipt_cursors` partition on demand. Cursors must never go backwards when two devices report out of order; writing with the seq as the cell's write timestamp makes last-write-wins keep the highest value.
+**Receipts as cursors.** Delivery and reading are monotonic within a conversation, so one high-water mark per (conversation, member) encodes every message's status. A row per message per recipient would be ~2.6 × 2 states × 20B ≈ 100B rows/day. In 1:1 chats a cursor change is forwarded to the sender's devices. In groups, "delivered to all" for message s means the minimum delivered_seq across members is at least s; the receipt handler keeps a Redis sorted set per active group (member → cursor) and notifies the sender when the minimum advances. Cursors must never go backwards when two devices report out of order; writing with the seq as the cell's write timestamp makes last-write-wins keep the highest value.
 
 **Presence.** Connection state at the gateways plus heartbeats every 30 s with a 90 s TTL. Broadcasting every online/offline flip to all contacts would cost 500M users × ~20 flips/day × ~200 contacts ≈ 2T events/day (~23M/s) for a cosmetic feature. Instead, clients subscribe only to contacts whose chat is on screen, and going offline is debounced by 10–20 s because mobile connections drop constantly. "Last seen" is written on disconnect and filtered by privacy settings on read.
 
@@ -378,8 +395,9 @@ Membership must change at a precise point in the stream. An add or remove is wri
   title: Consistent per-conversation order with gap detection
   description: >
     A single writer (partitioned log, owner service or atomic counter) assigns a dense
-    sequence per conversation instead of relying on timestamps, so all devices agree on
-    order and can detect and fetch missing messages.
+    sequence per conversation instead of relying on timestamps, and a stale owner is fenced
+    (transactional commit or conditional write) so no number is issued twice; all devices
+    agree on order and can detect and fetch missing messages.
   weight: 3
   signals: [event-stream, id-generator]
 - id: durable-idempotent-send
@@ -441,17 +459,18 @@ Membership must change at a precise point in the stream. An add or remove is wri
 
 ## Trade-offs and Alternatives
 
-- **Store-and-forward without server-side history.** The server deletes a message once every recipient device has acknowledged it; history lives on devices and in user-controlled encrypted backups, and new devices get it by device-to-device transfer. Orders of magnitude less storage; suits strict privacy goals.
-- **Per-user inbox with a per-user sequence.** One cursor per device and the simplest client logic, at the cost of N appends per group message and a second serialization point keyed by user.
-- **Conversation-owner service instead of Kafka.** Conversations are assigned to instances by consistent hashing with leases from a coordination service, and the owner assigns seq in memory. One hop less, but custom failover, fencing and replay logic.
-- **Actor-per-session runtimes (Erlang/BEAM, Akka).** Each connection is a lightweight process and the runtime routes between nodes, replacing the explicit registry; very efficient for teams with that expertise.
+- **Store-and-forward without server-side history.** The server deletes a message once every recipient device has acknowledged it; history lives on devices and encrypted user backups, and new devices get it by device-to-device transfer. Far less storage; suits strict privacy goals.
+- **Per-user inbox with a per-user sequence.** Simplest client sync (one cursor per device), at the cost of N appends per group message and a second serialization point.
+- **Conditional writes instead of Kafka transactions.** Each seq is claimed with a compare-and-set on the conversation's last_seq: one hop fewer, at a Paxos round per message; cheap on stores with native conditional writes (DynamoDB, Spanner-style).
+- **Conversation-owner service instead of Kafka.** Instances own conversations through leases from a coordination service and assign seq in memory: fewer hops, but custom failover, fencing and replay logic.
+- **Actor-per-session runtimes (Erlang/BEAM, Akka).** Each connection is a lightweight process and the runtime routes between nodes, replacing the explicit registry.
 - **Pub/sub routing.** Gateways subscribe to per-user topics on Redis sharded pub/sub or NATS instead of registry plus RPC.
-- **Other stores.** HBase, Bigtable, DynamoDB or ScyllaDB fit equally well; a relational store sharded by conversation_id (for example MySQL with Vitess) also works, with more manual sharding.
+- **Other stores.** HBase, Bigtable or DynamoDB fit equally well, as does MySQL sharded by conversation_id (for example with Vitess).
 - **Other transports.** MQTT instead of WebSocket on mobile; long polling or server-sent events as a fallback where WebSockets are blocked.
 
 ## Common Mistakes
 
-- Ordering by client or server timestamp, which breaks under clock skew and cannot detect a missing message.
+- Ordering by client or server timestamp, which breaks under clock skew and cannot detect a missing message; or trusting a consumer group or lease alone to keep one sequencer per conversation.
 - Polling over HTTP at this scale instead of holding persistent connections.
 - Acknowledging "sent" before the message is durable, or relying on the socket push with no store and sync behind it.
 - Storing a receipt row per message per recipient instead of per-member cursors.
@@ -464,8 +483,6 @@ Membership must change at a precise point in the stream. An add or remove is wri
 
 - **How would you run this across multiple regions?** Devices connect to the nearest region. Each conversation has a home region where its sequencer runs; other regions forward sends there (~100 ms extra for remote members). Messages replicate asynchronously to other regions for local sync reads; failover moves conversation homes once replication catches up.
 - **How do you support editing and "delete for everyone"?** As new sequenced events referencing the target seq, applied by every device; the server tombstones the stored payload and enforces a time limit.
-- **A sequencer worker stalls in a long GC pause and its partition is reassigned. What can go wrong?** Both workers might assign the same seq to different messages, overwriting one. Fence the old owner: make the message insert conditional on the seq slot being empty, or have workers stop writing as soon as their partition lease is older than a safe bound, shorter than the rebalance timeout.
-- **How does end-to-end encryption change the design?** Each device has its own key pair, so a 1:1 message is encrypted separately for every recipient device and every other sender device; the server stores small per-device envelopes, raising text storage by ~1.5–3×. Groups use sender keys. A key service publishes identity and pre-keys. Server-side search and notification previews disappear.
-- **How would you add message search?** With end-to-end encryption, index on the device. Without it, stream new messages through change data capture into a search index partitioned by user, applying membership filters at query time.
-- **What happens when a gateway host crashes?** Its connections drop and its registry entries expire or are overwritten by newer epochs. In-flight deliveries to it fail and fall back to push. Clients reconnect elsewhere with jitter and sync; nothing is lost because storage is the source of truth.
+- **How do you fight spam when the server cannot read messages?** Rely on metadata: rate limits for new accounts and messages to non-contacts, number and device reputation, and forwarding limits on viral content; a user's report uploads the reported messages from their device.
+- **How does end-to-end encryption change the design?** Each device has its own keys, so a 1:1 message is encrypted separately per recipient device and per other sender device, raising text storage ~1.5–3×. A key service publishes identity and pre-keys. Server-side search and notification previews disappear.
 - **How would you support channels with millions of followers?** Switch to fan-out on read: followers' devices pull the channel log, recent pages are cached at the edge, notifications are sampled or batched, and per-follower receipts become aggregate view counters.

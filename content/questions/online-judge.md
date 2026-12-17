@@ -134,7 +134,8 @@ read-heavy):
 lookup by id goes straight to its shard. Columns: `user_id`, `problem_id`,
 `contest_id`, `language`, `source`, `status` (PENDING, JUDGING, DONE), `verdict`,
 `runtime_ms`, `memory_kb`, `passed`, `total`, `failed_test`, `test_version`,
-`created_at`, `judged_at`. Index `(user_id, problem_id, created_at DESC)`. A
+`idempotency_key`, `created_at`, `judged_at`. Index `(user_id, problem_id, created_at
+DESC)`; unique `(user_id, idempotency_key)`. A
 `user_problem_status` table holds solved / attempted flags for the problem list.
 
 **Object storage:** `tests/{problem_id}/v{n}/` with input files, expected outputs and a
@@ -149,9 +150,12 @@ set per contest, `lb:{contest_id}`.
 Problem Service and its Postgres. Nothing on this path touches judging.
 
 **Submit path.** The Submission Service assigns the submission id, records the server
-receive time (the contest timestamp), inserts the row as PENDING on the user's shard,
-writes `status:{id}` to Redis, and publishes a JudgeJob to the judge queue for its
-class: contest, submit or run. It returns 202. Runs skip the database row.
+receive time (the contest timestamp), and in one transaction on the user's shard inserts
+the row as PENDING plus an outbox row. It writes `status:{id}` to Redis and returns 202.
+A relay publishes the outbox row as a JudgeJob to the queue for its class (contest,
+submit or run) within about 100 ms, so an acknowledged submission is never stranded by a
+crash between the insert and the publish. Runs skip the database and are enqueued
+directly.
 
 **Judging.** Judge hosts pull jobs by priority. A host runs one microVM per physical
 core, restored from a snapshot that already contains every language toolchain. For a
@@ -164,8 +168,9 @@ job the agent:
 5. Reports the result to the Submission Service and discards the VM; a fresh one is restored from the snapshot.
 
 **Result path.** The Submission Service writes the verdict with a conditional update
-(only if not already DONE for this judge attempt), updates Redis, and publishes a
-verdict event to Kafka. Clients see the verdict on their next poll.
+(only if not already DONE for this judge attempt) and an outbox row in the same
+transaction, then updates Redis; a relay publishes the outbox row to Kafka, so the
+leaderboard never misses a verdict. Clients see the verdict on their next poll.
 
 **Contest path.** The Contest Service consumes verdict events for contest
 submissions, records the attempt, recomputes the affected (user, problem) cell and the
@@ -243,7 +248,7 @@ edges:
     label: insert PENDING
   - from: subs
     to: queue
-    label: enqueue JudgeJob
+    label: JudgeJob (outbox relay)
     style: dashed
   - from: queue
     to: judges
@@ -260,7 +265,7 @@ edges:
     label: status for polling
   - from: subs
     to: kafka
-    label: verdict events
+    label: verdict events (outbox)
     style: dashed
   - from: kafka
     to: contest
@@ -278,6 +283,10 @@ edges:
   - from: queue
     to: metrics
     label: queue age
+    style: dashed
+  - from: metrics
+    to: judges
+    label: scale fleet
     style: dashed
 ```
 
@@ -395,7 +404,7 @@ usually do not count.
   transaction, then sets the user's member in `lb:{contest_id}` to
   `solved × 10^7 − penalty_seconds`, which a double stores exactly. Rank is
   `ZCOUNT` of strictly higher scores plus one, so tied users share a rank.
-  `ZREVRANGE` serves pages in O(log n + page size).
+  `ZRANGE ... REV` serves pages in O(log n + page size).
 
 The sorted set wins because it also answers "what is my rank" for 100k users at
 3.3k reads/s, and it stays fresh within seconds. It is a cache: it can be rebuilt from
@@ -482,8 +491,9 @@ the queue drains.
 - **Push instead of polling** (WebSocket or server-sent events). Lower verdict latency
   and fewer requests; needs connection-holding servers and a routing layer. Polling is
   simpler because verdicts take seconds and only pending users poll.
-- **Kafka as the judge queue.** Works with many partitions and short jobs; a slow
-  submission blocks its partition, so a queue with per-message acknowledgment and
+- **Kafka as the judge queue.** Works with many partitions and short jobs; with classic
+  consumer groups a slow submission blocks its partition (share groups add per-message
+  acknowledgment but not priorities), so a queue with per-message acknowledgment and
   priorities fits better.
 - **Single Postgres with time-partitioned tables** instead of sharding submissions:
   entirely adequate for years at this write rate, with old partitions archived.
@@ -532,6 +542,7 @@ the queue drains.
   runs more aggressively, and shard the leaderboard reads by caching page snapshots at
   the CDN for a few seconds while own-rank lookups stay on Redis replicas.
 - **What changes for languages with heavy compilation?** Compile limits rise, and a
-  host-local cache of compiled artifacts keyed by hash of (language, compiler version,
-  source) lets a Submit after a Run of the same code skip compilation; routing both to
-  the same host by that hash makes the cache effective.
+  host-local cache of compiled artifacts keyed by hash of (user, language, compiler
+  version, source) lets a Submit after a Run of the same code skip compilation; the user
+  in the key keeps an artifact built from one user's code from ever running for another.
+  Routing both jobs to the same host by that hash makes the cache effective.

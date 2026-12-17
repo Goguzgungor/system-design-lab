@@ -50,7 +50,7 @@ should not sit empty.
 - **Idempotency:** a retried or double-submitted booking never creates two reservations or two charges.
 - **Availability:** 99.95% for booking; 99.9% for search, which may degrade rather than fail.
 - **Latency:** search p99 under 500 ms; hotel offers p99 under 300 ms; reservation p99 under 1 s, excluding the payment provider.
-- **Freshness:** availability in search may lag the truth by a few seconds. The booking itself always checks the source of truth.
+- **Freshness:** availability in search may lag the truth by up to about 30 seconds (projection lag plus a short result cache). The booking itself always checks the source of truth.
 - **Durability:** confirmed reservations are never lost (RPO 0 within a region, RTO under 5 minutes).
 - **Scale:** 1 million rooms, a two-year booking horizon, about 30 reservations/s and 27,000 searches/s at peak.
 
@@ -80,7 +80,7 @@ should not sit empty.
 **Cache and bandwidth**
 
 - Search projection: one entry per room type per night holding remaining rooms and the lowest nightly price, about 16 bytes packed. 36.5 million × 16 bytes ≈ 600 MB, roughly 1.5 GB with Redis overhead.
-- Search responses are about 10 KB compressed (20 hotels). 27,000/s × 10 KB ≈ 270 MB/s, about 2.2 Gbps at peak. Hotel photos are static assets and are not counted here.
+- Search responses are about 10 KB compressed (20 hotels). 27,000/s × 10 KB ≈ 270 MB/s, about 2.2 Gbps at peak.
 
 ## API Design
 
@@ -103,6 +103,7 @@ POST /v1/reservations
   -> 409 SOLD_OUT, 410 QUOTE_EXPIRED, 422 if the same id arrives with a different body
 
 GET  /v1/reservations/{reservationId}
+GET  /v1/me/reservations?cursor=...
 POST /v1/reservations/{reservationId}/cancel      idempotent; returns refund amount
 
 PUT /v1/admin/hotels/{hotelId}/room-types/{roomTypeId}/inventory
@@ -132,6 +133,9 @@ room_type_inventory(
 
 rate(hotel_id, room_type_id, rate_plan_id, stay_date, price_minor, currency)
   PK (hotel_id, room_type_id, rate_plan_id, stay_date)
+
+quote(quote_id PK, reservation_id, hotel_id, room_type_id, rate_plan_id,
+      check_in, check_out, rooms, price_snapshot jsonb, expires_at)
 
 reservation(
   reservation_id PK,                        -- issued with the quote; idempotency key
@@ -171,8 +175,8 @@ authorizes or charges the card with the payment provider, using the reservation 
 the provider's idempotency key, and moves the reservation to `CONFIRMED`. A Hold Expiry
 Sweeper releases reservations stuck in `PENDING_PAYMENT` past their 15-minute hold.
 
-**Asynchronous path.** Debezium reads the write-ahead log (outbox, inventory and hotel
-tables) and publishes to Kafka. The Search Projector updates the Redis availability
+**Asynchronous path.** Debezium reads the write-ahead log (outbox, inventory, rate and
+hotel tables) and publishes to Kafka. The Search Projector updates the Redis availability
 projection within a second or two and re-indexes hotel attributes in Elasticsearch when
 staff change them. The notification service sends confirmations. Postgres streams to replicas in other availability zones;
 one synchronous standby gives RPO 0.
@@ -219,7 +223,7 @@ nodes:
     label: Hold Expiry Sweeper
   - id: cdc
     type: cdc
-    label: Debezium (outbox, inventory)
+    label: Debezium (outbox, inventory, rates)
   - id: kafka
     type: event-stream
     label: "Kafka: reservation-events"
@@ -356,9 +360,9 @@ update and no application-side read. All nights succeed or the transaction rolls
 so a sold-out Thursday cannot leave a partial Monday–Wednesday booking behind.
 
 **The reference picks the conditional update.** It needs one round trip and keeps the
-invariant in the database. Night rows are locked in a consistent date order (the
-primary-key range scan does this); a rare deadlock is detected by the database and
-retried. A transaction holds a hot row for about 2–5 ms including
+invariant in the database. Night rows are usually locked in date order by the
+primary-key range scan, but the planner does not guarantee it, so a rare deadlock is
+detected by the database and retried. A transaction holds a hot row for about 2–5 ms including
 the synchronous commit, so one room-type-night absorbs 200–500 bookings per second,
 while a hotel has at most a few hundred rooms of a type to sell. Contention is bounded by
 the inventory itself, which is why hotels do not need the queueing machinery of ticket
@@ -393,8 +397,9 @@ charged later from the stored token, because authorizations expire within days.
 SKIP LOCKED LIMIT 500`. In the same transaction it marks those reservations `EXPIRED`
 and subtracts their rooms from `total_reserved`. Payment confirmation and expiry are
 both conditional transitions (`... WHERE status = 'PENDING_PAYMENT'`), so exactly one
-wins. If a payment succeeds after its hold expired, the service tries to re-reserve; if
-the rooms are gone, it voids or refunds automatically and tells the guest.
+wins. If a payment succeeds after its hold expired (a slow provider, or a crashed caller
+whose result arrives by provider webhook), the service tries to re-reserve; if the rooms
+are gone, it voids or refunds automatically and tells the guest.
 
 **Why inventory and reservations share a database.** Separate Inventory and Reservation
 databases turn one local transaction into a saga with compensation and reconciliation;
@@ -428,7 +433,7 @@ primaries with one replica each.
 **The reference picks the two-stage design.** The projection follows the change stream
 within 1–2 seconds, and staleness is acceptable in both directions. A hotel shown as
 available that has just sold out fails at booking with `SOLD_OUT` and the UI offers
-alternatives; this is rare because writes are 1/1,000 of reads. A hotel briefly shown as
+alternatives; this is rare because the projection lags by only a second or two. A hotel briefly shown as
 sold out loses a few seconds of visibility. The cache never decides a booking. Prices
 follow the same rule: search shows the projected lowest price, the quote computes the
 exact price from the rate tables and locks it, and the reservation stores a snapshot.
@@ -510,7 +515,7 @@ exact price from the rate tables and locks it, and the reservation stores a snap
 - **Separate Inventory and Reservation services with a saga:** valid when different teams own them or inventory is shared by many sales channels; it needs reservation tokens, compensation and reconciliation.
 - **An in-memory replicated projection in every search node:** the room-type-night matrix is a few hundred MB and changes about 100 times per second, so each search node can hold it in RAM, fed from the change stream. That removes the Redis hop and scales better at very high search volume.
 - **Sharding by hotel from day one:** reasonable if the platform expects many more properties; the numbers here do not require it.
-- **Pay-at-hotel only:** with tokenized card guarantees, reservations can be confirmed immediately and the pending-hold machinery is needed only for prepaid rates.
+- **Pay-at-hotel only:** a synchronous card verification confirms the booking in one request, so the pending-hold machinery largely disappears.
 
 ## Common Mistakes
 
@@ -531,4 +536,4 @@ exact price from the rate tables and locks it, and the reservation stores a snap
 - **How would you make this multi-region?** Give each hotel a home region that is the single writer for its inventory, so there are no cross-region write conflicts; route booking writes there and serve search from regional projections fed by replicated events. Failover promotes an asynchronous replica (RPO of seconds), or a cross-region consensus database gives RPO 0 at higher write latency.
 - **How do you handle a wedding block of 40 rooms?** Reserve the block as one allotment reservation (rooms = 40) with a cutoff date; guests book against it, and the scheduler releases unclaimed rooms at the cutoff.
 - **How would you detect counters drifting from reservations?** A nightly job sums rooms of active reservations per room type and night and compares with `total_reserved`. Drift should be zero because both change in one transaction; the job catches bugs and manual edits.
-- **Rates change while a guest is on the booking page. What do they pay?** The quoted price, valid for 30 minutes. After that the client must re-quote. The reservation stores the full price snapshot, so later rate changes never touch it.
+- **Rates change while a guest is on the booking page. What do they pay?** The quoted price, locked for 30 minutes, then a re-quote. The reservation's price snapshot never changes afterwards.

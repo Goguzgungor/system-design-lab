@@ -70,7 +70,7 @@ Cache: the last 100 comments for each live stream: 500k × 100 × 300 B ≈ 15 G
 
 Kafka: 100k/s × 300 B = 30 MB/s at peak; 256 partitions keyed by stream_id. The hottest stream puts 10k/s × 300 B = 3 MB/s on one partition, comfortably within a single partition's capacity.
 
-Latency budget: client to comment service 50–100 ms, Kafka produce with `acks=all` ~10 ms, aggregation window 0–500 ms, pub/sub ~5 ms, gateway write and last mile 100–200 ms. Typical total is well under 1 s, leaving headroom for the 2 s target.
+Latency budget: client to comment service 50–100 ms, Kafka produce with `acks=all` ~10 ms, aggregation window 0–500 ms plus ~100–300 ms pre-screening on busy streams, pub/sub ~5 ms, gateway write and last mile 100–200 ms. Quiet streams total a few hundred ms and the busiest worst case about 1.1 s, leaving headroom for the 2 s target.
 
 ## API Design
 
@@ -101,7 +101,7 @@ Writes go over HTTPS rather than the socket, so authentication, rate limiting an
 
 ## Data Model
 
-- **comments** (Cassandra): partition key `(stream_id, minute_bucket)`, clustering key `comment_id DESC`. Fields: user_id, display_name, avatar_url, text, created_at, video_offset_ms, status (visible, deleted, shadow), moderation_score. 30-day TTL, then archived. A normal stream writes a few KB per bucket. At 10k comments/s a minute bucket would reach 600k rows (about 180 MB), too large for one partition, so streams above 1k comments/s add a shard to the key, `(stream_id, minute_bucket, shard)` with `shard = comment_id mod 8`; the stream's metadata records the shard count so readers can merge.
+- **comments** (Cassandra): partition key `(stream_id, minute_bucket)`, clustering key `comment_id DESC`. Fields: user_id, display_name, avatar_url, text, created_at, video_offset_ms, status (visible, deleted, shadow), moderation_score. 30-day TTL, then archived. A normal stream writes a few KB per bucket. At 10k comments/s a minute bucket would reach 600k rows (about 180 MB), too large for one partition, so streams above 1k comments/s add a shard to the key, `(stream_id, minute_bucket, shard)` with `shard = hash(comment_id) mod 8` (not the raw id, whose low sequence bits are usually 0); the stream's metadata records the shard count so readers can merge.
 - **streams** (Postgres, owned by the live video platform): stream_id, owner_id, status, started_at, settings (slow mode, blocked terms, followers-only), moderator ids.
 - **Redis**:
   - `recent:{stream_id}`: sorted set scored by comment_id, trimmed to the last 100 broadcast comments; deletions are a `ZREM`.
@@ -188,6 +188,9 @@ edges:
   - from: comment
     to: kafka
     label: produce, acks=all
+  - from: comment
+    to: store
+    label: scroll-back reads
   - from: kafka
     to: persister
     style: dashed
@@ -266,7 +269,7 @@ The reference uses option 3, done by the fan-out aggregator that owns the stream
 
 This turns the hot stream into 2 batches/s per pub/sub channel, regardless of how many people comment. Egress then scales with viewers × 10 comments/s, which the capacity estimate showed is feasible.
 
-If one stream ever exceeds what a single partition and aggregator can take (roughly 50–100k comments/s), the comment service salts its key into 8 sub-keys (`stream_id#(comment_id mod 8)`, so a later delete lands on the same sub-key). Eight aggregators each sample with an eighth of the budget and publish to the same channel. Random sampling composes, and streamer comments still always pass.
+If one stream ever exceeds what a single partition and aggregator can take (roughly 50–100k comments/s), the comment service salts its key into 8 sub-keys (`stream_id#(hash(comment_id) mod 8)`, so a later delete lands on the same sub-key). Eight aggregators each sample with an eighth of the budget and publish to the same channel. Random sampling composes, and streamer comments still always pass.
 
 ### Routing comments to the gateways that need them
 
@@ -277,7 +280,7 @@ Options:
 2. **Dynamic pub/sub subscriptions.** Each gateway subscribes to `s:{stream_id}` for exactly the streams its viewers are watching, and the pub/sub tier delivers each message only to subscribers.
 3. **Stream-affinity placement.** A connection router sends all viewers of a stream to the same small set of gateways (consistent hashing on stream_id), so a small stream lives on one gateway. Internal fan-out shrinks, but load becomes uneven, hot streams still need many gateways, and a viewer switching streams must reconnect.
 
-The reference uses option 2 with Redis sharded pub/sub, where each channel lives on one shard chosen by hash slot. Classic cluster-wide Redis pub/sub would broadcast every message to every node and would not scale. Sizing: each gateway serves about 67k viewers across tens of thousands of distinct streams, so the tier holds roughly 10M subscriptions. If an average published message reaches about 20 gateways, normal peak is about 350k deliveries/s and bursts reach about 1M/s. Hot streams add little because they publish only 2 batches/s. Eight to sixteen shards handle that with headroom. Gateways unsubscribe 30 s after the last local viewer leaves, which avoids churn when viewers flip between streams.
+The reference uses option 2 with Redis sharded pub/sub, where each channel lives on one shard chosen by hash slot. Classic cluster-wide Redis pub/sub would broadcast every message to every node and would not scale. Sizing: each gateway serves about 67k viewers, so the tier holds roughly 10M subscriptions. Least-connections placement spreads any stream with more than a few hundred viewers over nearly all 300 gateways, and such streams post most comments, so the safe bound is every published message reaching every gateway: 17k/s × 300 ≈ 5M deliveries/s at normal peak, ~10M/s in bursts (sampling caps busy streams at 2 batches/s). At 0.5–1M deliveries/s per shard, 16–32 shards suffice. The saving over option 1 is the long tail and raw hot-stream traffic; stream-affinity placement is the next lever. Gateways unsubscribe 30 s after the last local viewer leaves, which avoids churn when viewers flip between streams.
 
 Joining without gaps: the gateway subscribes first, then sends the snapshot (local ring buffer or `recent:{stream_id}`), and the client merges both by comment_id, dropping duplicates. Doing it in the other order loses comments published between the snapshot and the subscription.
 
@@ -392,4 +395,3 @@ Because deletes travel the same ordered path as comments, a delete can never ove
 - **What happens if a fan-out aggregator crashes?** Its Kafka partitions move to other instances, which resume from the last committed offset within seconds. Some comments are re-broadcast and dropped by id on clients, or skipped live; none are lost from storage.
 - **A big event starts and 1M viewers join in one minute. What breaks first?** TLS handshakes on gateways and snapshot reads. Scale gateways ahead of scheduled events, serve snapshots from gateway memory after the first local viewer, and keep connection admission behind jittered retries.
 - **How would you run this across regions?** Each viewer connects to the nearest region. Each stream has a home region running its aggregator; comments posted elsewhere are forwarded there, and the sampled batches are mirrored to other regions' pub/sub tiers, so cross-region traffic is about 10 comments/s per hot stream rather than its full flow.
-- **How is the viewer count kept accurate?** It is approximate by design: gateways report per-stream connection counts every few seconds, the totals are summed, and the number is smoothed before display.

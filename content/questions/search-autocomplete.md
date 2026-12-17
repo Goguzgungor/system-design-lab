@@ -316,13 +316,13 @@ Suggestions are content the product appears to endorse, so filtering is a requir
     traversal or database scan on the hot path.
   weight: 3
 - id: offline-aggregation
-  title: Aggregate query logs asynchronously and rebuild the index
+  title: Aggregate query logs asynchronously, off the request path
   description: >
-    Searches are logged to a durable stream and aggregated in batches; the serving
-    index is rebuilt periodically and swapped in, so user traffic never writes to
-    the read path.
+    Searches are logged to a durable stream and aggregated asynchronously (batch,
+    streaming or both); the serving index is rebuilt and swapped in, or updated from
+    aggregated deltas, so user traffic never writes synchronously to the read path.
   weight: 3
-  signals: [event-stream, batch-processor, message-queue]
+  signals: [event-stream, batch-processor, stream-processor, message-queue]
 - id: read-latency-caching
   title: Meet the per-keystroke latency budget with client and edge caching
   description: >
@@ -382,7 +382,7 @@ Suggestions are content the product appears to endorse, so filtering is a requir
 - **Shipping the index to the client** for small vocabularies (product names, contacts, commands under ~1M entries). Zero network latency, works offline.
 - **Retrieve-then-rerank:** take the top 50 candidates from the trie and rerank with a learned model using context (time, location, session). Better quality for a few extra milliseconds; the trie stays the candidate generator.
 - **Daily instead of hourly rebuilds** plus the trending overlay. Cheaper; fine if the overlay carries freshness.
-- **Real-time counters per prefix** (a Redis sorted set per prefix, incremented on every search). Fine for a small product at a few hundred searches/s; each search updates ~20 keys and decay needs extra work, so it does not reach 30k searches/s.
+- **Real-time counters per prefix** (a Redis sorted set per prefix, incremented on every search). Fine for a small product at a few hundred searches/s. At 30k searches/s it means ~600k sorted-set writes/s, sets must be trimmed (losing counts for queries outside them), decay needs extra work, and every search moves live rankings, which invites manipulation.
 
 ## Common Mistakes
 

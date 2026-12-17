@@ -322,9 +322,9 @@ merge at read time. Only a tiny fraction of accounts is above the threshold, so 
 pull side adds a handful of reads per request against a small, hot, fully cached data
 set, while the push side no longer has unbounded jobs.
 
-The reference design uses the hybrid with a threshold of about 100k followers. At
-that threshold the worst single push job is 100k inserts, about 0.1 s of a 1M/s
-pipeline, and the per-request pull cost stays small because a typical user follows
+The reference design uses the hybrid with a threshold of about 100k followers. The
+largest push job is then about 120k inserts (the hysteresis bound below), about 0.1 s
+of a 1M/s pipeline, and the per-request pull cost stays small because a typical user follows
 tens of such accounts, not thousands. Two extra rules keep it cheap: push only to
 followers active in the last 30 days, and use hysteresis on the flag (become
 high-fanout at 120k followers, return to push below 80k) so accounts near the line do
@@ -342,8 +342,8 @@ first.
 The hybrid removes the write-side problem, but large accounts create read-side hot
 spots too.
 
-- **Hot post objects.** A post from a 100M-follower account can be read hundreds of
-  thousands of times per second within minutes. All those reads hash to one memcached
+- **Hot post objects.** A post from a 100M-follower account can appear in a large
+  share of the 100,000 timeline reads/s at peak. All those reads hash to one memcached
   key on one node. Options: replicate known-hot keys under several suffixed keys and
   pick one at random, or put a small in-process cache with a 1–5 s TTL in every
   Timeline Service host. The reference uses the in-process cache for posts from
@@ -397,7 +397,7 @@ bottleneck.
 - **Database auto-increment.** Ordered, but a single sequence is a write bottleneck
   and does not work across shards.
 - **Random UUIDv4.** No coordination, but not sortable, and 16 bytes doubles the
-  timeline cache.
+  post ID in every timeline entry.
 - **UUIDv7.** Time-ordered, no coordination, but still 16 bytes.
 - **Snowflake-style 64-bit IDs.** 41 bits of milliseconds (about 69 years), 10 bits of
   worker ID (1,024 workers) and 12 bits of sequence (4,096 IDs per millisecond per
@@ -437,8 +437,8 @@ and "load newer" is the same query in the other direction.
   title: Bounded, in-memory per-user timelines of post IDs
   description: >
     Each active user's home timeline is a capped list of post IDs (hundreds of
-    entries) in memory, sized with arithmetic (users × entries × bytes), kept only
-    for recently active users, with post bodies stored once elsewhere.
+    entries) in a fast store, usually memory, sized with arithmetic (users × entries
+    × bytes), kept only for recently active users, with post bodies stored once.
   weight: 3
   signals: [cache]
 - id: capacity-math

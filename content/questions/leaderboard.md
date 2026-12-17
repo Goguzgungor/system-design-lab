@@ -97,7 +97,7 @@ Clients can only read; only game servers write.
 **Read path**
 1. Clients call the Leaderboard Service through the API gateway.
 2. Top N: `ZREVRANGE lb:{season} 0 N-1 WITHSCORES`. The list is the same for everyone, so each instance caches it for one second. Redis then sees one top-N call per instance per second instead of ~7,500.
-3. Personal view: `ZREVRANK` gives rank r in O(log n); `ZREVRANGE r-5 r+5` returns the neighbors. Names come from a profile cache in one batch.
+3. Personal view: `ZREVRANK` gives rank r in O(log n); `ZREVRANGE max(0, r-5) r+5` returns the neighbors (a negative start would index from the tail). Names come from a profile cache in one batch.
 4. Rank reads go to Redis replicas, whose millisecond lag is well inside the freshness target.
 
 **Season rollover.** The season comes from the match's `endedAt`, so results after midnight go to new keys with no reset step. After a 15-minute grace period, a scheduled Season Finalizer pages through the old set. It writes full standings to S3, the top 1,000 to `season_top` and `finalRank` to each row, then expires the key.
@@ -321,7 +321,7 @@ The reference stays on one primary, since 5.5 GB fits easily, with hash sharding
 
 - **How would you add friends leaderboards?** Fetch a few hundred friends' scores from the global set with one `ZMSCORE`, sort in the service, and cache for a few seconds. No per-player sorted sets are needed.
 - **How would you add regional leaderboards?** One set per region and season; the updater writes the same composite to the global and regional keys. Region is fixed at season start to stop region hopping.
-- **How would you add daily boards?** Another key per day with a TTL, written by the same updater; it holds only that day's ~25M active players (~2.75 GB).
+- **How would you add daily boards?** Another key per day with a TTL, fed absolute daily totals kept in the same DynamoDB transaction, not `ZINCRBY`; it holds only that day's ~25M active players (~2.75 GB).
 - **How do you tell a player "you climbed 1,204 places"?** The updater calls `ZREVRANK` before and after its `ZADD` and publishes the difference to a notification topic.
 - **A cheater is found mid-season. What happens?** Ban them, `ZREM` them from all boards and drop their future events. For a rollback, send an admin event on their Kafka partition; the updater writes the lower total without `GT`.
 - **Can the top-10 screen update live?** Polling every few seconds with an ETag is cheap given the one-second cache; a WebSocket push also works but adds a stateful tier.

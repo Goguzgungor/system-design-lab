@@ -129,8 +129,9 @@ the top 20 after the cursor position, and (5) hydrates those 20 ids with one pip
 call happens until hydration, so the index work is one to two milliseconds.
 
 **Detail path.** The Business Service serves `GET /businesses/{id}` cache-aside: Redis
-first, then a read replica, then it fills the cache. Owner endpoints read from the primary
-so owners always see their latest edit.
+first, then a read replica, then it fills the cache. Requests from the business's owner
+(the auth token lists the businesses they own) read from the primary, so owners always
+see their latest edit.
 
 **Write path.** Owners call the Business Service, which geocodes the address through an
 external geocoding API, writes the row to the Postgres primary with a version bump, and
@@ -288,14 +289,17 @@ answer without touching all 250M rows.
   and numbers cells along a Hilbert curve, so cells are closer to square and neighbors
   stay closer in id space; H3 uses hexagons with equal
   neighbor distances. Both come with libraries that compute a tight covering of any circle.
-- **Off-the-shelf geo indexes.** PostGIS (GiST/R-tree), Redis GEO, or a search engine's
+- **Off-the-shelf geo indexes.** PostGIS (GiST/R-tree, `ST_DWithin`), Redis GEO (a sorted
+  set scored by a 52-bit geohash, queried with `GEOSEARCH`), or a search engine's
   `geo_point` (BKD tree).
 
 **Reference choice:** geohash codes in a sorted in-memory array. Rebuilding is a sort,
 every precision is a range scan, updates are point inserts into a small delta, and it is
 easy to reason about in an interview. S2 is an equally good choice and slightly more
-efficient at high latitudes. PostGIS on read replicas is the right answer at a tenth of
-this scale.
+efficient at high latitudes. A quadtree per node, Redis GEO keyed by coarse cell, or
+PostGIS on read replicas are also fully valid at this scale (see Trade-offs); what an
+interviewer checks is neighbor-cell coverage, read scaling and a freshness path, not
+which index was picked.
 
 ### Turning a radius into cell scans
 
@@ -372,19 +376,20 @@ committed WAL, so every committed change is published at least once. A transacti
 outbox is an equally valid fix.
 
 Events are keyed by `business_id`, so changes to one business arrive in order. Each carries
-the row `version`; a node applies an event only if its version is newer than what it holds,
-which makes replays and duplicates harmless. A closed business becomes a tombstone. A
-business that moves gets a new delta entry at its new geohash, and its old base position is
-marked in the overridden bitset so scans skip it.
+its commit LSN and the row `version`; a node skips events at or below its snapshot's
+watermark and applies the rest only if the version is newer than the delta entry it holds,
+which makes replays and duplicates harmless. A changed business gets a delta entry at its
+current geohash (a tombstone if closed); its base entry, found by binary search on the old
+geohash in the event's before-image, is marked in the overridden bitset so scans skip it.
 
 When a node loads a snapshot with watermark LSN L, it seeks Kafka to an offset safely
-before L (CDC events carry their LSN and commit time; the topic keeps 7 days) and replays; the version check discards what the snapshot already contains. The node
+before L (CDC events carry their LSN and commit time; the topic keeps 7 days) and replays; the watermark check discards what the snapshot already contains. The node
 reports ready only when its replay lag is under 5 seconds. Each node exports "age of last
 applied event"; an alert fires above 2 minutes. If Kafka is unavailable, search keeps
 serving the last good index, slightly stale, which matches the availability goal.
 
 Owner read-your-writes is handled on the detail path: the Business Service reads the
-primary for owner endpoints and writes the new value to Redis after commit. Cache fills
+primary for the owner's requests and writes the new value to Redis after commit. Cache fills
 from replicas use a version-guarded write, so a lagging replica cannot overwrite newer
 data in the cache.
 
@@ -394,9 +399,10 @@ data in the cache.
 - id: spatial-index
   title: A spatial index turns 2D proximity into cheap lookups
   description: >
-    Uses geohash, quadtree, S2/H3 cells, or an R-tree/BKD-based geo index instead of
-    scanning or two separate lat/lng B-tree indexes, and explains why the choice fits the
-    data size and update rate.
+    Uses geohash, quadtree, S2/H3 cells, or an R-tree/BKD-based geo index (PostGIS,
+    Redis GEO and search-engine geo fields all qualify) instead of scanning or two
+    separate lat/lng B-tree indexes, and explains why the choice fits the data size and
+    update rate.
   weight: 3
   signals: [geo-index, search-index]
 - id: radius-coverage
@@ -409,9 +415,10 @@ data in the cache.
 - id: read-scaling
   title: Read path scaled for a read-heavy workload
   description: >
-    Recognizes reads outnumber writes by hundreds to one and that the index fits in
-    memory, so it is replicated rather than sharded; search nodes are stateless or
-    identical copies that scale horizontally, with business details cached.
+    Recognizes reads outnumber writes by hundreds to one and scales reads horizontally:
+    the geo index is replicated (it fits in memory or on one replica) or partitioned by
+    geography so a query touches few partitions, never scattered by business id; business
+    details are cached or served from replicas.
   weight: 3
   signals: [cache, read-replica]
 - id: read-write-separation
@@ -423,9 +430,10 @@ data in the cache.
 - id: index-freshness
   title: Reliable asynchronous propagation of business changes
   description: >
-    Changes reach the search index within minutes through CDC, an outbox, or a
-    queue, plus a periodic rebuild; updates are idempotent and ordered per business, and
-    no committed change is lost.
+    Changes reach the search index within minutes through CDC, an outbox or a queue
+    (plus a periodic rebuild), or through database replication when search runs on
+    replicas; updates are idempotent and ordered per business, and no committed change is
+    lost.
   weight: 2
   signals: [cdc, event-stream, message-queue, batch-processor]
 - id: density-handling
@@ -457,18 +465,25 @@ data in the cache.
 
 ## Trade-offs and Alternatives
 
-- **Geo index in Redis (cell → business ids) shared by stateless search servers.** Better
-  when the index is too large for process memory or updates must be visible within
-  seconds on every server. Costs a network round trip per cell and more hydration work
-  per query.
-- **In-memory quadtree per server.** Better when density is extremely uneven and you
-  want fixed-size leaves for nearest-neighbor queries. Incremental updates are harder;
-  many teams rebuild it periodically.
+- **Redis GEO (or a hand-rolled geohash → business-id map in Redis) shared by stateless
+  search servers.** Fully valid. Keys are split by coarse cell (for example geohash
+  length 4) and optionally category so no key grows huge; `GEOSEARCH BYRADIUS` handles
+  the circle, and filters and ranking run in the application after fetching attributes.
+  Changes are visible within seconds. Costs a network round trip per key and more
+  hydration work per query.
+- **In-memory quadtree per server.** Fully valid and the classic answer: built from the
+  database or a snapshot at startup in minutes (~2.3 GB per copy), with leaves of ~100
+  businesses that adapt to density and make k-nearest queries natural. At ~15 writes/s,
+  in-place updates fed by the change stream (under a lock or copy-on-write leaves) meet
+  the 5-minute goal; rebuild-and-swap alone suits only daily freshness.
 - **S2 or H3 instead of geohash.** Tighter coverings and better behavior near the poles.
   H3 suits analytics and equal-area aggregation. Fully equivalent for this problem.
-- **PostGIS with a GiST index on read replicas (`ST_DWithin`).** The simplest correct
-  design up to a few thousand QPS. Add replicas and a result cache before building a
-  custom index.
+- **PostGIS with a GiST index on read replicas (`ST_DWithin`).** Fully valid at this
+  scale and the simplest correct design. A narrow search table (id, point, category,
+  price, score, hours) of ~25 GB stays in memory; at a few thousand radius queries/s per
+  replica, a handful of replicas per region plus a short-TTL result cache covers ~12.5K
+  QPS, and replication lag of seconds meets freshness. Dense-city queries cost more per
+  request than an in-process scan.
 - **Search engine with `geo_point` (Elasticsearch or OpenSearch).** The better choice
   once keyword search, many filters and text relevance are in scope. It costs more to
   operate and refreshes in about a second.

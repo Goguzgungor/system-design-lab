@@ -256,7 +256,7 @@ edges:
 
 Two bidders submitting at the same moment must not both become the leader, and neither bid may be lost. The proxy-bidding computation reads the leader's hidden maximum and writes a new price, so the whole read-compute-write must be one critical section per auction.
 
-- **Optimistic concurrency.** Read the state with its `version`, compute, then `UPDATE ... WHERE version = $v`, retrying on conflict. Ideal for the quiet majority of auctions. At 100 bids/s on one row most attempts conflict, retries multiply the load, and tail latency grows exactly in the final seconds that matter.
+- **Optimistic concurrency.** Read the state with its `version`, compute, then `UPDATE ... WHERE version = $v`, retrying on conflict. Ideal for the quiet majority of auctions. At 100 bids/s on one row a large share of attempts conflict (a 3–5 ms read-compute-write window sees another bid 25–40% of the time), retries multiply the load, and tail latency grows exactly in the final seconds that matter.
 - **Pessimistic row lock in a single-shard transaction (reference).** `SELECT ... FOR UPDATE` on `auction_state` queues bidders at the database. Each transaction holds the lock for ~3–5 ms, giving 200–300 bids/s per auction with predictable latency and durability from the synchronous standby. The transaction must stay short: no calls to other services while holding the lock; the proxy computation is pure arithmetic on the locked row, and can run in a stored procedure to save a round trip.
 - **Single writer per auction.** Route every bid for a listing to one owner, such as a consumer of a Kafka partition keyed by `listing_id` or an actor with a replicated log. The owner keeps state in memory and handles thousands of bids per second per auction. The cost is request-reply over an asynchronous log, ownership hand-off on failure, and a durable log write before every acknowledgement.
 
@@ -388,6 +388,7 @@ Fan-out: each Live Update Gateway node holds ~50k connections and a local map fr
 - **Optimistic concurrency with retries.** Version-checked updates are fine when contention is low; with a pre-check and a small retry budget they handle typical auctions, but degrade on the hottest items.
 - **Distributed SQL.** Spanner, CockroachDB or YugabyteDB instead of manually sharded Postgres give automatic resharding and failover, at a few milliseconds more commit latency; per-row serialization works the same way.
 - **Key-value store with conditional writes.** A DynamoDB-style item per auction updated with a condition on price, version and end time is valid; bids go in a separate table and the proxy logic becomes read, compute, conditional write.
+- **Pub/sub routing for live updates** (a channel per listing, e.g. Redis pub/sub or NATS): gateway nodes subscribe only to listings their clients watch instead of reading the whole stream; better when the event rate is far higher than ~4k/s.
 - **SSE or CDN-cached short polling** instead of WebSockets, when a slightly higher delay is acceptable and long-lived connections are unwanted.
 - **Timer queue or workflow engine for closing**, instead of scanning, especially when the post-close process grows into a multi-day workflow.
 - **Soft close.** Extending the end time when a bid arrives in the last minutes is a valid product choice that reduces sniping; the end time becomes mutable and travels in events.

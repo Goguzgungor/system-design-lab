@@ -2,7 +2,7 @@
 slug: dropbox
 title: "Design Dropbox / Google Drive"
 difficulty: medium
-category: media
+category: productivity
 tags: [file-sync, chunking, deduplication, metadata, conflict-resolution, notifications, blob-storage]
 summary: Keep files in sync across devices and shared folders with chunked uploads, dedup, an ordered metadata journal, conflict handling and change notifications.
 timeLimitMinutes: 45
@@ -351,7 +351,7 @@ About 75M desktop clients stay connected, nearly all idle, and a change must rea
     Long-lived connections and mobile push tell devices that a namespace changed. The
     hint carries no data, so delivery can be lossy; correctness comes from the
     cursor-based pull. Fan-out is driven by a change stream.
-  weight: 3
+  weight: 2
   signals: [websocket-server, notification-service, event-stream]
 - id: conflict-handling
   title: Concurrent edits never lose data

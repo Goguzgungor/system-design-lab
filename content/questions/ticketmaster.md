@@ -81,9 +81,9 @@ GET  /v1/events/{eventId}                           event page; CDN-cached
 GET  /v1/events/{eventId}/layout                    static seat layout (~300 KB); CDN-cached for days
 GET  /v1/events/{eventId}/availability              ~3 KB bitmap + section counts + version; cached 1 s
 
-POST /v1/queue/{eventId}/join                       -> { queueToken }   signed: eventId, userId, position
-GET  /v1/queue/{eventId}/status                     -> { nowServing, soldOut, admitRate }  identical for all; edge-cached 2 s
-POST /v1/queue/{eventId}/admit   { queueToken }     -> { admissionToken }  only if position <= nowServing
+POST /v1/queue/{eventId}/join                       -> { queueToken }   signed: eventId, userId, position (lobby: random score)
+GET  /v1/queue/{eventId}/status                     -> { nowServing, lobbyCutoff, soldOut, admitRate }  identical for all; edge-cached 2 s
+POST /v1/queue/{eventId}/admit   { queueToken }     -> { admissionToken }  only if position <= nowServing or score <= lobbyCutoff
 
 POST /v1/events/{eventId}/holds                     requires admissionToken during high-demand sales
   { seatIds: ["104-F-12", "104-F-13"] }  or  { sectionId, quantity, priceLevelId }   (best available)
@@ -99,7 +99,7 @@ GET  /v1/orders/{orderId}
 
 ## Data Model
 
-**PostgreSQL, sharded by `event_id`.** Orders and sold seats need ACID transactions and
+**PostgreSQL, sharded by `event_id`, each shard with a synchronous standby.** Orders and sold seats need ACID transactions and
 are the source of truth. Sharding by event keeps every checkout transaction on one shard
 and lets a scheduled hot on-sale be placed on a dedicated shard ahead of time.
 
@@ -344,14 +344,17 @@ sessions get a CAPTCHA or device check at the edge. Fans who join before `on_sal
 enter a lobby with a random score in a sorted set. At the start time, lobby ranks become
 positions 1..N, so arriving early has no advantage over arriving at the last second.
 Later arrivals get `N + INCR(counter)`. The fan receives a queue token signed with HMAC
-that holds event, user and position, so the server does not look anything up per poll.
+that holds event, user and position (for lobby fans, the random score, because ranks
+exist only after the start), so the server does not look anything up per poll.
 
 **Polling.** Every client polls the same document:
-`{ nowServing, soldOut, admitRate }`. The edge caches it for 2 s, and each client works
-out its own place and wait time from its token: `(position − nowServing) / admitRate`.
-3 million clients polling every 15 s generate 200,000 requests/s at the edge but only a
-few requests per second per edge location at the origin. A design that asks the server
-for each fan's position does not survive this.
+`{ nowServing, lobbyCutoff, soldOut, admitRate }`. The edge caches it for 2 s, and each
+client works out its own place and wait time from its token:
+`(position − nowServing) / admitRate`. While admission is inside the lobby, the
+controller also publishes `lobbyCutoff`, the score at rank `nowServing` (one `ZRANGE`
+per second); a lobby fan is admitted once its score is at or below it. 3 million clients
+polling every 15 s generate 200,000 requests/s at the edge but only a few requests per
+second per edge location at the origin.
 
 **Admitting.** Every second the admission controller compares active shoppers with the
 target (10,000 per date) and advances `nowServing` by the difference. A shopper is active
@@ -361,8 +364,8 @@ provider errors and slows admission when they degrade. When unsold and unheld in
 reaches zero it stops; if holds expire it resumes; when seats are sold out it sets
 `soldOut` so the queue drains immediately.
 
-**Admission token.** It is signed, lasts 15 minutes, and is bound to user, event and
-device session. The gateway verifies the signature locally and checks a small Redis set
+**Admission token.** It is signed, lasts 15 minutes (renewed while the fan holds seats),
+and is bound to user, event and device session. The gateway verifies the signature locally and checks a small Redis set
 so a token works from only one session at a time. Without the token, hold and order
 calls redirect to the queue. Per-account limits are enforced again at checkout in
 `user_event_quota`, so extra sessions or accounts cannot buy past the limit.
@@ -422,9 +425,8 @@ same script.
    voids the authorization.
 
 Selling before payment needs a release path when the card fails; capturing before the
-sale needs refunds when seats are gone. Authorize, sell, then capture limits both failure
-modes to a void, which costs nothing. At about 28 orders/s per event the database load is
-trivial, and the waiting room is what keeps it that way.
+sale needs refunds when seats are gone. Authorize, sell, then capture turns both failures
+into a free void. At about 28 orders/s per event the database load is trivial.
 
 ## Key Points
 
@@ -505,6 +507,7 @@ trivial, and the waiting room is what keeps it that way.
 ## Trade-offs and Alternatives
 
 - **Holds in the database** (hold columns on the seat row, lazy expiry in the predicate): one source of truth and simpler operations; a good fit when the waiting room caps traffic at about a thousand holds per second per event.
+- **Per-seat Redis keys** (`SET NX` with a TTL): native expiry instead of lazy checks; valid if a multi-seat hold is made all-or-nothing (one script, or releasing partial locks) and the sale still has a durable check.
 - **Single-writer, log-driven inventory engine per event:** sequential processing without locks and deterministic replay. Better at extreme hold rates or when many sales channels share the inventory; harder failover.
 - **Registration and lottery instead of a live queue:** fans register days ahead and randomly selected fans get time-boxed access codes. Better when demand is 50 times supply or more, and stronger against bots; less immediate for fans.
 - **Push-based queue and seat-map updates** (WebSocket or server-sent events): lower latency and fewer requests, at the cost of a connection-holding fan-out tier.
@@ -530,4 +533,4 @@ trivial, and the waiting room is what keeps it that way.
 - **How do you stop one person from using many accounts?** Phone verification before joining, card and device limits at checkout, bot scoring at the edge, and cancelling orders flagged after the sale.
 - **The payment provider slows down during an on-sale. What do you do?** The admission controller sees rising latency and admits fewer fans. Holds for in-flight payments are extended, and a circuit breaker can fail over to a secondary provider. Orders in doubt are settled by the reconciler using idempotency keys.
 - **How do you tell 3 million queued fans that the event sold out?** The projector sees no free seats, the controller sets `soldOut` in the shared status document, and the next poll (at most a few seconds) shows it. Expired holds can reopen the sale briefly; the controller resumes admission, and the flag clears.
-- **How do you handle several hot on-sales at the same time?** Everything is partitioned by event: queue keys, hold-store slots by event and section, and database shards. On-sales are scheduled, so capacity is pre-scaled, caches are warmed, and hot events are placed on separate shards ahead of time.
+- **How do you handle several hot on-sales at the same time?** Everything is partitioned by event: queue keys, hold-store slots and database shards. Because on-sales are scheduled, capacity is pre-scaled, caches warmed and hot events placed on separate shards in advance.

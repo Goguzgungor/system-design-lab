@@ -78,7 +78,7 @@ Walk me through the core: how orders come in, how they get matched, how results 
 - Trades in the query store: 50 M × 200 bytes = 10 GB/day ≈ 2.5 TB/year.
 
 **Gateways**
-- ~5,000 member sessions. One gateway host handles ~250 sessions and ~100,000 messages/s, so 10 hosts carry the peak; deploy 24 so each member can spread sessions over at least two gateways.
+- ~5,000 member sessions. One gateway host handles ~250 sessions and ~100,000 messages/s, so the peak needs 10 hosts by message rate and 20 by session count; deploy 24 so each member can spread sessions over at least two gateways and one host can fail.
 
 ## API Design
 
@@ -308,7 +308,7 @@ Commit cost: inside one data center with kernel-bypass networking, a round trip 
 
 Determinism rules:
 - The leader's timestamp is part of the log entry; engines never read their own clocks.
-- Order and trade ids derive from the shard id and log index, not from local counters.
+- Order and trade ids derive from the shard id and log index (plus a fill counter within the entry), not from local counters.
 - No randomness, no dependence on hash-map iteration order or thread timing.
 - A new engine build must reproduce a previous day's outputs bit for bit from the archived log before release, and is deployed between sessions.
 
@@ -485,5 +485,5 @@ Techniques that make it possible:
 - **How do you survive the loss of the whole data center?** A disaster-recovery site tens of kilometers away receives each shard's log asynchronously, about a millisecond behind. Failover is a declared event: halt trading, let members reconcile open orders against the recovery site's state using execution reports and drop copies, then reopen. Synchronous replication to that site would add the inter-site round trip to every order, which the latency target rules out.
 - **How do you test a change to the matching engine?** Replay archived production logs through the new build and compare every output bit for bit; each difference must be explained by the intended change. Add property tests (the book is never crossed after processing, quantities are conserved) and deterministic simulation of failovers and packet loss.
 - **A member says an order filled at a bad price. How do you investigate?** Find the order's log index, load the nearest snapshot, replay to that point and inspect the exact book; the log makes the investigation reproducible. Clearly erroneous trades can be broken by a sequenced administrative message and published as trade-break notices.
-- **How do you handle a gateway crash?** The member reconnects to another gateway; session sequence numbers tell both sides what was missed, and the gateway reads that session's execution reports from the output stream and resends them. Orders flagged cancel-on-disconnect were already cancelled when the session dropped.
+- **How do you handle a gateway crash?** The member reconnects to another gateway; session sequence numbers tell both sides what was missed, and the gateway reads that session's execution reports from the output stream and resends them. Orders flagged cancel-on-disconnect cannot rely on the dead gateway, so a gateway-health monitor submits a sequenced mass cancel for all of its sessions as soon as its heartbeats stop.
 - **Could this run in a public cloud?** The deterministic single-writer engine and replicated log carry over unchanged. Without multicast you need a fan-out proxy tier, and network jitter grows to tens or hundreds of microseconds, so placement groups in one zone matter. Guaranteeing fairness gets harder, which matters a lot for regulated equity venues and less for crypto or internal venues.

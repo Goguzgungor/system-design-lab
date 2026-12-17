@@ -77,7 +77,7 @@ Storage:
 - Operation log: 0.8M ops/s × 100 B stored × 86,400 s ≈ 6.9 TB/day. Fine-grained operations are kept 30 days: about 210 TB, about 620 TB with 3x replication.
 - Periodic snapshots every 1,000 operations: 800/s × 50 KB = 40 MB/s ≈ 3.5 TB/day, also kept 30 days.
 - Latest snapshot of every document: 2B × 50 KB = 100 TB. Images are stored separately in object storage.
-- Long-term history: hourly checkpoints of edited documents, stored as compressed deltas of about 5 KB against the previous checkpoint (with a full snapshot every 24 deltas); about 100M per day ≈ 0.5 TB/day, about 180 TB/year in a cold storage tier.
+- Long-term history: hourly checkpoints of edited documents, stored as compressed deltas of about 5 KB against the previous checkpoint, with a full 50 KB snapshot every 24 deltas, so about 7 KB per checkpoint on average; about 100M per day ≈ 0.7 TB/day, about 250 TB/year in a cold storage tier.
 - Metadata: 2B documents × 1 KB = 2 TB, plus about 6B permission rows × 100 B = 600 GB.
 
 Document opens: 30M users × 10 opens/day = 300M/day, about 3,500/s on average and
@@ -134,7 +134,7 @@ insert, which is costly at this rate.
 
 ```text
 op_log            key: (doc_id # bucket, rev)    bucket = rev / 100,000, rev ascending
-  ops (binary; one or more consecutive revisions starting at rev), user_id, client_id, client_seq, server_ts
+  ops (binary; one or more consecutive revisions starting at rev, each with its user_id, client_id, client_seq), server_ts
   write: insert only if (doc_id, rev) does not exist      -- the sequencing fence
   TTL 30 days; compaction workers write hourly checkpoints before rows expire
 ```
@@ -352,7 +352,7 @@ OT with server ordering needs one sequencer per document. Options for getting al
 editors to it:
 
 - **Stateless servers with ordering in the database.** Any server accepts an operation, reads the head revision, transforms, and appends with a compare-and-set; other servers learn about it through a per-document pub/sub channel. No sticky routing, but every operation costs extra database round trips and busy documents retry on CAS conflicts. Workable at small scale.
-- **An explicit per-document lease** in a coordination service, recording which server owns which document. Placement is precise and load-aware, but 4M leases that each need renewing, plus thousands of new sessions per second, is far beyond what etcd or ZooKeeper handle comfortably.
+- **An explicit per-document assignment** recording which server owns which document. Placement is precise and load-aware, but 4M ownership records with thousands of placement writes per second strain etcd or ZooKeeper even when keys share one lease per server, so it needs a purpose-built placement service.
 - **Consistent hashing on doc_id** over the collaboration servers, with only server membership (about 250 entries) in the coordination service. The owner keeps the document in memory and orders operations in-process.
 
 The reference uses consistent hashing. The safety net is the conditional append: the
@@ -515,6 +515,7 @@ operations that add or remove comment anchors.
 
 - **CRDT instead of OT.** A sequence CRDT (Yjs, Automerge or Loro style) lets clients merge without a central ordering, which makes long offline editing, peer-to-peer sync and multi-region active-active straightforward. The server still relays, authorizes and persists updates and compacts them into snapshots. It is the better choice for offline-first or local-first products; the costs are metadata and tombstone growth and more work to get rich-text formatting semantics right.
 - **Stateless collaboration servers with ordering in the database.** Each operation does a compare-and-set on the document's head revision, and servers exchange operations through a pub/sub channel per document. No consistent hashing or ownership handoff, at the cost of a database round trip per operation and retries on busy documents. A sensible choice for smaller scale or when operational simplicity matters most.
+- **Explicit document placement instead of consistent hashing.** A placement service assigns each opened document to a server by current load and records the assignment; routing looks it up. Better load balance, and open documents stay put when servers are added, at the cost of building and operating that service. The same log fence is still needed.
 - **Relational operation log.** A sharded Postgres table keyed by `(doc_id, rev)` gives the same fence through its primary key and is simpler to operate at tens of thousands of operations per second. It becomes the wrong choice at millions of writes per second.
 - **Block-based documents.** Modelling the document as a tree of blocks with last-writer-wins on block properties and a text CRDT or OT inside each block suits block editors (outliners, wikis) and simplifies structural moves.
 - **Server-Sent Events plus HTTP POST** instead of WebSockets works through restrictive proxies and is easier to load-balance, at the cost of more per-message overhead and slightly higher latency.

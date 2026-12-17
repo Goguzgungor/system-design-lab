@@ -113,7 +113,7 @@ POST /admin/sales
 - `stock:{saleId}`: integer, initialised to `total_units`.
 - `buyers:{saleId}`: set of user ids holding an active reservation.
 - `returned:{saleId}`: list of slot numbers released by expired reservations.
-- `soldout:{saleId}` flag and `admitted:{saleId}` admission watermark.
+- `soldout:{saleId}` flag, `admitted:{saleId}` admission watermark and per-key-range join counters.
 
 **Data warehouse:** the attempt log and sale analytics, loaded from Kafka.
 
@@ -121,7 +121,7 @@ POST /admin/sales
 
 **Before the sale.** An operator creates the sale in Postgres. Shortly before the start, the Flash Sale Service loads the counter into Redis, and gateways, waiting room and sale service are scaled to the forecast. The sale page and the status object come from the CDN; the Waiting Room Service is the origin for the status object.
 
-**Joining the queue.** Every API call passes the API gateway, which runs WAF rules and bot scoring and consults the rate limiter (per account, device and IP). On page load the client calls the stateless Waiting Room Service, which returns an HMAC-signed ticket with the user id, sale id and a position key: random for shoppers who arrive before the start, so being early by a minute or a millisecond makes no difference, and the arrival time for later arrivals. Nothing is stored per ticket.
+**Joining the queue.** Every API call passes the API gateway, which runs WAF rules and bot scoring and consults the rate limiter (per account, device and IP). On page load the client calls the stateless Waiting Room Service, which returns an HMAC-signed ticket with the user id, sale id and a position key: random for shoppers who arrive before the start, so being early by a minute or a millisecond makes no difference, and the arrival time for later arrivals. Nothing is stored per ticket; instances only add their joins to per-key-range counters in Redis every 100 ms, which tell the Admission Controller how far to move the watermark to admit about 5,000 shoppers.
 
 **Admission.** The Admission Controller, one leader-elected process per sale, advances the watermark `admitted` in Redis at a fixed pace (about 5,000 shoppers/s) while units remain, and stops when the counter is zero and no slots have been returned. Clients poll the CDN status object; once their position is under the watermark, the Waiting Room Service exchanges their ticket for a purchase token.
 
@@ -129,7 +129,7 @@ POST /admin/sales
 
 **Paying.** The Checkout Service moves the reservation from `reserved` to `paying` and creates a payment with the external provider, using the reservation id as the idempotency key. The provider's webhook marks it `paid`.
 
-**Expiry and events.** The Expiry Worker scans Postgres every second for `reserved` rows past `expires_at`, marks them `expired`, removes the user from `buyers` and pushes the slot onto `returned`, which lets the Admission Controller admit another small wave. An outbox relay publishes reservation events to Kafka `sale-events`. The existing Order and Fulfillment service consumes paid reservations, the Notification Service sends "two minutes left to pay" reminders and outcomes, and the warehouse loads attempts and sale analytics.
+**Expiry and events.** The Expiry Worker scans Postgres every second for `reserved` rows past `expires_at`, marks them `expired`, removes the user from `buyers`, pushes the slot onto `returned` and clears `soldout`, which lets the Admission Controller admit another small wave. An outbox relay publishes reservation events to Kafka `sale-events`. The existing Order and Fulfillment service consumes paid reservations, the Notification Service sends "two minutes left to pay" reminders and outcomes, and the warehouse loads attempts and sale analytics.
 
 ```graph
 title: Flash sale reference architecture
@@ -212,7 +212,7 @@ edges:
     label: pay
   - from: waiting
     to: redis
-    label: read watermark
+    label: watermark, join counts
   - from: admission
     to: redis
     label: read stock, set watermark
@@ -295,7 +295,7 @@ Options for controlling the flood itself:
 - **A persistent FIFO queue.** Every click is written to a queue with an exact position. Ordering is precise, but writing millions of entries in seconds to a central queue recreates the hot spot, and positions need a central counter.
 - **Signed tickets plus a watermark (reference).** Joining costs one HMAC signature, polling is a CDN hit, and the only shared state is one number per sale. Randomizing pre-start positions removes the incentive to fire requests at the exact millisecond.
 
-The Admission Controller admits about 1.3–1.5× the remaining stock, because some admitted shoppers never click buy, never faster than backend capacity. It stops at sell-out and admits another small wave when expired reservations return units, so waiting shoppers see "sold out, units may return" instead of an error. Tickets and purchase tokens are bound to the user and sale, so sharing them gains nothing. Bot defence beyond the WAF: a verified, aged account to join, device fingerprinting, and a challenge for suspicious clients at join time, which is minutes before the start and off the critical second.
+The Admission Controller admits about 1.3–1.5× the remaining stock, because some admitted shoppers never click buy, never faster than backend capacity. It stops at sell-out and admits another small wave when expired reservations return units, so waiting shoppers see "sold out, units may return" instead of an error. Tickets and purchase tokens are bound to the user and sale, so sharing them gains nothing. Bot defence beyond the WAF: verified, aged accounts, device fingerprinting, and challenges at join time, minutes before the start and off the critical second.
 
 ### The hot inventory key at larger scale
 
@@ -314,7 +314,7 @@ Options for expiry: Redis key TTLs with keyspace notifications are precise but f
 
 The race that matters is a shopper paying at 9:59 while the worker expires at 10:00. Both sides use conditional transitions: Checkout runs `UPDATE ... SET status = 'paying' WHERE id = $1 AND status = 'reserved' AND expires_at > now()`, and the worker runs `UPDATE ... SET status = 'expired' WHERE status = 'reserved' AND expires_at < now()`. At most one can succeed. A `paying` row gets a hard deadline five minutes after `expires_at`; past it, the worker asks the provider for the payment's status before expiring the row. If a success webhook arrives for an already expired reservation, Checkout issues an automatic refund.
 
-Idempotency covers each hop. A retried reserve call finds the existing row through the unique idempotency key and returns the same reservation. The payment uses the reservation id as the provider's idempotency key, so a double submit never charges twice, and webhooks are de-duplicated by event id. Slots are returned after the expiry commit; if the worker dies in between, the reconciler returns them. Returning a slot twice is safe: the second holder's insert fails on the unique index.
+Idempotency covers each hop. A retried reserve call fails the script's buyer check, so the service finds the existing row by the unique idempotency key and returns the same reservation. The payment uses the reservation id as the provider's idempotency key, so a double submit never charges twice, and webhooks are de-duplicated by event id. Slots are returned after the expiry commit; if the worker dies in between, the reconciler returns them. Returning a slot twice is safe: the second holder's insert fails on the unique index.
 
 ## Key Points
 
@@ -406,7 +406,6 @@ Idempotency covers each hop. A retried reserve call finds the existing row throu
 - Answering overload with bare 429s and no retry guidance, which causes retry storms and rewards bots.
 - Forgetting reservation expiry, or expiring reservations without handling the payment that completes at the deadline.
 - No idempotency on reserve or payment, so double clicks create two reservations or two charges.
-- Pushing exact live stock counts to millions of clients, a huge fan-out with no business value.
 - Sharing the main store's database or cache with the sale, so the sale takes the store down.
 
 ## Follow-up Questions

@@ -63,7 +63,7 @@ through how you would build the backend.
 **Storage**
 - Average raw message ~50 KB: ~15 KB of headers and HTML body plus ~35 KB of attachments amortized (about 10% of messages carry ~350 KB). Body text compresses ~3×, attachments are stored once per content hash, and a message sent to several of our users is stored once. Effective size ~30 KB per delivery.
 - Blobs: 30B × 30 KB = 900 TB/day ≈ 330 PB/year logical; erasure coding at ~1.4× overhead → ~460 PB/year raw. Total stored ≈ 1B × 2.5 GB = 2.5 EB, most of it older than a month and rarely read.
-- Metadata: ~600 B per delivered message (ids, thread, labels, flags, sender, subject, snippet, blob references) → 18 TB/day ≈ 6.6 PB/year, ~20 PB/year with 3 replicas.
+- Metadata: ~600 B per delivered message (ids, thread, labels, flags, sender, subject, snippet, blob references) → 18 TB/day ≈ 6.6 PB/year, ~26 PB/year with three Raft replicas plus the DR copy. The mail already stored (2.5 EB ÷ 30 KB × 600 B) implies ~50 PB of metadata today.
 - Search index: ~4 KB of indexable text per message, index ≈ 40% of text → ~1.6 KB per message → ~48 TB/day ≈ 17.5 PB/year.
 
 **Write load and connections**
@@ -187,8 +187,11 @@ nodes:
     label: Inbound SMTP edge (MX)
     note: reputation, SPF/DKIM/DMARC
   - id: inq
-    type: message-queue
+    type: event-stream
     label: "Kafka: inbound-mail"
+  - id: dir
+    type: kv-store
+    label: Address directory (cached)
   - id: spam
     type: ml-model
     label: Spam / phishing / malware models
@@ -238,6 +241,9 @@ edges:
   - from: ext
     to: smtpin
     label: SMTP + TLS
+  - from: smtpin
+    to: dir
+    label: RCPT TO lookup, quota
   - from: smtpin
     to: blob
     label: raw MIME
@@ -370,8 +376,8 @@ of partitioning and of transactions.
 Options:
 - **Sharded relational or Spanner-style store keyed by userId.** Multi-row transactions within
   a shard, secondary structures maintained exactly, mature tooling for moving tenants between
-  shards. At 6.6 PB/year of metadata and ~2 TB per shard, that is ~3,300 shards for a year of
-  growth and ~200 delivery transactions/s per shard at peak, which is comfortable.
+  shards. At ~50 PB of metadata and ~2 TB per shard, that is ~25,000 shards, growing by ~3,300
+  a year, with only ~30 delivery transactions/s per shard at peak, which is comfortable.
 - **Wide-column store with userId as the partition key.** Excellent write throughput and
   storage density, but atomicity across rows is limited (single-row, or a batch within one
   partition), so counters and the change log need idempotent designs plus periodic recounts.
@@ -576,8 +582,8 @@ Details:
   title: Large fan-out and hot mailboxes handled explicitly
   description: >
     Mailing-list expansion is chunked and rate-limited, shared content is stored once, and
-    very busy mailboxes use group commit and key-range splitting so one recipient cannot
-    overload a shard.
+    very busy mailboxes use a dedicated lane with group commit and are moved to less loaded
+    shards, so one recipient cannot overload a shard.
   weight: 1
 ```
 

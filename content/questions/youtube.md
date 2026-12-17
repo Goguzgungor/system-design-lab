@@ -50,7 +50,7 @@ Focus on the core video experience: getting a video from a creator's device to v
 - Views: 500M DAU × 5 = 2.5B/day ÷ 86,400 s ≈ 29K view starts/s average, about 60K/s at a 2x peak.
 - Watch time: 2.5B × 5 min = 12.5B min/day. Concurrent streams = 12.5B ÷ 1,440 min ≈ 8.7M average, about 17M peak.
 - Egress at an average 2 Mbps (phones and TVs mixed): 8.7M × 2 Mbps ≈ 17 Tbps average, about 35 Tbps peak. Only a CDN can serve this; even at a 95% hit ratio about 1.75 Tbps of misses reach the origin side at peak.
-- Segment requests: with 4 s segments, 17M ÷ 4 ≈ 4.3M requests/s at the CDN at peak.
+- Segment requests: with 4 s segments, 17M ÷ 4 ≈ 4.3M video requests/s at the CDN at peak, twice that with the separate audio track.
 
 **Uploads**
 - 500 hours/min × 1,440 = 720K hours/day = 43.2M min/day. At 8 min per video ≈ 5.4M uploads/day ≈ 62/s average, about 125/s peak.
@@ -107,7 +107,7 @@ POST /v1/views
 ## Data Model
 
 **videos** (sharded MySQL, e.g. Vitess, sharded by video_id)
-- `video_id` (PK): random 64-bit value shown as 11 base64url characters. Random, not sequential, so unlisted videos cannot be enumerated.
+- `video_id` (PK): random 64-bit value shown as 11 base64url characters. Random, not sequential, so unlisted videos cannot be enumerated; the insert retries on the rare collision.
 - `channel_id`, `title`, `description`, `visibility`, `status` (UPLOADING, PROCESSING, READY, FAILED, BLOCKED), `duration_sec`, `source_object_key`, `source_sha256`
 - `manifest_version` (int): the current manifest; bumped whenever renditions are added or replaced.
 - `renditions` (JSON: codec, height, bitrate, object key), `thumbnail_key`, `created_at`, `published_at`
@@ -347,7 +347,7 @@ Pipeline details:
 - **What counts.** One `view` event per playback session once watch time passes a threshold (for example 30 s). It carries the signed `playbackToken` issued with the watch page, whose ID serves as the view ID, so calls without a real page load fail validation.
 - **Partitioning.** Kafka partitions by hash of the view ID, not the video ID, so a viral video spreads across all partitions.
 - **Deduplication.** Flink keys by view ID and keeps seen IDs for 24 h in state with a TTL, so retries and replays are no-ops. Per-device and per-IP caps on counted views per video stop refresh loops.
-- **Two-stage aggregation.** Stage one keys by (video ID, random salt 0–15) and sums per 10 s window; stage two keys by video ID and adds the partial sums to a running total. A video getting 50K views/s yields 16 records per window, not 50K updates.
+- **Two-stage aggregation.** Stage one keys by (video ID, random salt 0–15) and sums per 10 s window; stage two keys by video ID and adds the partial sums to a running total. A video getting 5K views/s yields 16 partial sums per window, not 50K increments.
 - **Idempotent sink.** The job writes the absolute total (`views = N`), never an increment. After a checkpoint restore and replay it recomputes the same totals and overwrites with identical values: an exactly-once effect without distributed transactions.
 - **Read side.** The Metadata Service caches `view_counts` for 30 s, so displayed counts lag about a minute.
 - **Correction.** A daily warehouse job runs heavier fraud detection on raw events and publishes per-video adjustments that the stream job folds in. A count can occasionally drop when spam views are removed.

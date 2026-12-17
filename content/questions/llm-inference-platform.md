@@ -73,10 +73,10 @@ Every decode step reads each GPU's weight shard (71 ÷ 4 ≈ 17.8 GB) plus the K
 - Total ≈ 2,920 GPUs + 20% for failures, rollouts and bursts ≈ **3,500 H100s ≈ 440 nodes**. Prefix caching saves ~2,450 GPUs, the biggest single lever in the design. Routing free-tier and simple traffic to the 8B model lowers the total further.
 
 **Warm KV for follow-up turns**
-Users pause ~60 s between turns, so ≈ 7,000 × 60 = 420k conversations are warm at any time × 490 MB ≈ 200 TB of KV. Decode HBM (≈ 467 replicas × 200 GB ≈ 93 TB) is mostly busy with running sequences, so warm KV is offloaded to host DRAM (~1.5 TB per node × 440 ≈ 660 TB) and local NVMe. Reloading 490 MB over four PCIe Gen5 links takes well under 10 ms, versus ~125 ms to recompute.
+Users pause ~60 s between turns, so ≈ 7,000 × 60 = 420k conversations are warm at any time × 490 MB ≈ 200 TB of KV. Decode HBM is ≈ 467 replicas × 200 GB ≈ 93 TB, of which running sequences take ~37 TB (70,000 × ~3,200 tokens × 160 KiB); the remaining ~57 TB cannot hold 200 TB, so warm KV is offloaded to host DRAM (~1.5 TB per node × 440 ≈ 660 TB) and local NVMe. Reloading 490 MB over four PCIe Gen5 links takes well under 10 ms, versus ~125 ms to recompute.
 
 **Storage and bandwidth**
-- Conversations: 200M turns × ~3.5 KB (prompt ~1 KB, answer ~1.6 KB, metadata) ≈ 700 GB/day ≈ 255 TB/year, ~770 TB with 3× replication. Two writes per turn: ≈ 4,600/s average, ~9,300/s at peak.
+- Conversations: 200M turns × ~3.5 KB (prompt ~1 KB, answer ~1.6 KB, metadata) ≈ 700 GB/day ≈ 255 TB/year, ~770 TB with 3× replication. About five writes per turn (user message, assistant placeholder, final message, conversation-list delete + insert): ≈ 11,600/s average, ~23,000/s at peak.
 - Usage events: 300M × ~200 B ≈ 60 GB/day.
 - Artifacts: 71 GB per base-model version. A rank-16 LoRA adapter on all linear layers of the 70B is ≈ 207M parameters ≈ 0.4 GB in BF16; 5,000 adapters ≈ 2 TB.
 - Client streaming: 2.8M tokens/s × ~200 B per SSE event ≈ 560 MB/s (~4.5 Gb/s), trivial. KV transfer for disaggregated prefill is at most 7,000 × 490 MB ≈ 3.4 TB/s fleet-wide ≈ 8 GB/s per node, against 400 GB/s of NIC capacity per node.
@@ -110,7 +110,7 @@ POST   /v1/adapters {base_model, artifact_uri}         -> validates base, rank, 
 
 ## Data Model
 
-- **Conversations and messages: wide-column store (Cassandra/ScyllaDB or DynamoDB).** Write-heavy (~9k writes/s at peak), always read by key, no cross-conversation transactions, scales horizontally.
+- **Conversations and messages: wide-column store (Cassandra/ScyllaDB or DynamoDB).** Write-heavy (~23k writes/s at peak), always read by key, no cross-conversation transactions, scales horizontally.
   - `conversations_by_user`: partition `user_id`, clustering `(updated_at DESC, conversation_id)`; title, model. Each turn moves the row (delete + insert).
   - `messages`: partition `conversation_id`, clustering `seq` ascending; `message_id`, `parent_message_id` (branches from edit/regenerate), role, content (very large content offloaded to object storage), model and adapter, status (`streaming | complete | stopped | failed`), input/cached/output tokens, created_at.
 - **Tenants, API keys, tiers, limits, entitlements: Postgres.** Small, relational, must be consistent; gateways cache it for ~60 s.
@@ -171,7 +171,7 @@ nodes:
     label: Decode Pool (vLLM, 70B, TP=4)
   - id: small
     type: ml-model
-    label: 8B + Multi-LoRA Pool
+    label: Aggregated Pools (8B, 70B multi-LoRA)
   - id: kvtier
     type: cache
     label: KV Offload (host DRAM / NVMe)
@@ -274,7 +274,7 @@ Static batching groups requests and runs them until the longest one finishes: sl
 
 Memory is the real limit. Reserving contiguous KV for the maximum context (128k × 160 KiB ≈ 21 GB) per request would allow nine requests per replica. Paged KV allocates fixed 16-token blocks (2.5 MiB each here) on demand through a per-sequence block table, so waste is under one block per sequence, and blocks can be shared: requests with a common prefix point at the same blocks (reference-counted, copy-on-write for parallel samples).
 
-The scheduler works with a per-step token budget (for example 8,192): one token for each running sequence first, then chunks of waiting prompts (chunked prefill). A 30k-token prompt, about 1.25 s of replica time, is spread over many steps instead of freezing every stream. Admission checks that free blocks cover the prompt plus a watermark. When running sequences exhaust memory as they grow, the lowest-priority, most recent one is preempted and recomputed later, which is cheap while its prefix is still cached.
+The scheduler fills each step under a token budget: one token for each running sequence first, then chunks of waiting prompts (chunked prefill). The budget bounds the worst-case step: at ~24,000 prefill tokens/s per replica, every 512 prompt tokens add ~21 ms, so a replica that must hold p99 ITL ≤ 50 ms admits only a few hundred prompt tokens per step, while a prefill-only replica runs budgets of 8k or more. A 30k-token prompt, about 1.5 s of replica time once attention is counted, is spread over many steps instead of freezing every stream. Admission checks that free blocks cover the prompt plus a watermark. When running sequences exhaust memory as they grow, the lowest-priority, most recent one is preempted and recomputed later, which is cheap while its prefix is still cached.
 
 Batch size is the throughput/latency knob: step time grows with batch size and context length, so each pool gets a maximum batch that keeps p99 ITL ≤ 50 ms (150–250 sequences here). A few 100k-token contexts can dominate step time, so long-context requests go to a dedicated pool or get a per-replica concurrency cap. FP8 weights and KV halve the bytes read per step, with a small quality loss that is measured on evals before rollout. Speculative decoding (draft model or n-gram) speeds up individual streams at small batch sizes, but the gain shrinks as batches fill, so it is enabled only on a low-latency tier.
 
@@ -415,9 +415,9 @@ Limits stop abuse, not unfairness under saturation. When queues form, the router
 - **Session affinity instead of a KV-event index.** Consistent hashing on conversation id captures most chat reuse; good enough when the fleet is stable and cross-conversation reuse is mostly a system prompt every replica already holds.
 - **A different engine or router.** SGLang (radix-tree prefix cache), TensorRT-LLM, or other KV-aware routers are equally valid; the architecture (continuous batching, paged KV, prefix-aware routing, prefill/decode split) is the same.
 - **Different GPUs or parallelism.** On H200 or B200 a smaller TP group holds the same model; the same arithmetic gives the KV pool and step time. Models that do not fit in one node use pipeline or expert parallelism across nodes.
-- **BF16 instead of FP8.** Doubles weight and KV bytes, roughly halving concurrency per replica; chosen when quantisation loss is unacceptable for a model.
+- **BF16 instead of FP8.** Doubles weight and KV bytes: a TP=4 replica keeps ~130 GB for KV at 320 KiB/token (~400k tokens, a third of the FP8 figure), and each decode step reads twice the bytes, so decode throughput per GPU roughly halves. Chosen, usually with TP=8, when quantisation loss is unacceptable for a model.
 - **Cost-weighted limits.** Metering "units" where an output token weighs several input tokens matches decode cost better than a flat token count.
-- **Sharded Postgres or a document store for conversations.** At ~9k writes/s either works; one document per conversation is fine until conversations get very long.
+- **Sharded Postgres or a document store for conversations.** At ~23k writes/s either works; one document per conversation is fine until conversations get very long.
 - **WebSocket instead of SSE** when clients also push events mid-generation (voice, tool results).
 - **A separate batch API** on a preemptible low-priority pool, to fill off-peak capacity with offline work.
 
@@ -435,7 +435,7 @@ Limits stop abuse, not unfairness under saturation. When queues form, the router
 ## Follow-up Questions
 
 - **How does a Mixture-of-Experts flagship change the math?** Memory must hold all experts (total parameters), while compute and bandwidth per token follow the active parameters, so decode is cheaper per token but needs more HBM per replica. Large MoE models are served with expert parallelism across many GPUs, often with data-parallel attention; the all-to-all between experts over RDMA becomes the bottleneck, and prefill/decode disaggregation pays off more. KV per token depends on the attention design; latent-attention models store a much smaller compressed KV.
-- **A tenant sends 120k-token prompts. What happens?** The TPM reservation charges ~120k tokens up front and the request goes to the long-context pool. Prefill takes ~5 s of replica time (120k ÷ 24k tokens/s), spread by chunking, and its ~20 GB of FP8 KV limits a replica to a handful of such requests, so long-context concurrency is capped per tenant and priced accordingly.
+- **A tenant sends 120k-token prompts. What happens?** The TPM reservation charges ~120k tokens up front and the request goes to the long-context pool. Prefill takes ~5 s of replica time for the weight matmuls alone (120k ÷ 24k tokens/s), and attention, quadratic in length, roughly doubles that to ~10 s, spread by chunking; its ~20 GB of FP8 KV limits a replica to a handful of such requests, so long-context concurrency is capped per tenant and priced accordingly.
 - **How do you roll out a new model version?** Start a new pool, run offline evals and shadow traffic, then shift a small percentage at the router and compare TTFT, ITL, error rates and quality signals before ramping. Prefix caches are per version, so expect a warm-up dip in hit rate. Drain the old pool by stopping new routing and letting open streams finish.
 - **How do you know the prefix cache is working?** Engines report cached tokens per request; track hit rate by model, route and tenant. Misses come from prompt drift (diff consecutive prompts of a conversation), eviction (KV utilisation, offload-tier hit rates) or routing (requests not landing where the prefix is). Each has a different fix.
 - **Can outputs be reproducible?** A fixed seed is not enough: results change with batch composition, because kernels reduce in different orders at different batch sizes. Bitwise reproducibility needs batch-invariant kernels at a throughput cost, so seeds are offered as best effort.

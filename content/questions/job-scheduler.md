@@ -88,7 +88,7 @@ POST   /v1/jobs                          Idempotency-Key: <uuid>
     "executor": { "image": "billing/rollup:1.42", "command": ["rollup"], "resourceClass": "small" },
     "payload": {}, "timeoutSeconds": 900, "priority": "normal",
     "retry": { "maxAttempts": 4, "initialBackoffSeconds": 30, "maxBackoffSeconds": 900 },
-    "overlapPolicy": "forbid", "misfirePolicy": "run-once" }
+    "overlapPolicy": "skip", "misfirePolicy": "run-once" }
   → 201 { "jobId": "j_8f2c", "nextRunAt": "2026-12-18T11:00:00Z" }
 
 GET    /v1/jobs/{jobId}
@@ -133,7 +133,7 @@ schedulers scan.
 **executions**: PK `(job_id, scheduled_for)`; the public `execution_id` encodes this
 pair, so a lookup by id goes straight to the right shard and row. `tenant_id`,
 `partition_id`, `attempt`, `state` (QUEUED, RUNNING, RETRY_WAIT, SUCCEEDED, DEAD,
-CANCELLED), `lease_owner`, `lease_expires_at`, `fencing_token`, `queued_at`,
+CANCELLED), `lease_owner`, `lease_expires_at`, `fencing_token`, `cancel_requested`, `queued_at`,
 `started_at`, `finished_at`, `exit_code`, `error`, `log_ref`. The primary key doubles as
 the deduplication constraint and serves history reads in descending order; partial
 index `(partition_id, lease_expires_at) WHERE state = 'RUNNING'` for the lease sweeper.
@@ -497,9 +497,10 @@ visibility timeout as the liveness mechanism would force it to exceed the longes
 - **Push-based placement** (the scheduler assigns executions to specific hosts with
   bin-packing, as cluster schedulers do). Better for heterogeneous jobs with large
   CPU, memory or GPU requirements; pull from queues is simpler for small uniform jobs.
-- **Kafka as the ready queue.** Workable for short, uniform jobs; per-partition
-  ordering causes head-of-line blocking when one job is slow, so a queue with
-  per-message acknowledgment fits better here.
+- **Kafka as the ready queue.** Workable for short, uniform jobs; with classic
+  consumer groups, per-partition ordering causes head-of-line blocking when one job is
+  slow, so a queue with per-message acknowledgment fits better here. Kafka share
+  groups (queue semantics with per-record acknowledgment) remove most of that gap.
 
 ## Common Mistakes
 

@@ -107,7 +107,7 @@ driver live state   in-memory geo index, sharded by geography (soft state)
   status: OFFLINE | AVAILABLE | OFFERED | EN_ROUTE | ON_TRIP
 
 trips               distributed SQL (Spanner / CockroachDB class), key trip_id
-  trip_id, city_id, rider_id, driver_id, status, version, quote_hash,
+  trip_id, city_id, rider_id, driver_id, status, version, current_offer_id, quote_hash,
   fare_quoted, fare_final, surge, pickup, dropoff,
   requested_at, assigned_at, arrived_at, started_at, completed_at, cancel_reason
 trip_events         (trip_id, seq) -> type, actor, ts, location, client_seq
@@ -292,6 +292,10 @@ edges:
     to: notify
     label: status pushes
     style: dashed
+  - from: kafka
+    to: conn
+    label: trip status to apps
+    style: dashed
   - from: trip
     to: payment
     label: capture fare
@@ -336,7 +340,9 @@ routing engine for road ETAs in one call. Straight-line ranking alone is wrong: 
 **Sharding by geography, not driver id.** Matching queries are geographic; with a
 driver-id hash every query would fan out to every shard. Shards own cities, and
 megacities are split by res-5 parent cells (~250 km²). The largest city, ~60k drivers
-online, generates 15k updates/s, which one process handles easily. Each shard has a
+online, generates 15k updates/s, which one process handles easily. A pickup near a shard
+edge also queries the neighboring shard; the CAS on the driver's entry in its owning
+shard decides if two areas want the same driver. Each shard has a
 standby fed the same stream; even a cold restart is full again after one ping interval,
 since every online driver re-reports within 4 s. Entries older than 20 s are excluded
 from matching, and after 60 s without a ping the driver is marked offline.
@@ -369,9 +375,9 @@ A busy area's window holds tens of requests and a few hundred drivers, which sol
 milliseconds. Sparse areas dispatch immediately, since a window would hold one request.
 
 **Offer protocol.**
-1. Reserve: compare-and-set the driver's status `AVAILABLE → OFFERED` with an offer id and a 15 s expiry. If it fails, the driver's state changed (went offline, reserved for an overlapping request); use the next candidate.
+1. Reserve: compare-and-set the driver's status `AVAILABLE → OFFERED` with an offer id and a 15 s expiry, and record that id as the trip's `current_offer_id`. If the CAS fails, the driver's state changed (went offline, reserved for an overlapping request); use the next candidate.
 2. Send the offer down the driver's connection, falling back to a push notification.
-3. Accept: the Trip Service runs `UPDATE trips SET status='DRIVER_ASSIGNED', driver_id=?, version=version+1 WHERE trip_id=? AND status='MATCHING'` and inserts `driver_active` in the same transaction. If the rider cancelled or the offer expired, zero rows change and the driver sees "no longer available".
+3. Accept: the Trip Service runs `UPDATE trips SET status='DRIVER_ASSIGNED', driver_id=?, version=version+1 WHERE trip_id=? AND status='MATCHING' AND current_offer_id=?` and inserts `driver_active` in the same transaction. If the rider cancelled or the offer expired and was replaced, zero rows change and the driver sees "no longer available"; if the driver already has an active trip, the `driver_active` insert fails and the transaction aborts.
 4. Decline or timeout: release the driver with a short cooldown for this request and offer the next candidate. After ~2 minutes without an accept the trip becomes `NO_DRIVERS_FOUND`.
 
 Offering to several drivers at once and taking the first accept is faster, but most
@@ -386,6 +392,7 @@ MATCHING -> DRIVER_ASSIGNED -> DRIVER_ARRIVED -> IN_PROGRESS -> COMPLETED -> PAI
 MATCHING -> NO_DRIVERS_FOUND
 MATCHING | DRIVER_ASSIGNED | DRIVER_ARRIVED -> CANCELLED_BY_RIDER
 DRIVER_ASSIGNED | DRIVER_ARRIVED -> MATCHING          (driver cancels: re-dispatch)
+DRIVER_ARRIVED -> CANCELLED_NO_SHOW                    (rider absent 5 min, fee)
 ```
 
 - Each transition is a conditional update on `(status, version)` plus an event and an outbox row in one transaction; a transition from the wrong state is rejected.
@@ -483,7 +490,7 @@ surge and notifications fall behind.
   description: >
     Candidates are ranked by road-network ETA rather than straight-line distance, and
     the design states whether it assigns greedily or in short batching windows and why.
-  weight: 3
+  weight: 2
 - id: no-double-booking
   title: No driver assigned to two riders
   description: >
@@ -538,6 +545,9 @@ surge and notifications fall behind.
 ## Trade-offs and Alternatives
 
 - **Redis GEO sharded by city** instead of a custom H3 index. Fewer custom parts and radius queries out of the box; a strong default unless you need hierarchical cell aggregation.
+- **In-memory quadtree per area, rebuilt every ~10–15 s** from a hash map of latest
+  positions. Valid: queries read slightly stale cells and re-check each candidate's
+  current position in the map, which avoids per-ping splits and merges.
 - **Geohash or S2 cells** instead of H3. Both index well; S2 has precise containment and hierarchy, geohash maps neatly onto key ranges. Choice of cell system matters less than sharding by geography.
 - **HTTP posts for location plus push notifications for offers** instead of persistent connections. Simpler infrastructure; more overhead per update and slower, less reliable offers.
 - **Greedy immediate dispatch** instead of batching windows. Better for sparse markets and an MVP; batching pays off in dense areas at peak.

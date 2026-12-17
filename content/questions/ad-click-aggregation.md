@@ -43,7 +43,7 @@ Ad selection and ad serving already exist. Start at the moment the user clicks.
 - Redirect: tracking adds under 50 ms at p99; click capture available 99.99%.
 - Durability: a click is in a replicated log (or, during a log outage, on the tracker's local disk) before the user is redirected.
 - Freshness: an aggregate reflects a click within 2 minutes at p99, about 1 minute typically.
-- Correctness: each valid click is counted exactly once in aggregates despite retries, replays and failures. Real-time totals within 0.5% of final; final billing counts exact with respect to the raw archive and the final fraud labels.
+- Correctness: each valid click is counted exactly once in aggregates despite retries, replays and failures. Real-time totals within 0.5% of a batch recount under the same rules (offline fraud labels are reported separately); final billing counts exact with respect to the raw archive and the final fraud labels.
 - Query: p99 under 500 ms for an ad or advertiser over 24 hours, under 100 ms for top-N; 5,000 queries/s at peak; 99.9% availability.
 - Retention: minute aggregates 90 days, hourly aggregates and raw events 3 years.
 
@@ -70,7 +70,7 @@ Ad selection and ad serving already exist. Start at the moment the user clicks.
 **Aggregates**
 
 - 2B / 1,440 ≈ 1.4M clicks per minute. Popular ads collapse into one row per (ad, minute, country, device), but most of the 10M ads get fewer than one click a minute, so assume about 0.8M rows per minute: 1.15B rows/day.
-- About 25 B per row compressed in a columnar store: about 29 GB/day; 90 days ≈ 2.6 TB, 5.2 TB with two replicas. Hourly rollups are well under 10% of that.
+- About 25 B per row compressed in a columnar store: about 29 GB/day; 90 days ≈ 2.6 TB, 5.2 TB with two replicas. Hourly rollups shrink far less than 60x because most keys get only a few clicks an hour; assume about a quarter of the minute rows, ~7 GB/day or ~8 TB over 3 years.
 
 **Stream processing state**
 
@@ -123,7 +123,7 @@ Advertiser endpoints check that the caller's account owns the ad, campaign or ad
 
 **Final aggregates**: `ad_clicks_final` with the same schema, written by the daily reconciliation job, plus hourly rollups for ranges older than 90 days. The query service reads final rows for reconciled days and real-time rows for the rest.
 
-**Top-N lists** (Redis): `top:{scope}:{window}` → a JSON list of 100 (ad_id, clicks) with `window_end`, replaced every minute. Scopes are global plus about 300 categories; windows are 1, 5 and 60 minutes: about 900 keys × 3 KB ≈ 2.7 MB.
+**Top-N lists** (Redis): `top:{scope}:{window}` → a JSON list of 100 (ad_id, clicks) with `window_end`, replaced every minute by a write that is skipped if the stored `window_end` is newer, so a job replay cannot regress it. Scopes are global plus about 300 categories; windows are 1, 5 and 60 minutes: about 900 keys × 3 KB ≈ 2.7 MB.
 
 **Billing** (PostgreSQL): `campaign_daily_clicks(campaign_id, date, billable_clicks, invalid_clicks, status, run_id, finalized_at)` with primary key (`campaign_id`, `date`); `billing_adjustments(id, campaign_id, date, delta_clicks, reason, run_id, created_at)`, append-only; `reconciliation_runs(date, run_id, status, stream_total, batch_total)`. This data is small, transactional and audited, so a relational database fits.
 
@@ -314,7 +314,7 @@ The tracker's spill path is at-least-once on purpose: a click spilled after a Ka
 - Hold the watermark back by minutes: nearly complete results, but every dashboard is that much staler.
 - Emit at the watermark, keep window state for an allowed lateness, and re-emit updated rows (the reference). Late clicks within 15 minutes update their window, which re-emits its full count with a higher version, and the upsert replaces the earlier row. Clicks later than that go to a `clicks-late` side output. They are still in the raw archive, so the daily reconciliation counts them; an alert fires if they exceed 0.01% of traffic, which usually means a spill backlog.
 
-**Freshness arithmetic.** A click at the start of minute T: the window ends at T + 60 s, fires when the watermark passes at about T + 80 s, is committed by the next checkpoint at T + 90 s at the latest, and is queryable in Pinot a few seconds later: about 95 s, inside the 2-minute target. A click late in the minute shows up after about 35 s.
+**Freshness arithmetic.** A click at the start of minute T: the window ends at T + 60 s, fires when the watermark passes at about T + 80 s, is committed by the next checkpoint at T + 90 s at the latest, and is queryable in Pinot a few seconds later: about 95 s, or ~105 s with the query service's 10 s response cache, inside the 2-minute target. A click late in the minute shows up after about 35 s.
 
 **Day boundaries.** The billing day is the UTC day of `click_ts`. Raw files are partitioned by arrival hour, so the reconciliation job for day D reads arrivals for D and the first hours of D + 1 and filters on `click_ts`. It starts at 02:00 UTC, after the 15-minute lateness horizon and the 1-hour spill-drain target have passed.
 
@@ -361,7 +361,7 @@ Real-time numbers are provisional for three reasons: clicks later than the 15-mi
 1. Reads the raw archive for day D (plus D − 1, so an impression first clicked before midnight is not counted twice, and the early hours of D + 1 for stragglers).
 2. Joins the offline model's invalid-traffic labels.
 3. Applies the same validation, deduplication and aggregation logic as the stream.
-4. Compares totals per campaign with the streaming numbers. If the overall difference exceeds 0.5%, or any campaign differs by more than 1% and 100 clicks, publication is held and an engineer is alerted; otherwise it continues.
+4. Compares totals per campaign with the streaming numbers, using the batch counts before offline labels are applied, so pipeline errors are not confused with fraud reclassification (which is reported as its own delta). If the overall difference exceeds 0.5%, or any campaign differs by more than 1% and 100 clicks, publication is held and an engineer is alerted; otherwise it continues.
 5. Writes final minute rows to `ad_clicks_final`, marks the day reconciled (the query service switches to final rows), and writes `campaign_daily_clicks` with status final.
 
 Invoices are generated only from final rows. Fraud found after invoicing (within a 30-day window) triggers a rerun of the affected days and append-only rows in `billing_adjustments` (credits), never edits to invoiced numbers.
@@ -448,6 +448,7 @@ Invoices are generated only from final rows. Fraud found after invoicing (within
 ## Trade-offs and Alternatives
 
 - **Raw events straight into an OLAP store** (ClickHouse with materialized views, or Druid or Pinot with ingestion-time rollup), aggregating at write or read time without a separate stream processor. Fewer moving parts and valid at 2B rows/day. Exact deduplication and windowed fraud rules then run upstream or in the daily batch, and real-time numbers are less exact.
+- **Local append-only log tailed by a shipper** (the classic log-watcher pattern): the tracker fsyncs each click to a local file before redirecting and an agent ships the file to Kafka. Redirect latency no longer depends on Kafka at all, but a lost host loses the clicks not yet shipped (seconds' worth), so it suits replicated or network-attached volumes. Equivalent to the reference's spill path used all the time.
 - **Micro-batch streaming** (Spark Structured Streaming) instead of Flink: tens of seconds of latency, well inside the 2-minute target; attractive when the team already runs Spark for the batch side.
 - **Kafka Streams**: no separate cluster, state in local RocksDB backed by changelog topics, exactly-once through Kafka transactions. Good at moderate scale; 120 GB of deduplication state and repartitioning at 150k events/s are heavier to operate.
 - **Wide-column or key-value store for aggregates** (Cassandra, Bigtable, DynamoDB keyed by ad and minute) with absolute-value upserts: excellent for per-ad lookups at high query rates; weak at ad-hoc group-bys, so advertiser breakdowns need their own precomputed tables.
@@ -470,7 +471,7 @@ Invoices are generated only from final rows. Fraud found after invoicing (within
 
 ## Follow-up Questions
 
-- **The Flink job is down for 30 minutes. What happens?** Redirects are unaffected and clicks accumulate in Kafka (7-day retention). The job restarts from its last checkpoint; the backlog is about 1,800 s × 23,000 ≈ 41M events, and with about 300,000 events/s of spare capacity it catches up in under 3 minutes. Event time puts clicks into the right minutes and idempotent outputs prevent double counting. Meanwhile the watermark-lag alert fires and dashboards show a "data delayed" banner.
+- **The Flink job is down for 30 minutes. What happens?** Redirects are unaffected and clicks accumulate in Kafka (7-day retention). The job restarts from its last checkpoint; the backlog is about 1,800 s × 23,000 ≈ 41M events at average load, and with about 300,000 events/s of spare capacity it catches up in under 3 minutes (at peak, ~200M events take 7–17 minutes). Event time puts clicks into the right minutes and idempotent outputs prevent double counting. Meanwhile the watermark-lag alert fires and dashboards show a "data delayed" banner.
 - **How would you add impressions and click-through rate?** Impressions are about 100x clicks (200B/day). Same pipeline shape on a separate topic, aggregated into the same (ad, minute, country, device) keys; CTR is computed at query time as clicks divided by impressions. Exact real-time impression deduplication would need about 12 TB of state, so rely on idempotent logging at the ad server and exact deduplication in the batch job.
 - **Advertisers have daily budgets. How do you stop serving their ads in time?** Pacing needs spend within seconds, not exactness. A separate branch keeps per-campaign spend from validated clicks in a fast key-value store that ad servers read; small overspend is tolerated, and the billing job caps the charge at the budget.
 - **How do you go multi-region?** Trackers in each region write to a regional Kafka cluster so capture never depends on another region. Raw topics are mirrored into the aggregation region; alternatively each region aggregates and the per-minute rows are summed, since counts are additive. An impression is served and almost always clicked in one region; the rare cross-region duplicates are removed by the daily batch over the merged archive.

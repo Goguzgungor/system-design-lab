@@ -58,12 +58,12 @@ Assumptions: 1M msg/s average, 3M peak, 1 KB each; 3 consumer groups per topic o
 - Ingress: 1 GB/s average, 3 GB/s peak uncompressed → 0.5 GB/s average and 1.5 GB/s peak on the wire and on disk.
 - Replication: every byte is copied to 2 followers → 3 GB/s broker-to-broker at peak, all of it cross-AZ.
 - Consumer egress: 3 groups × 1.5 GB/s = 4.5 GB/s at peak.
-- Requests: producers batch per partition (linger about 5 ms, batches of tens of KB). At ~32 KB per compressed batch, 1.5 GB/s is about 50k batches/s instead of 3M individual messages, and several batches share one request. Batching is what makes the message rate affordable.
+- Requests: producers batch per partition (linger about 5 ms) and send every batch bound for one broker in one request. Batch size depends on each producer's rate to a partition: 1.5 GB/s over 20,000 partitions is only ~75 KB/s per partition, ~375 B per 5 ms window, so batches are large only on busy partitions, for keyless traffic (the sticky partitioner fills one batch at a time) or with few high-volume producers. Planning figure: ~4 KB per compressed batch → ~375k batches/s (~16k per broker), several per request, instead of 3M individual messages. Small, chatty producers threaten that budget; they get a longer linger or go through a batching proxy.
 
 **Storage**
 - Per day: 0.5 GB/s × 86,400 s ≈ 43 TB compressed.
 - Keeping 7 days × 3 replicas on broker disks: 43 × 7 × 3 ≈ 900 TB, about 1.2 PB with 30% headroom.
-- Reference: keep 24 h on local NVMe and move older segments to object storage. Local: 43 TB × 3 ≈ 130 TB, about 170 TB with headroom. Object storage: 43 TB × 7 ≈ 300 TB stored once, because the object store provides its own redundancy.
+- Reference: keep 24 h on local NVMe and move older segments to object storage. Local: 43 TB × 3 ≈ 130 TB, about 170 TB with headroom. Object storage: 43 TB × 6 days past local retention ≈ 260 TB stored once, because the object store provides its own redundancy.
 
 **Brokers**
 - Network: peak egress = 3 GB/s replication + 4.5 GB/s consumers = 7.5 GB/s. A 25 Gbit/s NIC is about 3 GB/s; running it at ≤ 40% gives ~1.2 GB/s per broker, so at least 7 brokers.
@@ -119,7 +119,7 @@ Everything the platform persists is itself a log; there is no external database.
 | `00000000000052428800.log` | Segment of record batches in offset order, named by its base offset; rolled at 1 GiB or 6 hours |
 | `.index` | Sparse offset index: relative offset (4 B) → file position (4 B), one entry per ~4 KB of log |
 | `.timeindex` | Timestamp (8 B) → relative offset (4 B), for seeking by time |
-| `.snapshot` | Producer state at the segment boundary: producerId → epoch and last 5 batch sequence ranges |
+| `.snapshot` | Producer state at the segment boundary: producerId → epoch, last sequence and offset, open transaction start |
 | `leader-epoch-checkpoint` | (leader epoch, start offset) pairs, used for truncation after failover |
 
 A record batch header holds base offset, length, partition leader epoch, CRC, attributes (codec, transactional, control), last offset delta, base and max timestamp, producerId, producerEpoch, base sequence and record count. Records inside store only offset and timestamp deltas plus key, value and headers, so per-record overhead is a few bytes.

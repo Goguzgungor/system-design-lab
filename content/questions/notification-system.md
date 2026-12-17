@@ -109,7 +109,7 @@ Product services authenticate as services; the inbox, preference and device endp
 
 - **notification_requests** (Cassandra): partition key `notification_id`. Fields: caller, user_id, category, priority, template_id and version, params, send_at, expires_at, created_at. TTL 30 days.
 - **deliveries** (Cassandra): partition key `notification_id`, clustering key `(channel, device_id)`. Fields: status (queued, suppressed, sending, sent, delivered, failed, expired), attempts, provider_message_id, last_error, updated_at. TTL 30 days. A copy keyed by `(user_id, day)` serves support lookups.
-- **inbox_items** (Cassandra): partition key `user_id`, clustering key `item_id` (time-ordered, descending). Fields: title, body, deep_link, image_url, category. TTL 90 days. **inbox_state** holds `last_read_item_id`, so mark-all-read is one write and the unread badge counts items above the watermark (capped at 99).
+- **inbox_items** (Cassandra): partition key `user_id`, clustering key `item_id` (time-ordered, descending, derived from the request's created_at and delivery id, so reprocessing overwrites rather than duplicates). Fields: title, body, deep_link, image_url, category. TTL 90 days. **inbox_state** holds `last_read_item_id`, so mark-all-read is one write and the unread badge counts items above the watermark (capped at 99).
 - **device_tokens** (DynamoDB-style key-value store): partition key `user_id`, sort key `device_id`. Fields: platform, token, app_version, locale, last_seen, enabled.
 - **preferences** (same key-value store): partition key `user_id`. Fields: overrides map of `category → channel → on/off`, quiet hours, time zone, locale. Missing entries fall back to category defaults.
 - **templates, categories, campaigns** (Postgres): template_id, version, channel, locale, subject and body with placeholders; category defaults and priority; campaign definition, status and progress cursor. Low volume; one primary plus a replica suffices.
@@ -126,7 +126,7 @@ Why these stores: requests, deliveries and inbox items are about 2B writes/day, 
 
 **Sending.** Channel senders consume their topic, claim the delivery in Redis to suppress duplicates, take a token from the provider's rate limiter and call the provider (HTTP/2 to APNs and FCM, the email provider's API, the SMS aggregator's API). They update the delivery status. Retryable failures go to delayed retry topics; permanent failures are marked failed; an "unregistered" token response disables that device.
 
-**Feedback.** Providers call our webhook endpoint with delivery receipts, bounces, spam complaints and STOP replies. The webhook handler updates delivery status, suppresses hard-bounced addresses, and turns STOP or complaints into preference changes. APNs and FCM only confirm acceptance, so push receipt and open events come from the app itself.
+**Feedback.** Providers call our webhook endpoint with delivery receipts, bounces, spam complaints and STOP replies. Each provider call carries our delivery id as metadata, so the webhook handler maps events straight to the delivery row; it updates status, suppresses hard-bounced addresses, and turns STOP or complaints into preference changes. APNs and FCM only confirm acceptance, so push receipt and open events come from the app itself.
 
 **Campaigns.** The campaign service reads the segment snapshot, splits it into batches of 1,000 user ids and produces them to `requests.promotional` at the campaign's maximum rate. The same routers expand them.
 
@@ -222,6 +222,13 @@ edges:
     style: dashed
   - from: campaign
     to: pg
+  - from: gw
+    to: campaign
+    label: POST /campaigns
+  - from: router
+    to: sched
+    label: quiet-hours deferral
+    style: dashed
   - from: req
     to: router
     style: dashed
@@ -247,6 +254,9 @@ edges:
   - from: senders
     to: providers
     label: rate-limited calls
+  - from: senders
+    to: redis
+    label: dedup claim, opt-out check
   - from: senders
     to: store
     label: status
@@ -350,7 +360,7 @@ Where to evaluate preferences:
 
 The reference checks in the router and repeats a cheap opt-out check in the sender. Preference writes go to the key-value store and then publish an invalidation that deletes the Redis entry; cache entries also have a 60-second TTL, which bounds staleness to the one-minute compliance target. Critical categories such as OTPs and security alerts bypass preferences, quiet hours and caps, but still respect legal SMS opt-outs. Email always includes a one-click unsubscribe header, which large mailbox providers now require from bulk senders.
 
-Quiet hours: if a non-critical notification lands inside the user's quiet window, the router re-enqueues it in the scheduler for the end of the window, provided it is still within its TTL; otherwise it is suppressed and recorded as such.
+Quiet hours: if a non-critical notification lands inside the user's quiet window, the router re-enqueues it in the scheduler for the end of the window plus random jitter, provided it is still within its TTL; otherwise it is suppressed and recorded as such.
 
 Frequency caps: `INCR cap:{user}:{category}:{local date}` with a 48-hour expiry. The router increments before sending and suppresses once over the cap. Counting before sending can over-count when a later step fails, but under-delivering a promotion is acceptable.
 

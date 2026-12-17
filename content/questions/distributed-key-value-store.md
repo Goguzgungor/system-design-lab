@@ -42,7 +42,7 @@ Focus on the storage system itself, not on an application that uses it.
 - **Availability:** 99.99% for reads and writes; writable with one node or one AZ down.
 - **Latency:** p99 < 10 ms at QUORUM inside the region; p50 ~1–2 ms.
 - **Scale:** 100B keys, ~110 TB logical today and doubling yearly; 2M reads/s and 500k writes/s at peak.
-- **Durability:** 3 replicas in 3 AZs; acknowledged writes survive loss of any node or any single AZ.
+- **Durability:** 3 replicas in 3 AZs; writes acknowledged at QUORUM or ALL survive loss of any node or any single AZ (ONE trades this away for latency).
 - **Consistency:** tunable. A QUORUM read after a completed QUORUM write returns that write or a newer one; all replicas converge eventually; compare-and-set is linearizable.
 - **Elasticity:** adding a node moves only the data it takes over, throttled so latency targets hold.
 - **Operability:** no central component on the request path; replicas heal themselves after failures.
@@ -102,7 +102,7 @@ ReplayHints(targetNode)
 
 - The client library caches the token map and sends each request to a replica of the key, which acts as coordinator. This saves a hop compared with a separate router tier.
 - The returned `timestamp` is the version: it orders writes under last-write-wins and is what `CompareAndSet` can check against.
-- Timeouts are ambiguous (the write may have landed on some replicas), so clients retry with the same timestamp, which makes the retry an idempotent overwrite.
+- Timeouts are ambiguous (the write may have landed on some replicas). Retrying a put or delete is safe because it writes the same value again, only with a newer coordinator timestamp; counter increments are not idempotent, so the library does not retry them automatically.
 
 ## Data Model
 
@@ -480,7 +480,7 @@ edges:
 
 ## Follow-up Questions
 
-- **How would you extend this to three regions?** Replicate per region (3 replicas in each, 9 total), use LOCAL_QUORUM so requests wait only for in-region replicas, and replicate across regions asynchronously, with the coordinator forwarding one copy per remote region. LWW or CRDT merge handles cross-region conflicts; EACH_QUORUM is available for rare writes that must be durable everywhere, and cross-region compare-and-set pays a ~100 ms Paxos round.
+- **How would you extend this to three regions?** Replicate per region (3 replicas in each, 9 total), use LOCAL_QUORUM so requests wait only for in-region replicas, and replicate across regions asynchronously, with the coordinator forwarding one copy per remote region. LWW or CRDT merge handles cross-region conflicts; EACH_QUORUM is available for rare writes that must be durable everywhere, and cross-region compare-and-set pays several cross-region round trips (hundreds of milliseconds) for its Paxos phases.
 - **One key receives 300k reads/s. What do you do?** Three replicas cannot absorb it. Cache that key on coordinators or in the client library for a short TTL (say 1 s) with request coalescing so one miss hits storage, and serve it at consistency ONE from any replica. For a hot write key, split it into sub-keys (sharded counters) and merge on read.
 - **How do you back up and restore to a point in time?** Snapshot SSTables with hard links (they are immutable), upload them incrementally to object storage, and archive commit log segments. Restore loads the snapshot into a cluster with the same token layout and replays archived commit logs up to the target time.
 - **How would you add range queries later?** Make the key composite: a partition key that is hashed for placement plus a sort key ordered within the partition, which gives scans within one partition (the wide-column model). Global ordered scans require range partitioning.

@@ -74,7 +74,7 @@ Storage, payments database:
 Storage, ledger:
 
 - A capture posts 3 entries (PSP receivable, seller payable, commission). Settlements and payouts are posted per batch rather than per payment, and refunds are rare, so the amortized cost is about 4 entries per payment.
-- 20M × 4 = 80M entries/day, about 930/s on average and 9,000/s at peak. At about 300 B per entry including indexes: 24 GB/day, about 9 TB/year, about 60 TB over the 7-year retention. Partition by month.
+- 20M × 4 = 80M entries/day, about 930/s on average and at most 9,000/s at peak (if every peak payment captured immediately). At about 300 B per entry including indexes: 24 GB/day, about 9 TB/year, about 60 TB over the 7-year retention. Partition by month.
 
 Other:
 
@@ -135,6 +135,8 @@ payment_attempts     PK attempt_id            -- also the idempotency key sent t
   status (pending|succeeded|failed|unknown), psp, psp_ref, error_code, sent_at, completed_at
 
 refunds              PK refund_id;  payment_id, amount_minor, status, idempotency_key
+idempotency_keys     PK (payment_id, idempotency_key);  operation, request_hash, response, created_at
+                     -- capture / void / refund calls; pruned after 7 days
 payment_transitions  PK (payment_id, seq);  from_status, to_status, cause (api|webhook|recovery), at
 outbox               PK id;  aggregate_id, event_type, payload, created_at   -- read by CDC, pruned after 7 days
 psp_events           PK (psp, psp_event_id);  payload_ref, received_at, processed_at
@@ -181,8 +183,9 @@ and most of the PCI DSS burden, out of our backend.
 **Capture, void and refund** follow the same pattern: idempotent API call, attempt row
 committed before the PSP call, state transition plus outbox row on the result. Refunds
 are child records. A conditional update on the payment row
-(`refunded_minor + :amount <= captured_minor`) serializes concurrent refunds on the same
-payment, so two support agents cannot refund the same item twice.
+(`refunded_minor + :amount <= captured_minor`) reserves the amount before the PSP call
+(released if the PSP rejects it) and serializes concurrent refunds on the same payment,
+so two support agents cannot refund the same item twice.
 
 **Event propagation.** Change data capture on the Postgres write-ahead log publishes
 outbox rows to Kafka `payment-events`, partitioned by payment id so the events of one
@@ -408,7 +411,7 @@ that keep timing out; tolerate reordering, since a late "authorized" after "capt
 a no-op in a forward-only state machine.
 
 Authorization expiry matters for authorize-then-capture. Holds lapse after a period that
-depends on the card network and merchant category, commonly around 7 days for online
+depends on the card network and merchant category, commonly 5 to 7 days for online
 purchases. `auth_expires_at` is stored per payment, and a scheduled job re-authorizes
 orders that have not shipped shortly before expiry, so captures do not fail on stale
 authorizations.
@@ -541,7 +544,6 @@ Payouts run on top of the ledger:
     minor units with explicit currency and a defined rounding rule. Balances derive from
     entries and are auditable.
   weight: 3
-  signals: [sql-db, sharded-db]
 - id: reliable-event-propagation
   title: Reliable propagation from payment state to ledger and order systems
   description: >
@@ -623,5 +625,5 @@ Payouts run on top of the ledger:
 - **How do you handle multiple currencies?** Accounts are per currency and entries are never summed across currencies. A conversion is an explicit ledger transaction through an FX account at a rate locked at checkout (a quote id stored on the payment), and the difference between the quoted rate and the PSP's actual rate is posted as FX gain or loss during reconciliation.
 - **How are chargebacks handled?** A dispute webhook (confirmed with a status query) creates a dispute record and moves the payment to DISPUTED. The ledger debits the seller's payable and credits PSP receivable for the disputed amount plus the fee; if the seller's balance is short, the reserve covers it. Evidence submission is a separate workflow with deadlines; a won dispute posts a reversing transaction.
 - **A ledger entry was posted with the wrong amount. How do you fix it?** Never edit it. Post a reversing transaction that negates the original and a new correct transaction, both linked to the original by reference, so the audit trail shows the mistake and the correction.
-- **How do you run this in multiple regions?** Each payment gets a home region when it is created and every write for it goes there; the shard's data replicates to a standby region for disaster recovery. Failover promotes the standby after confirming replication is caught up, because RPO 0 matters more than seconds of RTO. Active-active writes to the same payment are avoided; a distributed SQL store with synchronous cross-region commits is the alternative if regional failure must be fully transparent.
+- **How do you run this in multiple regions?** Each payment gets a home region when it is created and every write for it goes there; the shard's data replicates to a standby region for disaster recovery. Failover promotes the standby after confirming replication is caught up, because RPO 0 matters more than seconds of RTO; if the old region is unreachable, the last seconds of unreplicated writes are rebuilt from PSP status queries and reconciliation. Active-active writes to the same payment are avoided; a distributed SQL store with synchronous cross-region commits is the alternative if regional failure must be fully transparent.
 - **How do you prove the ledger is correct continuously, not just once a day?** Enforce balanced transactions at write time, run an hourly trial balance that must sum to zero per currency, check that every terminal payment state has exactly one matching posting, and alert on any account whose stored balance differs from the sum of its entries.

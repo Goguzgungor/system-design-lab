@@ -123,7 +123,7 @@ DELETE /api/v1/silences/<id>
 - `index`: a symbol table (each label string stored once), series → chunk references with time ranges, and postings lists, one sorted list of series refs per `label=value` pair.
 - `meta.json`: tenant, min and max time, resolution (raw, 5m, 1h), compaction level, source blocks.
 
-The compactor merges 2-hour blocks into 24-hour blocks, removes the second zone's duplicate copy, and writes downsampled blocks. A per-series columnar layout compresses about 10x better than a row per sample, immutable blocks on object storage are cheap and durable, and postings lists turn a selector such as `service="checkout"` and `status=~"5.."` into an intersection of sorted lists.
+The compactor merges 2-hour blocks into 24-hour blocks, removes the second zone's duplicate copy, and writes downsampled blocks. A per-series columnar layout compresses about 10x better than a row per sample, and postings lists turn a selector such as `service="checkout"` and `status=~"5.."` into an intersection of sorted lists.
 
 **Configuration (PostgreSQL).** `rule_groups(tenant, namespace, name, interval, spec_yaml, version, updated_at)` with primary key (tenant, namespace, name); `notification_routes(tenant, matchers, receiver, group_by)`; `tenant_limits(tenant, max_samples_per_s, max_active_series, max_series_per_metric)`; dashboards as JSON. Small, human-edited data that needs transactions and an audit trail: relational fits.
 
@@ -367,7 +367,7 @@ Rejecting beats the alternatives: silent drops hide data people think they have,
     Rules are evaluated periodically by sharded evaluators with persisted pending
     state; a separate notification stage deduplicates, groups, inhibits, silences and
     routes, so a shared failure produces a few notifications, not hundreds.
-  weight: 3
+  weight: 2
   signals: [notification-service, third-party-api, scheduler]
 - id: alerting-reliability
   title: Alerting survives failures and detects missing data
@@ -404,7 +404,7 @@ Rejecting beats the alternatives: silent drops hide data people think they have,
 - **Columnar OLAP store** (ClickHouse and similar): strong for high-cardinality analytics, weaker for the many small per-series reads alerting generates.
 - **Relational database with a time-series extension**: fine up to about a million active series, not 50M.
 - **Streaming alert evaluation** alongside query-based rules, for simple thresholds at very high rule counts.
-- **A managed service**: removes operational load at the price of cost and control at 50M series.
+- **Kafka consumers into an off-the-shelf clustered TSDB** (VictoriaMetrics, M3, InfluxDB), with alert state in a key-value store and notifications sent through a queue to stateless sender workers: the common textbook shape, valid if cardinality limits, downsampling and deduplication by alert fingerprint are still covered.
 
 ## Common Mistakes
 

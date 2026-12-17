@@ -88,8 +88,6 @@ GET    /api/v1/links?cursor=...       # caller's links, newest first
 GET    /api/v1/links/{code}/stats?from=...&to=...&granularity=hour
 ```
 
-The redirect is the only unauthenticated, latency-critical endpoint; `/api` traffic goes through the API gateway.
-
 ## Data Model
 
 **links**: key-value store (e.g. DynamoDB or Cassandra), partition key `code`.
@@ -212,9 +210,9 @@ edges:
 
 ### Generating short codes
 
-- **Hash the long URL** (SHA-256, keep 42 bits, base62). The same URL always gets the same code, but truncated hashes collide as often as random codes, so creates still need a conditional write and a salted rehash loop. And two customers shortening one URL usually expect separate links and stats.
+- **Hash the long URL** (SHA-256 reduced mod 62^7, base62). The same URL always gets the same code, but truncated hashes collide as often as random codes, so creates still need a conditional write and a salted rehash loop. And two customers shortening one URL expect separate links and stats.
 - **Random 7-character code with put-if-absent.** Stateless and simple. The collision chance per attempt equals the fill ratio: near zero today, ~10% after ten years. A valid choice.
-- **Counter with leased ranges.** The allocator keeps `next_block_start` in a strongly consistent store; each Link Service instance atomically claims 10,000 IDs and serves them from memory. At 3,500 creates/s that is 0.35 leases per second; a crashed instance wastes at most one partial block. Instances lease ahead when half a block is used, so an allocator outage leaves minutes of runway.
+- **Counter with leased ranges.** The allocator keeps `next_block_start` in a strongly consistent store; each Link Service instance atomically claims 10,000 IDs and serves them from memory. At 3,500 creates/s that is 0.35 leases per second. Each instance holds a few spare blocks, so an allocator outage leaves minutes of runway; a crash wastes those IDs, negligible in a 3.5T space.
 
 Raw sequential IDs are enumerable and concentrate writes in a range-partitioned store, so each ID passes through a keyed bijection before encoding: a small Feistel network over 42 bits (2^42 ≈ 4.4T), re-applied while the result is ≥ 62^7 (cycle-walking, ~1.25 iterations on average). Uniqueness is preserved; codes look random.
 
@@ -225,9 +223,9 @@ Raw sequential IDs are enumerable and concentrate writes in a range-partitioned 
 - **Tiers.** In-process LRU (~100K entries, 30 s TTL), then Redis (~30 GB over 6 shards, each good for over 100K GETs/s), then the links table.
 - **Hot keys.** A viral link at 100K clicks/s would otherwise hit one Redis shard; across 200 redirect instances each serves ~500 req/s for it from its LRU. Concurrent misses for one code collapse into a single fetch (single-flight), so an expiring entry causes no stampede.
 - **Misses.** Confirmed misses are cached as "not found" for 60 s and IPs with high 404 rates are throttled, so code scanners do not reach the store.
-- **Invalidation.** In each region, a consumer of the local table replica's change stream deletes the Redis key once an update has replicated there; deleting earlier would let a concurrent miss re-cache the old value. The 30 s LRU TTL bounds the rest, inside the 60 s takedown target.
+- **Invalidation.** In each region, a consumer of the local table replica's change stream deletes the Redis key once an update has replicated there (deleting earlier would let a concurrent miss re-cache the old value), and again 5 s later in case a slow miss read the old row just before. The 30 s LRU TTL bounds the rest, inside the 60 s takedown target.
 - **301 vs 302.** Browsers cache a 301 indefinitely: fewer requests, but returning visitors bypass analytics and can never be redirected elsewhere or protected by a takedown. The reference returns 302 with `Cache-Control: private, max-age=0` and offers 301 to owners who want neither analytics nor edits.
-- **Expiry** is checked on every read (410); TTL deletion runs later and only reclaims space.
+- **Expiry** is checked on every read (410); TTL deletion only reclaims space later.
 
 ### Storage, partitioning and multiple regions
 
@@ -312,8 +310,9 @@ Events go to 64 partitions without a key. The Flink job pre-aggregates inside ea
 
 ## Trade-offs and Alternatives
 
-- **Random codes with put-if-absent** instead of a counter: no allocator to operate; better when the team wants the fewest moving parts.
+- **Random codes with put-if-absent** instead of a counter: no allocator; better when the team wants the fewest moving parts.
 - **Hash-based codes with collision handling:** right when deduplication is required, such as a per-owner "same URL, same link" guarantee (index `owner_id + hash(long_url)`).
+- **Key-generation service** handing out batches from a pre-filled pool of random unused codes: same guarantees as leased ranges, plus a pool to store and refill.
 - **Locally generated 64-bit IDs (Snowflake-style):** no central allocator, but codes grow to 11 characters.
 - **Relational database:** at a few million links a day, one Postgres primary with read replicas plus Redis is simpler and adequate; at this scale, shard by code (Citus, Vitess).
 - **Redirects at the edge:** CDN edge functions resolving codes from a replicated edge key-value store give the lowest global latency, with analytics from edge logs.
@@ -335,7 +334,7 @@ Events go to 64 partitions without a key. The Flink job pre-aggregates inside ea
 
 - **A link gets 1M clicks per second for an hour. What breaks first?** The LRU keeps it off Redis, so the limits are fleet CPU and regional bandwidth. Autoscale, and in extreme cases cache that redirect at the CDN for ~10 s and count clicks from edge logs.
 - **How do you take down a phishing link everywhere within a minute?** Set `status = disabled`; change-stream consumers evict the Redis key in every region within seconds and the 30 s LRU TTL covers the rest. A 301 already in browsers cannot be recalled.
-- **What happens if the ID allocator is down?** Instances keep issuing from current and pre-leased blocks for minutes; redirects are unaffected. The allocator itself is a replicated, strongly consistent store, so outages are short.
+- **What happens if the ID allocator is down?** Instances keep issuing from current and pre-leased blocks for minutes; redirects are unaffected.
 - **How would you support custom domains like `go.brand.com/x`?** Key links by `(domain, code)`, route on the Host header, and issue TLS certificates automatically once the customer proves domain control via DNS.
 - **Can codes of expired or deleted links be reused?** No. Reuse would send old printed or bookmarked links somewhere new; the code space is large enough to never recycle.
 - **A destination was clean at creation but is compromised later. What then?** Periodically re-scan active links against reputation feeds, prioritized by click volume, and disable or show a warning interstitial for flagged ones.

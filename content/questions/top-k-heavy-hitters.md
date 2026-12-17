@@ -113,7 +113,7 @@ Stage 2 is keyed, so each key's complete count lives on one task. The global top
 
 **Batch path.** Two hours after midnight UTC, a Spark job reads the previous day's Parquet, deduplicates by `eventId`, drops bot traffic and computes the exact top 1,000 per scope into `trending_daily`. It also compares the result with the live 24-hour list captured at midnight as an accuracy check.
 
-**Freshness budget.** Kafka (~1 s) + pre-aggregation flush (5 s) + waiting for the minute to close (up to 60 s) + watermark delay (20 s) + merge (≤ 10 s) + API cache (5 s) + CDN TTL (15 s) ≈ 115 s worst case, inside the 2-minute target.
+**Freshness budget.** Kafka (~1 s) + pre-aggregation flush (5 s) + waiting for the minute to close (up to 60 s) + watermark delay (20 s) + merge (≤ 10 s) + API cache (5 s) + CDN TTL (15 s) ≈ 116 s if every stage hits its maximum at once (~70 s on average), inside the 2-minute target.
 
 ```graph
 title: Top-K trending pipeline
@@ -231,7 +231,7 @@ edges:
 - **Count-Min Sketch plus a candidate heap.** A d × w grid of counters. Each event increments one cell per row, and the estimate is the minimum across rows. It never undercounts, and it overcounts by at most εN with probability 1 − δ, where w = ⌈e/ε⌉ and d = ⌈ln(1/δ)⌉. For the global 1-hour window at peak, N ≈ 350k × 3,600 ≈ 1.26B. With ε = 10⁻⁵ the error is at most ~12,600 views; with δ = 1%, d = 5 and w = 271,829, which is 1.36M counters × 4 B ≈ 5.4 MB. A sketch only answers "how many for this item?", so a min-heap of current top candidates must be kept alongside it. Sketches with the same hash functions merge by adding cells, and a window sketch is the sum of its minute sketches. Subtracting an expired minute is valid as long as the conservative-update optimization is not used. The costs: one sketch per scope per bucket (201 × 60 for the hourly window) must be sized to each scope's traffic. The error is relative to total window volume, so mid-list items in large windows are visibly overcounted. And without key partitioning, 64 tasks each ship a 5.4 MB global sketch every minute (~350 MB/min).
 - **Space-Saving / Misra-Gries summaries.** Keep m counters; when a new item arrives and all counters are taken, it replaces the smallest and inherits its count. Every item with frequency above N/m is guaranteed to be present, and overcount is at most N/m. With m = 10,000 for K = 100, the error is at most 0.01% of window traffic in about 0.5 MB. Summaries are mergeable but cannot subtract, so a sliding window has to merge per-bucket summaries at query time.
 
-**Choice.** The key space here is bounded (~200M keys per day), and 32 GB of distributed state is cheap. Exact state therefore removes accuracy debates over creator-facing numbers and makes the merge provably correct. Sketches become the better tool when the key space is effectively unbounded (search queries, URLs, IP addresses, user-item pairs), or when counting must happen in memory-constrained places such as every API host or edge location.
+**Choice.** The key space here is bounded (~200M keys per day), and 32 GB of distributed state is cheap. Exact state therefore removes accuracy debates over creator-facing numbers and makes the merge provably correct. A Count-Min-plus-heap design that states ε, δ and memory, re-scores candidates per window and keeps the batch path for exact numbers is an equally passing answer and the one many interviewers expect. Sketches become the better tool when the key space is effectively unbounded (search queries, URLs, IP addresses, user-item pairs), or when counting must happen in memory-constrained places such as every API host or edge location.
 
 ### Sliding windows and late events
 
@@ -250,7 +250,7 @@ edges:
 **Why naive merging is wrong.** Suppose each of 10 workers computes a local top 10 from whatever events it happened to receive. Video X gets 900 views on each worker, 9,000 in total. Meanwhile each worker's local top 10 consists of different videos with 1,000 views each that appear nowhere else. X is the global number one but appears on no local list. Fixes:
 - **Partition by key before ranking (reference).** The union of local top-K lists then provably contains the global top K.
 - **Bigger candidate lists** (top 10,000 per worker) reduce misses but do not remove them, and candidates' counts are still partial.
-- **Sketch merge.** Add the sketches cell by cell, then re-estimate the union of all candidates against the merged sketch.
+- **Sketch merge.** Adding sketches cell by cell fixes the counts but not recall: candidates still come from local heaps, which miss X. Either key-partition the sketch stage too (each worker owns a slice of videos, with its own sketch and heap), or have each of P workers report every item whose local estimate exceeds T/P, where T is the current K-th global count. Any item above T globally must clear that bar on at least one worker.
 
 **Merge cost.** Each (window, scope) merge combines 64 lists of 100 entries per minute, which takes microseconds. The global scope is a single key at stage 3 but receives only 64 small messages per minute, so it is not a hot spot. Producing the local lists is the heavier step: each task scans its live keys (~3M for the 24-hour window) into a size-100 min-heap per (window, scope), a few seconds per minute. If that becomes a bottleneck, the 24-hour lists can refresh every 5 minutes.
 
@@ -272,8 +272,8 @@ edges:
 - id: precomputed-lists
   title: Lists are precomputed continuously, not computed per request
   description: >
-    A streaming job maintains windowed counts and publishes each top-K list once per
-    minute to a fast store; requests never aggregate raw events.
+    A streaming job maintains windowed counts (exact or sketched) and publishes each
+    top-K list once per minute to a fast store; requests never aggregate raw events.
   weight: 3
   signals: [stream-processor, cache]
 - id: bounded-counting-state
@@ -287,21 +287,23 @@ edges:
   title: Partial results merged correctly
   description: >
     Recognizes that local top-K lists from arbitrarily partitioned workers can miss
-    the true top K; partitions by item before ranking, or merges sketches and
-    re-estimates candidates.
+    the true top K; partitions by item before ranking (exact counters or a
+    per-partition sketch and heap), or merges sketches and re-scores a candidate set
+    wide enough to contain every global top-K item.
   weight: 3
 - id: sliding-window-buckets
   title: Sliding windows from time buckets with event-time semantics
   description: >
-    Windows are built from minute/hour buckets with expiry by subtraction (or
-    equivalent), use event time and watermarks, and define how late events are
-    handled.
+    Windows are built from minute/hour buckets (counters or per-bucket sketches) with
+    expiry by subtraction or by re-summing buckets, use event time and watermarks,
+    and define how late events are handled.
   weight: 3
 - id: hot-key-preaggregation
   title: Viral items do not overload one worker
   description: >
-    Local pre-aggregation (combiners) or key salting before the keyed stage, and
-    ingestion partitioned so one item cannot create a hot partition.
+    Local pre-aggregation (combiners) or key salting before any keyed stage, or
+    counting on evenly partitioned workers with mergeable sketches; ingestion
+    partitioned so one item cannot create a hot partition.
   weight: 2
 - id: durable-buffered-ingest
   title: Durable, replayable event buffer
@@ -335,7 +337,7 @@ edges:
 
 ## Trade-offs and Alternatives
 
-- **Sketch-based counting.** Count-Min Sketch with candidate heaps, or Space-Saving, on each worker, with sketches merged centrally. Memory stays fixed however many keys exist, at the price of approximate counts. This is the better choice for unbounded key spaces (search queries, URLs) or when counting runs on many hosts.
+- **Count-Min Sketch plus heap as the counting core** (the common textbook answer, fully valid). Workers keep per-minute sketches per scope sized from ε and δ; a window sketch is the sum of its minute sketches. Candidates are items whose minute estimate exceeded T/60 (T is the current K-th window count; anything above T must pass that in some minute), divided by P again if workers are not key-partitioned, and are re-scored against the window sketch each minute. With the batch path supplying exact daily numbers, this is the classic fast/slow-path design; Space-Saving per bucket works the same way. Memory stays fixed however many keys exist, at the price of bounded overcounting. Better for unbounded key spaces (search queries, URLs) or counting on many hosts.
 - **Lambda architecture.** An approximate fast path plus a batch path that overwrites lists with exact numbers every hour. This suits teams with strong batch infrastructure that need audited numbers sooner than daily.
 - **Real-time OLAP store** (Druid, Pinot, ClickHouse). The stream writes per-minute counts per (scope, video), and a scheduled `GROUP BY ... ORDER BY views DESC LIMIT 100` refreshes each list. There is less custom code and ad-hoc windows and dimensions come for free, but 24-hour queries need hourly rollups and the cluster costs more. This is a good fit when many teams want flexible top-N slices.
 - **Redis sorted sets as counters.** `ZINCRBY` per (scope, minute) set after pre-aggregation, and `ZUNIONSTORE` over the last 60 sets for a window. Simple at modest volume, but each minute set holds millions of members and 24-hour unions are heavy. This works for smaller products.
@@ -358,7 +360,7 @@ edges:
 
 - **How would you compute "rising" instead of raw counts?** Score each item by its last-hour count against its expected count, for example the average of its previous 24 hourly buckets plus a smoothing constant, with a minimum-views floor. The buckets already exist in stage 2, so this is another ranking function over the same state.
 - **How would you add a category dimension?** Each event expands into more keys (global, country, category, country × category). State and stage-1 output grow roughly with the number of keys per event, so add only the combinations product needs and estimate the extra state first.
-- **How do you resist view farming?** Besides bot tagging, count at most one view per (user, video) per hour. Kafka is already partitioned by `userId`, so stage 1 can deduplicate locally with a per-hour Bloom filter (~300M pairs at 1% false positives ≈ 360 MB in total) without an extra shuffle.
+- **How do you resist view farming?** Besides bot tagging, count at most one view per (user, video) per hour. Kafka is already partitioned by `userId`, so stage 1 can deduplicate locally with a per-hour Bloom filter (up to ~1B pairs in a peak hour at 1% false positives ≈ 1.2 GB across all tasks) without an extra shuffle.
 - **What changes if K becomes 10,000?** Merge traffic grows 100× to ~100 MB/s if applied everywhere, so limit large K to the global scope and widen local lists only there. With sketches, candidate heaps must grow accordingly.
 - **Kafka is unavailable for 30 minutes. What do users see?** Collectors buffer to local disk and clients retry, and the API keeps serving the last lists with their `asOf`. The shelf is hidden after 10 minutes, and event-time processing restores correct lists after catch-up.
 - **Can you serve "top videos of the last 7 days" from the daily lists?** Not exactly: a video ranked 1,001st every day can be in the weekly top 100. Either run the query on the warehouse's per-video daily totals, or accept an approximation and label it.

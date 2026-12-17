@@ -258,7 +258,6 @@ too often. A single priority queue fails because the top thousand URLs can all b
 to one site. A FIFO ignores importance and, since most links on a page point to the
 same host, produces bursts against that host.
 
-
 1. **One shared queue plus per-host locks** (Kafka or SQS, a Redis lock with TTL per host). Simple, but most dequeues hit a busy host and are requeued, wasting work and losing priority in the churn.
 2. **Central per-host queues in Redis** (a sorted set per host plus a global sorted set of hosts by next-allowed time). Fine up to a few thousand pages/s and ~100M queued URLs, but a 10B-URL frontier (~1.5 TB) in RAM is expensive and the global set becomes a hot spot.
 3. **Two-stage frontier, sharded by domain** (reference). Each shard owns a set of registered domains. Admitted URLs go into one of ~8 priority bands. A refill step pulls from the bands with weighted randomness, high bands more often, into per-host FIFO queues. A min-heap orders hosts by next-allowed fetch time. `Lease` pops the top host if its time has passed and hands out its head URL. The host goes back into the heap only after `Complete`, with next-allowed = completion time + delay.
@@ -370,7 +369,8 @@ timestamps and CSRF tokens change the bytes on every fetch. Conditional GETs mak
 unchanged checks cheap: a 304 has no body. News homepages, sitemaps with
 lastmod dates and feeds sit in a fast lane with 5–15 minute intervals, and links found
 there enter the highest priority band. The remaining ~30% of the budget goes to new
-URLs; the split is tuned from measured freshness and coverage.
+URLs and to slow sampling of the ~8B long-tail URLs; the split is tuned from measured
+freshness and coverage.
 
 ### Spider traps, hostile servers and failure handling
 

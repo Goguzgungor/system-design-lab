@@ -157,7 +157,7 @@ DELETE /v1/posts/{post_id}
   `rendition` is for example `640.avif` or `720p/seg_00004.m4s`. Objects are
   immutable; changing media creates a new `media_id`.
 - **Feed inbox** (Redis): `feed:{user_id}` → list of `(post_id, author_id)`, newest
-  first, capped at 500. Exact order barely matters because the feed is ranked.
+  first, capped at 500.
 - **Feed session** (Redis, 30-minute TTL): `fs:{user_id}:{session}` → the ranked list
   for the current scroll session.
 
@@ -258,6 +258,9 @@ nodes:
   - id: ranker
     type: ml-model
     label: Feed Ranking Models
+  - id: likes-store
+    type: wide-column-db
+    label: Cassandra (likes, counts)
 edges:
   - from: client
     to: gateway
@@ -303,6 +306,9 @@ edges:
   - from: post-svc
     to: meta-db
   - from: post-svc
+    to: likes-store
+    label: like rows, counts
+  - from: post-svc
     to: kafka
     label: post-published
     style: dashed
@@ -337,9 +343,9 @@ edges:
 ### Getting bytes from a phone into storage
 
 **Option A: upload through the API servers.** Simple, and bytes can be validated as
-they arrive. But mobile uplinks are slow: 3,500 uploads/s × about 20 s each means
-70,000 connections streaming through servers sized for short API calls, and internal
-bandwidth doubles.
+they arrive. But mobile uplinks are slow: 3,500 uploads/s at about 2 s per photo and
+20 s per video (≈ 6 s on average) means about 20,000 open connections on servers sized
+for short API calls, and internal bandwidth doubles.
 
 **Option B: single pre-signed PUT to object storage.** The server signs a URL valid
 for, say, 15 minutes for one key and size; the client uploads directly. App servers
@@ -351,8 +357,7 @@ Each part is retried on its own, and the client can ask which parts arrived afte
 reconnect.
 
 The reference uses B for photos (1.5 MB usually finishes in one try) and C via
-multipart pre-signed URLs for videos. Upload endpoints are regional, so the first
-hop is short.
+multipart pre-signed URLs for videos.
 
 Four details make it robust:
 
@@ -492,10 +497,11 @@ server-side gain, makes images seem instant.
   weight: 3
   signals: [cdn]
 - id: feed-fanout
-  title: Feed built with hybrid fan-out
+  title: Feed generation that copes with very large accounts
   description: >
-    Post IDs are pushed into follower inboxes for normal accounts and pulled at read
-    time for accounts with very large followings; feeds store IDs, not media.
+    Feeds hold post IDs, not media. Post IDs are pushed into follower inboxes for
+    normal accounts and pulled at read time for very large accounts (or another
+    scheme whose read and write cost is justified with numbers).
   weight: 3
   signals: [worker, cache, event-stream]
 - id: metadata-blob-separation

@@ -242,7 +242,8 @@ The reference leases for keys with limits above 1,000 req/s and for route-wide c
 - id: algorithm-choice
   title: Algorithm matched to the limit semantics
   description: >
-    Picks token bucket, GCRA or sliding window counter for rates and explains why
+    Picks token bucket (or the equivalent GCRA, a leaky bucket used as a meter) or
+    sliding window counter for rates and explains why
     (explicit bursts, constant memory per key); knows the fixed-window boundary
     spike and the memory cost of a timestamp log.
   weight: 3
@@ -323,4 +324,4 @@ The reference leases for keys with limits above 1,000 req/s and for route-wide c
 - **How would you cap concurrent in-flight requests?** Increment on start, decrement on finish, with each slot a lease expiring after the request timeout so crashed gateways do not leak slots.
 - **A customer says they were throttled under their limit. How do you investigate?** Decision events show which rule denied and where; usual causes are regional shares, the daily quota, or a shared IP rule.
 - **Does this stop DDoS?** Only application-level abuse by identifiable callers. Volumetric attacks must be absorbed earlier at the CDN or scrubbing edge.
-- **What if a region's Redis Cluster is lost entirely?** Buckets restart full, giving one extra burst; daily quotas can be rebuilt from decision events if they matter for billing.
+- **What if a region's Redis Cluster is lost entirely?** Buckets restart full, giving one extra burst; daily quotas are rebuilt from gateway access logs, since decision events sample allows.

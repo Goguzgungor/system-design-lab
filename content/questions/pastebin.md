@@ -12,7 +12,7 @@ timeLimitMinutes: 35
 
 We want to build a service where people paste text, such as code, logs or config files, and get a link they can share. Anyone with the link can view the text in the browser or download it raw.
 
-Pastes can be set to expire. Developers rely on the service daily, so it needs to be fast and dependable.
+Pastes can be set to expire. Developers rely on it daily, so it must be fast and dependable.
 
 Design the backend.
 
@@ -106,7 +106,7 @@ Why this split: metadata is small and queried by several keys; content is large,
 
 **Read.** The page is a static app shell on the CDN; the browser fetches metadata from the API and content from `pastecontent.example` via the CDN. On a miss, the Paste Service reads metadata from a replica (falling back to the primary if not found, so a just-created paste works), checks status, visibility and `expires_at`, and streams the gzip bytes unchanged. Public and unlisted responses carry `Cache-Control: public, max-age = min(remaining lifetime, 1 h)`; private and burn-after-read responses carry `no-store`.
 
-**Background.** The Abuse Scanner consumes `paste.created`, checks the blob with detectors and reputation feeds, and can set `status = removed`. The Expiry Sweeper marks due pastes `expired` every minute. The Cleanup Worker deletes blobs and purges CDN URLs for every non-active paste. A nightly reconciliation job deletes blobs that no row references.
+**Background.** The Abuse Scanner consumes `paste.created`, checks the blob with detectors and reputation feeds, and can set `status = removed`. The Expiry Sweeper marks due pastes `expired` every minute. The Cleanup Worker deletes blobs and purges CDN URLs for every non-active paste. A nightly reconciliation job deletes blobs older than a day that no row references, so in-flight creates and replica lag never cause a wrong delete.
 
 ```graph
 title: Pastebin reference architecture
@@ -311,7 +311,7 @@ Raw content comes from a separate, cookie-less domain as `text/plain; charset=ut
 - id: edge-caching-immutable-content
   title: Edge caching of immutable pastes
   description: >
-    Public and unlisted pastes are served from a CDN with purge on removal; private
+    Public and unlisted pastes are cached (CDN or origin cache) with purge on removal; private
     and burn-after-read pastes are never publicly cached.
   weight: 2
   signals: [cdn, cache]
@@ -342,6 +342,7 @@ Raw content comes from a separate, cookie-less domain as `text/plain; charset=ut
 - **Hybrid inline storage** of small pastes in the metadata row: fewer object GETs and lower miss latency, at the cost of two code paths.
 - **Lifecycle rules by expiry-class prefix** as the main deletion path: least code when removals are only fixed expiry classes.
 - **Content-addressed deduplication** (key = SHA-256, reference counts): saves storage on repeated pastes, but complicates deletion and can reveal that someone else uploaded the same content.
+- **Key-generation service** handing out pre-generated random IDs: no insert collisions, one more service to run.
 - **Presigned GET redirects** instead of streaming through the service: offloads the origin, but unique URLs defeat CDN caching; good for private pastes.
 
 ## Common Mistakes
@@ -359,6 +360,6 @@ Raw content comes from a separate, cookie-less domain as `text/plain; charset=ut
 
 - **How would you add versioned editing?** A `paste_versions` table `(paste_id, version, blob_key)`; each edit uploads a new blob. Versioned URLs cache for the paste's lifetime; the "latest" URL gets a short max-age and a purge on edit.
 - **A paste hits a news site and gets 50K reads/s. What happens?** The CDN serves it; the origin shield turns misses into about one origin fetch per max-age window.
-- **How would you add search over public pastes?** Index public pastes asynchronously after scanning; never index unlisted or private ones. The Cleanup Worker also deletes them from the index.
+- **How would you add search over public pastes?** Index public pastes asynchronously after scanning; never index unlisted or private ones. The Cleanup Worker also unindexes removed pastes.
 - **What if pastes up to 1 GB were allowed?** Multipart presigned uploads straight to object storage, a finalize call that verifies size and hash, scanning before the paste becomes visible, and a truncated preview with range requests in the viewer.
 - **The Cleanup Worker was down for a day. What is the impact?** Nothing expired is served, since reads and CDN max-age enforce expiry; only storage and the 24 h deletion target suffer. At ~500 deletions/s, net of ~70/s new expiries, the 6M-row backlog drains in about four hours. Alert on the oldest pending cleanup.

@@ -52,13 +52,13 @@ Design a system that gives any backend service (orders, posts, messages, payment
 - 12 bits of sequence: 4,096 IDs per ms per worker, 4.096M/s.
 
 **Fleet**
-- RPC handling is the limit, not bits. A node serves ~50k RPCs/s; with an average batch of 20 IDs, the largest region needs 300k / 20 = 15k RPCs/s, one node's worth. Run 6 per region (2 per availability zone) for failures and rolling deploys; 6 of 128 worker IDs leaves room for lease churn and growth.
+- RPC handling is the limit, not bits. A node serves ~50k RPCs/s; with an average batch of 20 IDs, the largest region needs 300k / 20 = 15k RPCs/s, under a third of one node. Run 6 per region (2 per availability zone) for failures and rolling deploys; 6 of 128 worker IDs leaves room for lease churn and growth.
 - Per node at peak: 300k / 6 = 50k IDs/s = 50 per ms against a ceiling of 4,096 per ms.
 
 **Storage and network**
 - The service stores no IDs. etcd holds two small keys per worker ID: 3 × 128 × 2 × ~200 B ≈ 150 KB.
 - Payload: 600k × 8 B = 4.8 MB/s.
-- Downstream, 8-byte keys instead of 16-byte UUIDs save 8 B per row in the primary key and in every index holding it: 13B × 8 B ≈ 104 GB/day per index.
+- Downstream, 8-byte keys instead of 16-byte UUIDs save 8 B per row in every index holding the key: 13B × 8 B ≈ 104 GB/day per index.
 
 ## API Design
 
@@ -78,7 +78,7 @@ IDs travel as strings in JSON because JavaScript numbers lose precision above 2^
 The service stores no IDs. Its state:
 
 - **Worker lease, etcd per region:** `/idgen/r1/workers/9` → `{holder: "idgen-r1-b-2"}`, bound to a 30 s lease and deleted when it expires. Created by a transaction that succeeds only if the key is absent, so two nodes can never hold the same worker ID.
-- **Ceiling, same etcd, no lease:** `/idgen/r1/ceilings/9` → `{max_ts_ms: 30359658112}`, the highest timestamp the holder may issue; it outlives the holder. etcd fits both: tiny data, linearizable writes through Raft, leases and compare-and-swap built in.
+- **Ceiling, same etcd, no lease:** `/idgen/r1/ceilings/9` → `{max_ts_ms: 30359658112}` (ms since the ID epoch), the highest timestamp the holder may issue; it outlives the holder. etcd fits both: tiny data, linearizable writes through Raft, leases and compare-and-swap built in.
 - **Node memory:** `worker_id`, `last_ts_ms`, `sequence`, time of last successful renewal.
 - **Layout constants:** epoch and bit widths, compiled into the service and the decode library; never changed once IDs exist.
 - **Callers' databases:** IDs as BIGINT primary keys. Shard by a hash of the full ID, not by ID range (every new row would land on the newest range) or by low bits (see deep dives).
@@ -87,11 +87,11 @@ The service stores no IDs. Its state:
 
 **Startup.** A node waits until chrony reports its clock synchronized to the regional time source. It then claims a free worker ID in its region's etcd with a create-if-absent transaction, reads the `max_ts_ms` ceiling left by any previous holder, and waits until its clock passes it. Only then does it pass readiness and join the internal load balancer.
 
-**Issue path.** A caller's client library refills its buffer with a batch over gRPC through the load balancer. The node reads its clock under a lock (or one compare-and-swap on a packed state word). A new millisecond resets the sequence to 0; the same millisecond increments it; past 4,095 the node waits for the next millisecond. It builds `(ts − epoch) << 22 | region << 19 | node << 12 | sequence` and returns the batch. With no disk or network work, a batch takes microseconds; the RPC dominates.
+**Issue path.** A caller's client library refills its buffer with a batch over gRPC through the load balancer. The node reads its clock under a lock (or one compare-and-swap on a packed state word). A new millisecond resets the sequence to 0; the same millisecond increments it; past 4,095 the node waits for the next millisecond. It builds `(ts − epoch) << 22 | region << 19 | node << 12 | sequence` and returns the batch. With no I/O, a batch takes microseconds; the RPC dominates.
 
-**Background.** Every 5 s the node renews its lease and raises its ceiling. It exports clock offset, backward-jump events, sequence-exhaustion waits and lease age; alerts fire on offset above 20 ms or any failed renewal.
+**Background.** Every 5 s the node renews its lease and raises its ceiling. It exports clock offset, backward jumps, sequence-exhaustion waits and lease age; alerts fire on offset above 20 ms or any failed renewal.
 
-**Regions.** Each region has its own etcd and region code, so regions never coordinate, and an isolated region keeps issuing IDs that cannot collide with anyone else's.
+**Regions.** Each region has its own etcd and region code, so regions never coordinate and an isolated region keeps issuing IDs no other region can produce.
 
 ```graph
 title: Snowflake-style ID service (two regions)
@@ -203,7 +203,7 @@ A duplicated worker ID produces duplicate IDs silently, so this is the core corr
 - **Kubernetes StatefulSet ordinals.** Unique per pod while the platform guarantees at most one pod per ordinal; reasonable for one cluster per region.
 - **Leases in a coordination service (etcd or ZooKeeper).** **The reference.**
 
-The node creates `/idgen/r1/workers/{n}` only if absent, bound to a 30 s lease, trying free numbers in random order. Every 5 s it refreshes the lease, then raises its ceiling to `now + 15 s` with a transaction guarded on still owning the worker key. It never issues an ID with a timestamp past the ceiling, so if renewals fail it stops within 15 s, well before the lease can expire and the worker ID can go to another node. A new holder waits until its own clock passes the stored ceiling, which covers a previous holder whose clock ran fast. The price: an etcd outage longer than 15 s stops issuance in that region, which a 5-member etcd across three zones makes rare; uniqueness outranks availability.
+The node creates `/idgen/r1/workers/{n}` only if absent, bound to a 30 s lease, trying free numbers in random order. Every 5 s it refreshes the lease, then raises its ceiling to `now + 15 s` in a transaction guarded on the worker key still carrying its own lease ID, not its hostname, which a replacement pod can share. It never issues a timestamp past the last ceiling etcd confirmed, so if renewals fail it stops within 15 s, before the lease expires. A new holder waits until its clock passes the stored ceiling, so old and new holders' timestamps never overlap, even if the old node was paused past its lease or its clock ran fast. The price: an etcd outage longer than 10–15 s stops issuance in that region, which a 5-member etcd across three zones makes rare; uniqueness outranks availability.
 
 ### Clocks that move backwards
 
@@ -225,7 +225,7 @@ The reference anchors wall time at startup (after the ceiling wait) and advances
     Fits 64 bits, roughly time-ordered, no coordination per ID; rejects alternatives
     with reasons (UUIDs too large, random 64-bit collides by the birthday bound, a
     central counter bottlenecks).
-  weight: 3
+  weight: 2
   signals: [id-generator]
 - id: uniqueness-by-construction
   title: Uniqueness by construction
@@ -301,6 +301,6 @@ The reference anchors wall time at startup (after the ceiling wait) and advances
 - **How do you get the creation time from an ID?** `(id >> 22) + epoch` in milliseconds; this enables time-range queries and time-based partitioning without a separate column.
 - **A region needs more than 128 workers. What changes?** Assign it a second unused region code (5 of 8 are free), doubling its workers without changing the layout.
 - **Can these IDs appear in public URLs?** They leak creation time and rough volume and are enumerable. For public use, expose a keyed, reversible encoding of the ID or a separate random public ID.
-- **etcd in a region is down for minutes. What happens?** Nodes stop at their 15 s ceilings, client buffers last briefly, then callers fall back to a neighbouring region's ID service; IDs remain unique because the region bits differ, at the cost of ~70 ms latency.
+- **etcd in a region is down for minutes. What happens?** Nodes stop at their ceilings within 15 s, client buffers last briefly, then callers fall back to a neighbouring region's ID service; IDs remain unique because the region bits differ, at the cost of ~70 ms latency.
 - **How do you test uniqueness?** Property tests with a fake clock that stalls and jumps back under many threads, plus a canary that pulls IDs from every node and checks for duplicates.
 - **How would you hit 10× the throughput?** Add nodes and enlarge batches; 1,024 workers × 4.096M/s ≈ 4B IDs/s, so the bits never limit.

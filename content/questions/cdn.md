@@ -347,7 +347,7 @@ The reference uses option 2 by default. For very large properties with global au
 2. **Eager delete by enumeration.** Find every matching object and delete it. Cheap for one URL (hash the key, delete). Tag and prefix purges, though, need disk scans or large tag → keys indexes on every server, and purging a popular tag touches millions of entries.
 3. **Lazy invalidation rules (the reference for tag, prefix and all).** A purge becomes a rule (property, scope, value, purged_at). On each lookup the server checks the object's `stored_at` against the rules for its property: a hash lookup per tag, a per-property prefix trie, and the property-wide rule. An object stored before a matching rule counts as expired. Soft purge revalidates with its ETag; hard purge refetches. Applying a purge costs O(1) per server, a hit costs a few hash lookups, and a rule is dropped once the property's maximum TTL plus stale window has passed.
 
-The reference deletes URL purges directly by key and uses rules for the other scopes.
+The reference applies URL purges directly to the entry by key (delete, or mark stale for a soft purge) and uses rules for the other scopes.
 
 **Propagation.**
 - The control-plane API appends the purge to Kafka and returns a purge ID. Each PoP's purge agent consumes from its region's mirror, broadcasts the purge inside the PoP, collects acknowledgments from every server, then commits its offset and reports back. Typical global completion is 1–2 s, mostly cross-region replication.
@@ -362,7 +362,7 @@ The problem: 1M hostnames, millions of new connections a minute, keys needed in 
 
 **Issuance and renewal.**
 - Managed certificates come from ACME CAs. Validation uses HTTP-01, answered by our own edges once the customer's CNAME points at us, or DNS-01, where the customer delegates `_acme-challenge` to a zone we control so we can issue before traffic moves.
-- Public certificate lifetimes are being cut in stages, to 200 days from March 2026 and 47 days by 2029, so renewal must be fully automatic. Renew at about two thirds of the lifetime, keep two CAs for redundancy, and alert on any certificate within 14 days of expiry.
+- Public certificate lifetimes are being cut in stages, to 200 days from March 2026, 100 days from March 2027 and 47 days from March 2029, so renewal must be fully automatic. Renew at about two thirds of the lifetime, keep two CAs for redundancy, and alert on any certificate within 14 days of expiry.
 - Issue ECDSA P-256 certificates by default, because ECDSA signing is far cheaper than RSA-2048. Serve an RSA certificate only to old clients that do not offer ECDSA.
 
 **Where private keys live.**
@@ -378,7 +378,7 @@ The problem: 1M hostnames, millions of new connections a minute, keys needed in 
 
 **Toward the origin.** Shields validate the origin's certificate against the configured hostname, can present a client certificate (authenticated origin pulls) so the origin rejects traffic that bypasses the CDN, and reuse pooled connections so most origin requests skip the handshake.
 
-**Rotation and revocation.** OCSP is optional for public CAs and some have retired it, so the design relies on short-lived certificates and fast reissue. On renewal or key compromise, an event on the config log makes edges drop the cached certificate and key, and the old wrapped key is deleted.
+**Rotation and revocation.** OCSP is optional for public CAs and some have retired it, so the design relies on short-lived certificates and fast reissue. On renewal or key compromise, an event on the config log makes edges drop the cached certificate and key, and the old wrapped key is deleted; after a compromise the certificate is also revoked at the CA.
 
 ## Key Points
 

@@ -115,7 +115,7 @@ Media never goes through these endpoints: after signaling, each client exchanges
   - `meeting_instances`: `instance_id`, meeting_id, started_at, ended_at, home_region, recording ids.
   - `recordings`: `recording_id`, instance_id, status (`capturing | processing | ready | failed`), object keys, duration, size, retention date.
 - **Live room state: Redis cluster in the meeting's home region**, all keys of a meeting hash-tagged onto one shard. `room:{instance_id}` holds SFU hosts, version, locked and recording flags; `room:{instance_id}:participants` maps participant_id → user, role, SFU host, published tracks, muted, hand raised. A pub/sub channel per room fans changes out to signaling nodes. Updates run as Lua scripts that bump `version`, so every client sees changes in one order. Keys expire 10 minutes after the last participant leaves.
-- **SFU registry: etcd** with host → region, zone, capacity, participants, CPU, health, held under a lease renewed every second (2 s TTL), so a dead host disappears on its own.
+- **SFU registry: etcd, one cluster per region** (~650 hosts each) with host → region, zone, capacity, participants, CPU, health, held under a lease renewed every second (2 s TTL), so a dead host disappears on its own.
 - **Meeting and QoS events: Kafka.** Consumers write per-participant bitrate, loss, jitter, RTT and freezes into a time-series store (30-day retention), and attendance into the analytics warehouse for reports.
 - **Recordings and chat exports: object storage**, served through a CDN with signed URLs.
 
@@ -267,7 +267,7 @@ edges:
 
 In one meeting a receiver on fibre can take 720p of the speaker while one on a train can barely take 200 kbps. The sender cannot encode for each receiver, so the system gives the SFU choices and lets it pick per receiver.
 
-- **Simulcast.** The sender encodes the camera at 2–3 resolutions (720p/360p/180p) as independent streams and the SFU forwards one per receiver. It costs ~35% more upstream and encoder work (1.65 vs 1.2 Mbps), and moving a receiver to another layer needs a keyframe on that layer.
+- **Simulcast.** The sender encodes the camera at 2–3 resolutions (720p/360p/180p) as independent streams and the SFU forwards one per receiver. It costs ~38% more upstream and encoder work (1.65 vs 1.2 Mbps), and moving a receiver to another layer needs a keyframe on that layer.
 - **SVC (scalable video coding).** One stream with spatial and temporal layers (VP9 or AV1); the SFU drops the layers a receiver does not need. Switching down is instant and upstream overhead is lower, but codec and hardware-encoder support is still uneven across devices.
 - **Temporal layers**, where the encoder supports them, let the SFU cut frame rate (30 → 15 → 7.5 fps) for a congested receiver without waiting for a keyframe.
 

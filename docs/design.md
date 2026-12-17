@@ -156,7 +156,7 @@ dimension scores and key-point coverage (weights from the keypoints block).
 | 20 | online-judge | Design an Online Judge (LeetCode) | medium | productivity |
 | 21 | live-comments | Design Live Comments for Live Streams | medium | social |
 | 22 | flash-sale | Design a Flash Sale System | medium | commerce |
-| 23 | dropbox | Design Dropbox / Google Drive | medium | media |
+| 23 | dropbox | Design Dropbox / Google Drive | medium | productivity |
 | 24 | youtube | Design YouTube | medium | media |
 | 25 | online-auction | Design an Online Auction (eBay) | medium | commerce |
 | 26 | dating-app | Design a Dating App (Tinder) | medium | location |

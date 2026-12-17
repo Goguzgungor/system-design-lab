@@ -70,7 +70,7 @@ The app is popular worldwide.
 
 **Cache**
 - Profile cards: 100M × 1 KB = 100 GB of Redis.
-- Seen filters: an average user has ~5,000 swiped ids in the retention window. A Bloom filter at 1% false positives needs ~9.6 bits per id → ~6 KB per user; 50M DAU × 6 KB ≈ 300 GB of Redis.
+- Seen filters: retained swipes are 3.25B × 90 + 1.75B × 365 ≈ 930B rows, so an average user has ~10,000 swiped ids (daily swipers about twice that). A Bloom filter at 1% false positives needs ~9.6 bits per id → ~12 KB per user; 50M DAU × 12 KB ≈ 600 GB of Redis.
 - Decks: 200 ids × 8 B = 1.6 KB per user; ~10M users active in any hour → ~16 GB.
 
 **Bandwidth**
@@ -110,6 +110,7 @@ POST   /v1/blocks              { target_id }
 - `swipes_by_swiper`: partition `swiper_id`, clustering `swipee_id` → `direction`, `created_at`. TTL 90 days for passes, 365 days for likes. One row per pair, so a retried swipe overwrites itself.
 - `matches`: partition `pair_id` = (smaller user id, larger user id) → `match_id` (time-ordered), `created_at`, `status`, `notified`. Created with a lightweight transaction (`IF NOT EXISTS`).
 - `matches_by_user`: partition `user_id`, clustering `match_id` DESC → `other_user_id`, `status`. Newest matches first.
+- `unnotified_matches`: partition minute bucket, clustering `match_id`; the safety net for lost `match-created` events.
 
 **Redis**
 - `card:{user_id}`: rendered profile card (~1 KB).
@@ -223,7 +224,7 @@ edges:
     label: GET /deck
   - from: gateway
     to: swipe
-    label: POST /swipes
+    label: swipes, match list
   - from: profile
     to: profile-db
   - from: profile
@@ -253,6 +254,10 @@ edges:
   - from: deck
     to: card-cache
     label: hydrate 50 cards
+  - from: deck
+    to: cassandra
+    label: rebuild seen filter
+    style: dashed
   - from: swipe
     to: cassandra
     label: write, read reverse
@@ -337,9 +342,10 @@ argument relies on both users being homed in the same region, which `LOCAL_QUORU
 covers. For the rare pair homed in different regions, the service uses cross-region
 `QUORUM`.
 
-The winner's event publish can fail after the match row is written. A sweeper therefore
-re-publishes matches whose `notified` flag is still false after a minute, and the
-Notification Service deduplicates by `match_id`. The match is already in both users'
+The winner's event publish can fail after the match row is written. The winner therefore
+also writes the match id into a minute-bucketed `unnotified_matches` table; a sweeper reads
+only recent buckets and re-publishes entries whose `notified` flag is still false after a
+minute (no full-table scan), and the Notification Service deduplicates by `match_id`. The match is already in both users'
 lists, so a delayed push never loses the match itself.
 
 ### Never showing the same person twice
@@ -349,13 +355,13 @@ of ids.
 
 - **Check each candidate in the swipe table.** 1,000 point reads per build × 7K builds/s =
   7M reads/s. Too expensive.
-- **Load the viewer's whole swipe partition.** One read per build, but ~5,000 rows each,
-  so ~35M rows/s at peak. Still heavy, and worse for heavy swipers.
-- **Bloom filter per user.** ~6 KB fetched per build (~42 MB/s at peak). There are no
+- **Load the viewer's whole swipe partition.** One read per build, but ~10,000 rows each,
+  so ~70M rows/s at peak. Still heavy, and worse for heavy swipers.
+- **Bloom filter per user.** ~12 KB fetched per build (~84 MB/s at peak). There are no
   false negatives, so a swiped person never reappears. The ~1% false positives hide an
   occasional unseen profile, which users never notice.
-- **Exact compressed set (roaring bitmap of user ids).** No false positives, ~10–20 KB
-  for 5,000 sparse ids. A valid alternative if hiding profiles by mistake is unacceptable.
+- **Exact compressed set (roaring bitmap of user ids).** No false positives, ~25–35 KB
+  for 10,000 sparse ids. A valid alternative if hiding profiles by mistake is unacceptable.
 
 The reference uses the Bloom filter in Redis. The Swipe Service adds to it synchronously,
 and the Deck Service checks it at build time and again when serving, so a profile swiped on

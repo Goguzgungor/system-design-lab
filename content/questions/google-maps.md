@@ -94,6 +94,9 @@ GET  /v1/traffic/{z}/{x}/{y}.mvt?minute=29481920
 GET  /v1/geocode?q=221+Main+St&near=40.71,-74.00
      -> [{placeId, name, address, location, entryPoints:[{lat,lng}]}]
 
+GET  /v1/geocode/reverse?lat=40.71&lng=-74.00
+     -> {address, placeId?}   Nearest address point or street segment.
+
 POST /v1/routes
      {origin:{lat,lng,heading?}, destination:{placeId|lat,lng},
       departAt?, avoid:["tolls","highways"], alternatives:2}
@@ -112,6 +115,8 @@ POST /v1/navigation/sessions/{id}/reroute  {lat,lng,heading,speed} -> {route}
 
 Tile URLs carry the map version so tiles never need purging. Routes return per-segment
 expected times so the device can show progress and the server can recompute ETA cheaply.
+A `routeId` is a signed, compact encoding of the edge sequence and `metricVersion`, so
+starting or recreating a session needs no server-side store of the ~3B routes computed a day.
 
 ## Data Model
 
@@ -156,7 +161,7 @@ reroute endpoint, and the Navigation service gets a new route from the Routing s
 segments, aggregates speeds per segment over short windows, and writes live speeds to the
 speed store every 30 seconds, plus new traffic overlay tiles to object storage. Closure and
 incident feeds write closure flags into the same store. Routing servers pull speed deltas
-every minute and recompute overlay weights.
+every minute and recompute overlay weights; closures are pushed to them immediately.
 
 **Offline pipeline.** Matched traversals go to the data warehouse. A daily Spark job builds
 historical speed profiles and retrains the ETA model; map edits trigger graph builds and tile
@@ -479,9 +484,10 @@ if a session is lost, the next upload recreates it from the routeId.
   description: >
     Plain or bidirectional Dijkstra on a continental graph settles tens of millions of nodes
     per query and cannot meet latency targets at ~160K searches/s. The design uses
-    preprocessing (multilevel overlay, contraction hierarchies, or landmark-based A*) so a
-    query touches thousands of nodes and runs in milliseconds, on a graph held in RAM as
-    compact arrays rather than queried from a database.
+    preprocessing (multilevel overlay, contraction hierarchies, landmark-based A*, or a
+    road-class hierarchy of routing tiles) so a query touches few nodes and runs in
+    milliseconds, on a graph held in RAM as compact arrays or cached tiles rather than
+    queried from a database.
   weight: 3
 - id: live-traffic-in-weights
   title: Live traffic reaches route weights within minutes
@@ -560,6 +566,13 @@ if a session is lost, the next upload recreates it from the routeId.
 - **Customizable contraction hierarchies.** A metric-independent order plus fast
   re-customization meets the freshness target with faster queries than the overlay; equally
   valid as the reference choice.
+- **Hierarchical routing tiles loaded on demand** (the common textbook answer). The graph
+  is cut into geographic tiles at about three road-class levels (local streets, arterials,
+  highways) kept in object storage; routing servers cache hot tiles in memory and search
+  detailed tiles near the endpoints and highway tiles in between. Servers need only part of
+  the world, but the hierarchy is a heuristic (it can miss shortcuts through minor roads)
+  and cold tile loads add latency. Valid if hot tiles stay in RAM and the candidate explains
+  how live traffic updates tile weights.
 - **A* or ALT directly on live weights.** No preprocessing per metric and very simple
   updates. Fine for a single metro area or a smaller service, too slow for continental routes
   at this volume.
@@ -598,7 +611,7 @@ if a session is lost, the next upload recreates it from the routeId.
 
 - **How would you support offline navigation?** Let users download a region package: vector tiles up to z14, a contraction hierarchy for that region's graph (a large metro area is a few hundred MB), historical profiles and a compact geocoding index. The device routes locally with historical speeds and switches to server routes with live traffic when it is online.
 - **How do you avoid sending every driver onto the same alternate road?** Live traffic is a feedback loop, but it lags by a minute or more. Track how many active routes plan to use each segment in the next few minutes and add a small load penalty when choosing among near-equal alternatives, so suggestions spread across several roads.
-- **Police close a highway. How quickly do drivers react?** The closure feed or a cluster of user reports sets the closed flag in the speed store. Routing servers apply it in the next customization (under a minute), and the Navigation service flags affected sessions through the closure index so they get a reroute on their next upload, within ~5 s.
+- **Police close a highway. How quickly do drivers react?** The closure feed or a cluster of user reports sets the closed flag in the speed store. Closures are pushed to routing servers at once instead of waiting for the minute pull, and re-customizing only the affected cells takes milliseconds, so reroutes avoid the closed road. The Navigation service flags affected sessions through the closure index, and they get a reroute on their next upload, within ~5–10 s.
 - **How do you validate a new graph build before rollout?** Run automated checks for connectivity (no new disconnected islands), golden routes with known answers, and an ETA comparison against the previous version on replayed real requests. Then canary one region's pool and watch reroute rates and ETA error before a full blue/green switch.
 - **How would you add public transit?** Transit is timetable-driven, so it needs a different algorithm: a round-based or connection-scan search over scheduled trips from transit agencies' feeds, with walking legs from the pedestrian graph and real-time vehicle delays applied to the schedule. It runs as its own service sharing geocoding and tiles.
 - **How do you plan an ETA for next Tuesday at 8 a.m.?** Ignore live traffic. Search with the typical-time metric for that slot, evaluate the route with time-dependent historical profiles, and show a range (for example 35–50 minutes) because uncertainty is larger.
