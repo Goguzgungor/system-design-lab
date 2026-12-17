@@ -1,5 +1,5 @@
 import path from "node:path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { shapeFor, SIZE_FOR } from "@/lib/canvas/styles";
 import { COMPONENT_NAME_BY_ID } from "./constants";
 import { getAllComponents, getAllQuestions, getComponent, getContentDir, getQuestion, toSummary } from "./load";
@@ -7,6 +7,10 @@ import { parseComponent } from "./parse";
 
 beforeAll(() => {
   process.env.CONTENT_DIR = path.join(__dirname, "__fixtures__", "content");
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("content loader", () => {

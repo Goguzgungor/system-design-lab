@@ -4,8 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: {
     alias: {
-      "server-only": path.resolve("src/test/empty.ts"),
-      "@": path.resolve("src"),
+      "server-only": path.resolve(import.meta.dirname, "src/test/empty.ts"),
+      "@": path.resolve(import.meta.dirname, "src"),
     },
   },
 });
