@@ -1,0 +1,45 @@
+export const NOTE_SECTIONS = ["requirements", "estimation", "api", "dataModel", "deepDives"] as const;
+export type NoteSection = (typeof NOTE_SECTIONS)[number];
+
+export const NOTE_LABELS: Record<NoteSection, string> = {
+  requirements: "Requirements",
+  estimation: "Capacity Estimation",
+  api: "API Design",
+  dataModel: "Data Model",
+  deepDives: "Deep Dives & Trade-offs",
+};
+
+export type AttemptStatus = "in-progress" | "finished";
+
+export type Verdict = "strong-no-hire" | "no-hire" | "hire" | "strong-hire";
+
+export interface EvaluationSummary {
+  status: "running" | "done" | "error";
+  startedAt: string;
+  finishedAt?: string;
+  error?: string;
+  score?: number;
+  verdict?: Verdict;
+  model?: string;
+}
+
+export interface Attempt {
+  id: string;
+  slug: string;
+  status: AttemptStatus;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+  elapsedSeconds: number;
+  notes: Record<NoteSection, string>;
+  revealedClarifications: number[];
+  /** keyPointId -> ticked */
+  selfCheck: Record<string, boolean>;
+  evaluation?: EvaluationSummary;
+}
+
+export interface StoredScene {
+  elements: unknown[];
+  appState: Record<string, unknown>;
+  files: Record<string, unknown>;
+}

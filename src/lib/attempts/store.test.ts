@@ -1,0 +1,179 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { writeFileAtomic } from "@/lib/fs/atomic";
+import {
+  AttemptFinishedError,
+  attemptDir,
+  createAttempt,
+  deleteAttempt,
+  finishAttempt,
+  getAttempt,
+  getProgress,
+  getScene,
+  isValidAttemptId,
+  listAttempts,
+  newAttemptId,
+  saveScene,
+  setEvaluationSummary,
+  updateAttempt,
+} from "./store";
+import type { StoredScene } from "./types";
+
+let dir: string;
+const scene: StoredScene = { elements: [{ id: "a" }], appState: {}, files: {} };
+
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "sdl-store-"));
+  process.env.DATA_DIR = dir;
+});
+
+afterEach(async () => {
+  delete process.env.DATA_DIR;
+  vi.restoreAllMocks();
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+describe("ids", () => {
+  it("formats ids from local time", () => {
+    const id = newAttemptId(new Date(2026, 11, 18, 2, 3, 4));
+    expect(id.startsWith("20261218-020304-")).toBe(true);
+    expect(isValidAttemptId(id)).toBe(true);
+  });
+
+  it("rejects malformed ids", () => {
+    for (const bad of ["", "../x", "20261218-020304-ABCD", "20261218-020304-abc", "x/20261218-020304-abcd"]) {
+      expect(isValidAttemptId(bad)).toBe(false);
+    }
+  });
+});
+
+describe("attempts", () => {
+  it("round-trips create and get", async () => {
+    const a = await createAttempt("url-shortener");
+    expect(a.status).toBe("in-progress");
+    expect(await getAttempt("url-shortener", a.id)).toEqual(a);
+  });
+
+  it("returns null for a missing attempt", async () => {
+    expect(await getAttempt("url-shortener", "20261218-020304-abcd")).toBeNull();
+  });
+
+  it("rejects unsafe slugs and ids before touching the filesystem", async () => {
+    await expect(createAttempt("../evil")).rejects.toThrow();
+    await expect(getAttempt("url-shortener", "../../x")).resolves.toBeNull();
+    await expect(getAttempt("Bad_Slug", "20261218-020304-abcd")).resolves.toBeNull();
+    expect(() => attemptDir("a", "../b")).toThrow();
+    await expect(deleteAttempt("url-shortener", "../..")).rejects.toThrow();
+  });
+
+  it("duplicates notes and scene but resets state", async () => {
+    const src = await createAttempt("url-shortener");
+    await updateAttempt("url-shortener", src.id, {
+      notes: { ...src.notes, api: "POST /urls" },
+      elapsedSeconds: 99,
+      selfCheck: { k: true },
+    });
+    await saveScene("url-shortener", src.id, scene);
+    await finishAttempt("url-shortener", src.id, 120);
+    await setEvaluationSummary("url-shortener", src.id, {
+      status: "done",
+      startedAt: "t",
+      score: 7,
+    });
+
+    const copy = await createAttempt("url-shortener", { fromAttemptId: src.id });
+    expect(copy.id).not.toBe(src.id);
+    expect(copy.notes.api).toBe("POST /urls");
+    expect(copy.status).toBe("in-progress");
+    expect(copy.elapsedSeconds).toBe(0);
+    expect(copy.selfCheck).toEqual({});
+    expect(copy.evaluation).toBeUndefined();
+    expect(copy.finishedAt).toBeUndefined();
+    expect(await getScene("url-shortener", copy.id)).toEqual(scene);
+  });
+
+  it("throws when duplicating a missing attempt", async () => {
+    await expect(
+      createAttempt("url-shortener", { fromAttemptId: "20261218-020304-abcd" }),
+    ).rejects.toThrow();
+  });
+
+  it("lists newest first, optionally by slug", async () => {
+    const a = await createAttempt("one");
+    await new Promise((r) => setTimeout(r, 5));
+    const b = await createAttempt("two");
+    const all = await listAttempts();
+    expect(all.map((x) => x.id)).toEqual([b.id, a.id]);
+    expect((await listAttempts("one")).map((x) => x.id)).toEqual([a.id]);
+    expect(await listAttempts("none")).toEqual([]);
+  });
+
+  it("listAttempts skips corrupt attempt.json", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const good = await createAttempt("one");
+    const bad = await createAttempt("one");
+    await fs.writeFile(path.join(attemptDir("one", bad.id), "attempt.json"), "{");
+    const list = await listAttempts();
+    expect(list.map((x) => x.id)).toEqual([good.id]);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("updates notes, then locks notes and timer after finishing but not selfCheck", async () => {
+    const a = await createAttempt("one");
+    const u = await updateAttempt("one", a.id, { elapsedSeconds: 30, revealedClarifications: [1] });
+    expect(u.elapsedSeconds).toBe(30);
+    expect(u.revealedClarifications).toEqual([1]);
+
+    const f = await finishAttempt("one", a.id, 60);
+    expect(f.status).toBe("finished");
+    expect(f.elapsedSeconds).toBe(60);
+    expect(f.finishedAt).toBeDefined();
+
+    await expect(updateAttempt("one", a.id, { notes: f.notes })).rejects.toBeInstanceOf(AttemptFinishedError);
+    await expect(updateAttempt("one", a.id, { elapsedSeconds: 1 })).rejects.toBeInstanceOf(AttemptFinishedError);
+    const s = await updateAttempt("one", a.id, { selfCheck: { p: true } });
+    expect(s.selfCheck).toEqual({ p: true });
+  });
+
+  it("saveScene on a finished attempt rejects", async () => {
+    const a = await createAttempt("one");
+    await saveScene("one", a.id, scene);
+    await finishAttempt("one", a.id, 1);
+    await expect(saveScene("one", a.id, scene)).rejects.toBeInstanceOf(AttemptFinishedError);
+    expect(await getScene("one", a.id)).toEqual(scene);
+  });
+
+  it("returns null scene when none saved, and deletes attempts", async () => {
+    const a = await createAttempt("one");
+    expect(await getScene("one", a.id)).toBeNull();
+    await deleteAttempt("one", a.id);
+    expect(await getAttempt("one", a.id)).toBeNull();
+  });
+
+  it("reports progress per question", async () => {
+    const a = await createAttempt("one");
+    await finishAttempt("one", a.id, 5);
+    await setEvaluationSummary("one", a.id, { status: "done", startedAt: "t", score: 8 });
+    const b = await createAttempt("one");
+    await createAttempt("two");
+    const p = await getProgress();
+    expect(p.one).toMatchObject({ status: "solved", attempts: 2, bestScore: 8 });
+    expect(p.two).toMatchObject({ status: "in-progress", attempts: 1 });
+    expect(p.two.bestScore).toBeUndefined();
+    expect(p.one.lastActivity).toBeDefined();
+    expect(b.id).toBeDefined();
+  });
+});
+
+describe("writeFileAtomic", () => {
+  it("writes the file and leaves no tmp files", async () => {
+    const file = path.join(dir, "nested", "x.json");
+    await writeFileAtomic(file, "hello");
+    await writeFileAtomic(file, "world");
+    expect(await fs.readFile(file, "utf8")).toBe("world");
+    const names = await fs.readdir(path.dirname(file));
+    expect(names.filter((n) => n.includes(".tmp-"))).toEqual([]);
+  });
+});
