@@ -12,6 +12,17 @@ Content format: `content/README.md`. Validate content: `npm run content:check`.
 - [ ] 40 question files (`content/questions/`)
 - [ ] Review pass (accuracy, consistency) on every question
 
-## Phase 3 — app
-- [ ] Plan written (`docs/plan.md`)
-- [ ] (tasks listed in the plan)
+## Phase 3 — app (subagent-driven, sequential; plan: `docs/superpowers/plans/2026-12-18-system-design-lab.md`)
+- [x] Plan written
+- [ ] T1 content loader + styles
+- [ ] T2 attempt store
+- [ ] T3 canvas model
+- [ ] T4 attempt API
+- [ ] T5 shell + markdown + diagram
+- [ ] T6 dashboard + question pages
+- [ ] T7 workspace
+- [ ] T8 review screen
+- [ ] T9 evaluation engine
+- [ ] T10 evaluation UI + settings
+- [ ] T11 component library
+- [ ] T12 final verification
