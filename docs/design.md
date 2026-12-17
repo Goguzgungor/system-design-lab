@@ -1,0 +1,184 @@
+# System Design Lab — design
+
+Status: approved direction (owner said "no more questions, build it end to end", 2026-12-18).
+
+## Intent
+
+A personal practice platform for system design interviews. The owner (a senior
+engineer / system architect) opens a well-known question, designs the solution on an
+Excalidraw canvas by dragging real system components (load balancer, cache, read
+replica, queue, …) and connecting them, writes short notes the way an interviewer
+expects (requirements, estimates, API, data model), then compares the attempt with a
+reference solution and gets interviewer-style feedback.
+
+It is never sold and almost certainly never deployed: it runs on the owner's Mac
+(`npm run dev` / `npm start`). It must still be genuinely useful and polished — this
+is important to the owner's career.
+
+## Goals
+
+1. **Dashboard** — all questions (40 at launch) with difficulty, category, tags and
+   status (not started / in progress / solved), filters and search; progress stats
+   (solved count by difficulty and category, attempts, average evaluation score,
+   recent activity); recent evaluations.
+2. **Practice workspace** per question:
+   - Problem statement; clarifying questions revealed one by one on request (like
+     asking the interviewer).
+   - Excalidraw canvas with a **component palette**: the 40 fixed components grouped
+     by category, searchable, drag-and-drop (and click-to-add) onto the canvas. Each
+     dropped component is a labelled, colour-coded Excalidraw shape that remembers
+     its component type (`customData`), so the attempt can be read as a graph.
+     Everything else Excalidraw offers (arrows, text, free drawing) keeps working.
+   - Notes panel with the interview phases: Requirements, Capacity Estimation, API
+     Design, Data Model, Deep Dives / Trade-offs (Markdown textareas).
+   - Timer (question's time limit, can pause), autosave, manual save, "Finish".
+3. **Compare** screen after finishing:
+   - The user's diagram and the reference architecture side by side (the reference is
+     drawn from the question's `graph` block with automatic layout, same visual style).
+   - Key points checklist: the user ticks what they covered; component "signals" in
+     their diagram give hints; the AI evaluation's verdict per key point shows next to it.
+   - Full reference solution (all sections) rendered from Markdown, deep dives included.
+4. **AI interviewer evaluation** — "Evaluate" sends the question, reference solution,
+   the user's diagram as a graph (nodes, connections, labels, free text) and notes to
+   the local Claude Code CLI (`claude -p`, the owner's subscription; no API key). It
+   returns a structured verdict: per-dimension scores, per-key-point coverage, strengths,
+   gaps, valid alternatives recognised, and follow-up questions. Saved as Markdown and
+   JSON next to the attempt.
+5. **Follow-up round** — the user answers the interviewer's follow-up questions in the
+   app; each answer is graded in the same Claude session (`--resume`).
+6. **Component library page** — every component's description, when to use,
+   trade-offs and interview tips.
+7. **History** — every attempt is kept; a question page lists previous attempts with
+   their scores; any attempt can be reopened read-only or duplicated into a new attempt.
+
+## Non-goals
+
+Accounts, auth, payments, multi-user, deployment, mobile layout, collaboration,
+cloud sync.
+
+## Anti-goals (failure even if it "works")
+
+- Marking a valid alternative design wrong because it differs from the reference.
+- A canvas that is clumsier than plain Excalidraw.
+- Shallow or incorrect reference solutions.
+- Losing work (crash, refresh, closing the tab).
+
+## Constraints and decisions
+
+| Topic | Decision |
+|---|---|
+| Framework | Next.js 16.5 App Router, TypeScript, Tailwind v4, shadcn/ui (base-nova), `cacheComponents: true`. Read `node_modules/next/dist/docs/` before writing Next code — APIs differ from older versions. |
+| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. |
+| Content | Markdown in `content/` (format: `content/README.md`), validated by `npm run content:check`; parsed by `src/lib/content/`. |
+| Runtime data | Files under `data/` (git-ignored): `data/attempts/<slug>/<attemptId>/` with `attempt.json` (metadata, notes, timer, self-check), `scene.excalidraw` (Excalidraw JSON), `evaluation.json` + `evaluation.md`, `followups.json`. Written by route handlers / server actions with `node:fs`. Atomic writes (write temp + rename). |
+| Reference diagram | `graph` block → `@dagrejs/dagre` layout → Excalidraw elements via `convertToExcalidrawElements`, shown in view mode. |
+| Evaluation | `claude -p --safe-mode --tools "" --output-format json --json-schema <schema> --system-prompt <interviewer prompt>`, cwd = an empty temp dir, model selectable (default `opus`), timeout 5 min. `structured_output` holds the result; `session_id` is stored for follow-ups (`--resume <id>`). Verified working on 2026-12-18. |
+| Language | UI and content in English (interviews are in English). Evaluation feedback language is a setting: English (default) or Turkish. |
+| Theme | Light and dark (system default); Excalidraw theme follows. |
+
+## Architecture
+
+```
+content/                     Markdown: components/, questions/
+data/                        runtime attempts (git-ignored)
+src/lib/content/             constants, zod schemas, parser (pure), loader (server-only, cached)
+src/lib/canvas/              component palette definitions, element factory, scene → graph extraction, reference graph → elements
+src/lib/attempts/            attempt store (fs), types
+src/lib/evaluation/          prompt builder, JSON schema, claude CLI runner, markdown renderer
+src/app/                     routes (below)
+src/components/              UI (dashboard, workspace, compare, markdown, ui/ = shadcn)
+scripts/check-content.ts     content validator
+```
+
+Routes:
+
+| Route | Purpose |
+|---|---|
+| `/` | Dashboard |
+| `/questions` | Full question list with filters (may be part of `/`) |
+| `/questions/[slug]` | Question overview: problem, previous attempts, start new attempt |
+| `/questions/[slug]/attempts/[attemptId]` | Practice workspace (editable while in progress) |
+| `/questions/[slug]/attempts/[attemptId]/review` | Compare + evaluation + follow-ups |
+| `/components` | Component library |
+| `/evaluations` | All evaluations, newest first |
+| `/api/...` | Route handlers for attempts (create, save scene/notes, finish), evaluation, follow-ups |
+
+## Scene → graph extraction (what the evaluator sees)
+
+From the Excalidraw elements: component shapes (`customData.componentId`) become
+nodes (type + label text); arrows bound at both ends become edges (with their label
+text); arrows bound to one or no shape are reported as loose; free text elements and
+unbound frames are passed as annotations. The evaluator also receives the notes.
+The same extraction powers the "signals" hints on the key-points checklist.
+
+## Evaluation rubric
+
+Dimensions, each scored 1–4 (1 = missing, 2 = weak, 3 = solid, 4 = excellent) with a
+one-paragraph justification:
+
+1. Requirements and scope
+2. Capacity estimation
+3. API and data model
+4. High-level architecture
+5. Scalability and performance
+6. Reliability and fault tolerance
+7. Trade-off reasoning
+
+Plus: per key point `covered | partial | missing` with a reason; strengths; gaps
+ordered by importance; alternatives the candidate used that are valid; 3–5 follow-up
+questions; an overall verdict (`strong no hire | no hire | hire | strong hire`) at the
+level of the question's difficulty, and a 0–100 score computed in code from the
+dimension scores and key-point coverage (weights from the keypoints block).
+
+## Question catalog (40)
+
+| # | slug | title | diff | category |
+|---|---|---|---|---|
+| 1 | url-shortener | Design a URL Shortener | easy | fundamentals |
+| 2 | pastebin | Design Pastebin | easy | fundamentals |
+| 3 | rate-limiter | Design a Distributed Rate Limiter | easy | infrastructure |
+| 4 | unique-id-generator | Design a Distributed Unique ID Generator | easy | infrastructure |
+| 5 | leaderboard | Design a Real-Time Gaming Leaderboard | easy | data |
+| 6 | notification-system | Design a Notification System | medium | messaging |
+| 7 | web-crawler | Design a Web Crawler | medium | data |
+| 8 | search-autocomplete | Design Search Autocomplete (Typeahead) | medium | data |
+| 9 | twitter | Design Twitter / X | medium | social |
+| 10 | instagram | Design Instagram | medium | social |
+| 11 | chat-system | Design a Chat System (WhatsApp) | medium | messaging |
+| 12 | proximity-service | Design a Proximity Service (Yelp) | medium | location |
+| 13 | nearby-friends | Design Nearby Friends | medium | location |
+| 14 | metrics-monitoring | Design a Metrics Monitoring and Alerting System | medium | infrastructure |
+| 15 | hotel-reservation | Design a Hotel Reservation System | medium | commerce |
+| 16 | ticketmaster | Design an Event Ticketing System (Ticketmaster) | medium | commerce |
+| 17 | job-scheduler | Design a Distributed Job Scheduler | medium | infrastructure |
+| 18 | top-k-heavy-hitters | Design Top-K Trending (Heavy Hitters) | medium | data |
+| 19 | food-delivery | Design a Food Delivery Platform (DoorDash) | medium | location |
+| 20 | online-judge | Design an Online Judge (LeetCode) | medium | productivity |
+| 21 | live-comments | Design Live Comments for Live Streams | medium | social |
+| 22 | flash-sale | Design a Flash Sale System | medium | commerce |
+| 23 | dropbox | Design Dropbox / Google Drive | medium | media |
+| 24 | youtube | Design YouTube | medium | media |
+| 25 | online-auction | Design an Online Auction (eBay) | medium | commerce |
+| 26 | dating-app | Design a Dating App (Tinder) | medium | location |
+| 27 | uber | Design a Ride-Hailing Service (Uber) | hard | location |
+| 28 | google-maps | Design Google Maps (Navigation) | hard | location |
+| 29 | distributed-message-queue | Design a Distributed Message Queue (Kafka) | hard | infrastructure |
+| 30 | distributed-key-value-store | Design a Distributed Key-Value Store | hard | infrastructure |
+| 31 | object-storage | Design Object Storage (S3) | hard | infrastructure |
+| 32 | stock-exchange | Design a Stock Exchange | hard | commerce |
+| 33 | digital-wallet | Design a Digital Wallet | hard | commerce |
+| 34 | payment-system | Design a Payment System | hard | commerce |
+| 35 | collaborative-editor | Design a Collaborative Editor (Google Docs) | hard | productivity |
+| 36 | video-conferencing | Design Video Conferencing (Zoom) | hard | media |
+| 37 | llm-inference-platform | Design an LLM Inference Platform (ChatGPT) | hard | ai |
+| 38 | distributed-email | Design an Email Service (Gmail) | hard | productivity |
+| 39 | ad-click-aggregation | Design Ad Click Event Aggregation | hard | data |
+| 40 | cdn | Design a Content Delivery Network | hard | infrastructure |
+
+Adding a question later = adding one Markdown file that passes `content:check`.
+
+## Left to the builder
+
+Visual design details (within: clean, dense dashboard; calm colours; category colours
+consistent between palette, canvas shapes and reference diagram), exact component
+shape style on the canvas, keyboard shortcuts, empty states, toasts.
