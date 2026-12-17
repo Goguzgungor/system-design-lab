@@ -17,11 +17,7 @@ export function PATCH(request: Request, { params }: Ctx) {
   return withAttemptErrors(async () => {
     const { slug, attemptId } = await resolveParams(params);
     const body = await parseBody(request, patchAttemptSchema);
-    const { notes, ...rest } = body;
-    const current = await getAttempt(slug, attemptId);
-    if (!current) throw new AttemptNotFoundError(slug, attemptId);
-    const patch = { ...rest, ...(notes ? { notes: { ...current.notes, ...notes } } : {}) };
-    return Response.json(await updateAttempt(slug, attemptId, patch));
+    return Response.json(await updateAttempt(slug, attemptId, body));
   });
 }
 

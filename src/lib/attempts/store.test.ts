@@ -209,4 +209,19 @@ describe("writeFileAtomic", () => {
     const names = await fs.readdir(path.dirname(file));
     expect(names.filter((n) => n.includes(".tmp-"))).toEqual([]);
   });
+
+describe("updateAttempt notes merge", () => {
+  it("keeps both sections from concurrent patches", async () => {
+    const a = await createAttempt("url-shortener");
+    await Promise.all([
+      updateAttempt("url-shortener", a.id, { notes: { api: "A" } }),
+      updateAttempt("url-shortener", a.id, { notes: { dataModel: "D", estimation: undefined } }),
+    ]);
+    const got = await getAttempt("url-shortener", a.id);
+    expect(got?.notes.api).toBe("A");
+    expect(got?.notes.dataModel).toBe("D");
+    expect(got?.notes.estimation).toBe("");
+  });
+});
+
 });

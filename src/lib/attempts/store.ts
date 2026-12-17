@@ -3,7 +3,7 @@ import { randomInt } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
-import type { Attempt, EvaluationSummary, StoredScene } from "./types";
+import type { Attempt, EvaluationSummary, NoteSection, StoredScene } from "./types";
 
 export { CorruptFileError };
 
@@ -168,14 +168,23 @@ export async function listAttempts(slug?: string): Promise<Attempt[]> {
 export async function updateAttempt(
   slug: string,
   id: string,
-  patch: Partial<Pick<Attempt, "notes" | "elapsedSeconds" | "revealedClarifications" | "selfCheck">>,
+  patch: Partial<Pick<Attempt, "elapsedSeconds" | "revealedClarifications" | "selfCheck">> & {
+    notes?: Partial<Record<NoteSection, string>>;
+  },
 ): Promise<Attempt> {
   return withAttemptLock(slug, id, async () => {
     const attempt = await requireAttempt(slug, id);
     if (attempt.status === "finished" && (patch.notes !== undefined || patch.elapsedSeconds !== undefined)) {
       throw new AttemptFinishedError(id);
     }
-    const next: Attempt = { ...attempt, ...patch, updatedAt: new Date().toISOString() };
+    const { notes, ...rest } = patch;
+    const defined = Object.fromEntries(Object.entries(notes ?? {}).filter(([, v]) => v !== undefined));
+    const next: Attempt = {
+      ...attempt,
+      ...rest,
+      notes: { ...attempt.notes, ...defined },
+      updatedAt: new Date().toISOString(),
+    };
     await writeAttempt(next);
     return next;
   });
