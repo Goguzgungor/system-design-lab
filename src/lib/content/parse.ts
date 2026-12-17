@@ -3,6 +3,7 @@ import YAML from "yaml";
 import type { z } from "zod";
 import {
   COMPONENT_CATEGORY_BY_ID,
+  COMPONENT_NAME_BY_ID,
   COMPONENT_SECTIONS,
   QUESTION_SECTIONS,
   WORD_RANGES,
@@ -300,6 +301,9 @@ export function parseComponent(fileName: string, raw: string): ParseResult<Compo
     if (fm.data.id !== expectedId) errors.push(`frontmatter id "${fm.data.id}" does not match file name`);
     if (COMPONENT_CATEGORY_BY_ID[fm.data.id] !== fm.data.category) {
       errors.push(`category "${fm.data.category}" should be "${COMPONENT_CATEGORY_BY_ID[fm.data.id]}"`);
+    }
+    if (COMPONENT_NAME_BY_ID[fm.data.id] !== fm.data.name) {
+      errors.push(`name "${fm.data.name}" should be "${COMPONENT_NAME_BY_ID[fm.data.id]}"`);
     }
   }
   const { intro, sections } = splitSections(content);
