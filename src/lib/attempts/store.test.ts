@@ -120,6 +120,39 @@ describe("attempts", () => {
     expect(warn).toHaveBeenCalled();
   });
 
+  it("listAttempts skips valid JSON with the wrong shape", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const good = await createAttempt("one");
+    const bad = await createAttempt("one");
+    await fs.writeFile(path.join(attemptDir("one", bad.id), "attempt.json"), "{}");
+    expect((await listAttempts()).map((x) => x.id)).toEqual([good.id]);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("concurrent updates do not lose fields", async () => {
+    const a = await createAttempt("one");
+    await Promise.all([
+      updateAttempt("one", a.id, { notes: { ...a.notes, api: "x" } }),
+      updateAttempt("one", a.id, { selfCheck: { p: true } }),
+      setEvaluationSummary("one", a.id, { status: "running", startedAt: "t" }),
+    ]);
+    const got = await getAttempt("one", a.id);
+    expect(got?.notes.api).toBe("x");
+    expect(got?.selfCheck).toEqual({ p: true });
+    expect(got?.evaluation?.status).toBe("running");
+  });
+
+  it("finish racing a notes update ends finished", async () => {
+    const a = await createAttempt("one");
+    const results = await Promise.allSettled([
+      updateAttempt("one", a.id, { notes: { ...a.notes, api: "x" } }),
+      finishAttempt("one", a.id, 10),
+      updateAttempt("one", a.id, { notes: { ...a.notes, api: "y" } }),
+    ]);
+    expect(results[1].status).toBe("fulfilled");
+    expect((await getAttempt("one", a.id))?.status).toBe("finished");
+  });
+
   it("updates notes, then locks notes and timer after finishing but not selfCheck", async () => {
     const a = await createAttempt("one");
     const u = await updateAttempt("one", a.id, { elapsedSeconds: 30, revealedClarifications: [1] });

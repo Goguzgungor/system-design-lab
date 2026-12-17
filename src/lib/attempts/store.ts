@@ -68,6 +68,37 @@ async function writeAttempt(attempt: Attempt): Promise<void> {
   await writeFileAtomic(attemptFile(attempt.slug, attempt.id), JSON.stringify(attempt, null, 2));
 }
 
+const locks = new Map<string, Promise<void>>();
+
+/** Serialises read-modify-write cycles per attempt (in-process; the app is a single local server). */
+async function withAttemptLock<T>(slug: string, id: string, fn: () => Promise<T>): Promise<T> {
+  const key = `${slug}/${id}`;
+  const prev = locks.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  locks.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (locks.get(key) === tail) locks.delete(key);
+  }
+}
+
+function isAttemptShape(a: unknown): a is Attempt {
+  if (typeof a !== "object" || a === null) return false;
+  const o = a as Record<string, unknown>;
+  return (
+    typeof o.id === "string" &&
+    typeof o.slug === "string" &&
+    typeof o.createdAt === "string" &&
+    typeof o.notes === "object" &&
+    o.notes !== null
+  );
+}
+
 async function requireAttempt(slug: string, id: string): Promise<Attempt> {
   const attempt = await getAttempt(slug, id);
   if (!attempt) throw new AttemptNotFoundError(slug, id);
@@ -123,7 +154,9 @@ export async function listAttempts(slug?: string): Promise<Attempt[]> {
       if (!isValidAttemptId(id)) continue;
       try {
         const attempt = await readJson<Attempt>(attemptFile(s, id));
-        if (attempt) out.push(attempt);
+        if (!attempt) continue;
+        if (!isAttemptShape(attempt)) throw new CorruptFileError(attemptFile(s, id));
+        out.push(attempt);
       } catch (err) {
         console.warn(`attempts: skipping unreadable ${s}/${id}: ${(err as Error).message}`);
       }
@@ -137,26 +170,31 @@ export async function updateAttempt(
   id: string,
   patch: Partial<Pick<Attempt, "notes" | "elapsedSeconds" | "revealedClarifications" | "selfCheck">>,
 ): Promise<Attempt> {
-  const attempt = await requireAttempt(slug, id);
-  if (attempt.status === "finished" && (patch.notes !== undefined || patch.elapsedSeconds !== undefined)) {
-    throw new AttemptFinishedError(id);
-  }
-  const next: Attempt = { ...attempt, ...patch, updatedAt: new Date().toISOString() };
-  await writeAttempt(next);
-  return next;
+  return withAttemptLock(slug, id, async () => {
+    const attempt = await requireAttempt(slug, id);
+    if (attempt.status === "finished" && (patch.notes !== undefined || patch.elapsedSeconds !== undefined)) {
+      throw new AttemptFinishedError(id);
+    }
+    const next: Attempt = { ...attempt, ...patch, updatedAt: new Date().toISOString() };
+    await writeAttempt(next);
+    return next;
+  });
 }
 
 export async function finishAttempt(slug: string, id: string, elapsedSeconds: number): Promise<Attempt> {
-  const attempt = await requireAttempt(slug, id);
-  if (attempt.status === "finished") return attempt;
-  const now = new Date().toISOString();
-  const next: Attempt = { ...attempt, status: "finished", elapsedSeconds, finishedAt: now, updatedAt: now };
-  await writeAttempt(next);
-  return next;
+  return withAttemptLock(slug, id, async () => {
+    const attempt = await requireAttempt(slug, id);
+    if (attempt.status === "finished") return attempt;
+    const now = new Date().toISOString();
+    const next: Attempt = { ...attempt, status: "finished", elapsedSeconds, finishedAt: now, updatedAt: now };
+    await writeAttempt(next);
+    return next;
+  });
 }
 
 export async function deleteAttempt(slug: string, id: string): Promise<void> {
-  await fs.rm(attemptDir(slug, id), { recursive: true, force: true });
+  const dir = attemptDir(slug, id);
+  await withAttemptLock(slug, id, () => fs.rm(dir, { recursive: true, force: true }));
 }
 
 export async function getScene(slug: string, id: string): Promise<StoredScene | null> {
@@ -165,9 +203,11 @@ export async function getScene(slug: string, id: string): Promise<StoredScene | 
 }
 
 export async function saveScene(slug: string, id: string, scene: StoredScene): Promise<void> {
-  const attempt = await requireAttempt(slug, id);
-  if (attempt.status === "finished") throw new AttemptFinishedError(id);
-  await writeFileAtomic(sceneFile(slug, id), JSON.stringify(scene));
+  await withAttemptLock(slug, id, async () => {
+    const attempt = await requireAttempt(slug, id);
+    if (attempt.status === "finished") throw new AttemptFinishedError(id);
+    await writeFileAtomic(sceneFile(slug, id), JSON.stringify(scene));
+  });
 }
 
 export async function setEvaluationSummary(
@@ -175,10 +215,12 @@ export async function setEvaluationSummary(
   id: string,
   summary: EvaluationSummary,
 ): Promise<Attempt> {
-  const attempt = await requireAttempt(slug, id);
-  const next: Attempt = { ...attempt, evaluation: summary, updatedAt: new Date().toISOString() };
-  await writeAttempt(next);
-  return next;
+  return withAttemptLock(slug, id, async () => {
+    const attempt = await requireAttempt(slug, id);
+    const next: Attempt = { ...attempt, evaluation: summary, updatedAt: new Date().toISOString() };
+    await writeAttempt(next);
+    return next;
+  });
 }
 
 export type QuestionProgress = {
