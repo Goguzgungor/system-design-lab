@@ -22,10 +22,10 @@ async function loadDir<T>(
   sub: string,
   parse: (fileName: string, raw: string) => { value?: T; errors: string[] },
 ): Promise<T[]> {
-  const dir = path.join(getContentDir(), sub);
+  const dir = path.join(/*turbopackIgnore: true*/ getContentDir(), sub);
   let names: string[];
   try {
-    names = await fs.readdir(dir);
+    names = await fs.readdir(/*turbopackIgnore: true*/ dir);
   } catch {
     console.warn(`content: cannot read ${dir}`);
     return [];
@@ -33,7 +33,7 @@ async function loadDir<T>(
   const out: T[] = [];
   for (const name of names.filter((n) => n.endsWith(".md") && !n.startsWith("_")).sort()) {
     try {
-      const r = parse(name, await fs.readFile(path.join(dir, name), "utf8"));
+      const r = parse(name, await fs.readFile(path.join(/*turbopackIgnore: true*/ dir, name), "utf8"));
       if (r.value) out.push(r.value);
       else console.warn(`content: skipping ${sub}/${name}: ${r.errors.join("; ")}`);
     } catch (e) {
