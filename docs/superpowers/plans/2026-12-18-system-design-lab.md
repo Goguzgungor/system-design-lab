@@ -39,7 +39,8 @@
 ### Task 1: Content loader and component styles
 
 **Files:**
-- Create: `src/lib/content/load.ts`, `src/lib/canvas/styles.ts`
+- Create: `src/lib/content/load.ts`, `src/lib/canvas/styles.ts`, `vitest.config.ts`, `src/test/empty.ts`
+- Modify: `src/lib/content/constants.ts` (add `COMPONENT_NAME_BY_ID`), `src/lib/content/parse.ts` (`parseComponent` errors when `name` ≠ `COMPONENT_NAME_BY_ID[id]`)
 - Test: `src/lib/content/load.test.ts` (fixtures in `src/lib/content/__fixtures__/content/` — one valid question copied from `parse.test.ts` style, two component files)
 
 **Interfaces:**
@@ -52,6 +53,7 @@
   - `getAllComponents(): Promise<ComponentDoc[]>` — sorted by category order of `COMPONENT_CATEGORIES`, then name.
   - `getComponent(id: ComponentId): Promise<ComponentDoc | null>`
   - `type QuestionSummary = Pick<Question, "slug" | "title" | "difficulty" | "category" | "tags" | "summary" | "timeLimitMinutes">` and `toSummary(q: Question): QuestionSummary`
+  - `constants.ts`: `COMPONENT_NAME_BY_ID: Record<ComponentId, string>` — the names from the table in `content/README.md` (e.g. `"load-balancer": "Load Balancer"`, `monitoring: "Monitoring & Alerting"`). Canvas and diagram code use this constant; no name lookups through the loader.
   - `styles.ts` (pure, shared client/server): `CATEGORY_STYLE: Record<ComponentCategory, { background: string; label: string }>` (labels: "Edge", "Compute", "Cache", "Databases", "Storage", "Messaging", "Observability", "External"), `STROKE = "#1e1e1e"`, `shapeFor(category): "rectangle" | "ellipse"`, `SIZE_FOR(shape): { width: number; height: number }` with the values in Global Constraints.
 
 - [ ] Step 1: install `server-only` (`npm i server-only`) and make vitest ignore it: add `vitest.config.ts` with `resolve.alias: { "server-only": path.resolve("src/test/empty.ts") }` and `@` → `src`.
@@ -116,19 +118,19 @@
 - Test: `src/lib/canvas/extract.test.ts`, `src/lib/canvas/layout.test.ts`, `src/lib/canvas/signals.test.ts`
 
 **Interfaces:**
-- Consumes: `CATEGORY_STYLE`, `STROKE`, `shapeFor`, `SIZE_FOR` (Task 1); `COMPONENT_CATEGORY_BY_ID`, `ComponentId`; `Graph`, `KeyPoint` (schemas).
+- Consumes: `CATEGORY_STYLE`, `STROKE`, `shapeFor`, `SIZE_FOR`, `COMPONENT_NAME_BY_ID` (Task 1); `COMPONENT_CATEGORY_BY_ID`, `ComponentId`; `Graph`, `KeyPoint` (schemas).
 - Produces:
   - `skeletons.ts` (pure; returns plain objects compatible with Excalidraw's `ExcalidrawElementSkeleton`, typed as such via `import type`):
     - `componentSkeleton(c: { id: ComponentId; name: string }, at: { x: number; y: number }, opts?: { elementId?: string; label?: string }): ExcalidrawElementSkeleton` — shape, size, colours per Global Constraints; `label: { text, fontSize: 16 }`; `customData: { componentId: c.id }`.
   - `layout.ts`:
     - `layoutGraph(graph: Graph): { nodes: Record<string, { x: number; y: number; width: number; height: number }>; width: number; height: number }` — dagre with `rankdir = graph.direction`, `nodesep: 60`, `ranksep: 110`, node sizes from `SIZE_FOR`.
-    - `referenceSkeletons(graph: Graph, componentNames: Record<ComponentId, string>): ExcalidrawElementSkeleton[]` — one component skeleton per node (element id = `ref-<node.id>`, label = `node.label ?? name`, with `"\n(" + note + ")"` appended when `node.note` is set), one arrow per edge with `start: { id: "ref-<from>" }`, `end: { id: "ref-<to>" }`, `label` when present, `strokeStyle: "dashed"` for dashed edges, `endArrowhead: "arrow"`.
+    - `referenceSkeletons(graph: Graph): ExcalidrawElementSkeleton[]` — one component skeleton per node (element id = `ref-<node.id>`, label = `node.label ?? name`, with `"\n(" + note + ")"` appended when `node.note` is set), one arrow per edge with `start: { id: "ref-<from>" }`, `end: { id: "ref-<to>" }`, `label` when present, `strokeStyle: "dashed"` for dashed edges, `endArrowhead: "arrow"`.
   - `extract.ts` (pure, over the stored element JSON; ignore `isDeleted` elements):
     ```ts
     export interface ExtractedNode { elementId: string; componentId: ComponentId | null; label: string }  // label: bound text, else component name, else ""
     export interface ExtractedEdge { from: string; to: string; label: string; dashed: boolean }  // from/to = elementId
     export interface ExtractedGraph { nodes: ExtractedNode[]; edges: ExtractedEdge[]; looseArrows: { label: string; from?: string; to?: string }[]; annotations: string[] }
-    export function extractGraph(elements: readonly unknown[], componentNames: Record<ComponentId, string>): ExtractedGraph
+    export function extractGraph(elements: readonly unknown[]): ExtractedGraph
     export function graphToText(g: ExtractedGraph): string   // markdown used in the evaluation prompt
     ```
     Nodes: elements with `customData.componentId` (valid id) **and** generic shapes (rectangle/ellipse/diamond) that have bound text but no componentId (`componentId: null`, the user's own box). Edges: arrows whose `startBinding.elementId` and `endBinding.elementId` are both nodes. Annotations: text elements without `containerId`, plus arrow-bound text goes to the edge label, not annotations. `graphToText` lists nodes as `- [Cache] Redis (sessions)` (`[custom]` when null), edges as `- Redis (sessions) → Postgres primary (label) [async]` using node labels, then loose arrows, then annotations.
@@ -164,11 +166,10 @@
 - Create: `src/components/shell/app-sidebar.tsx` (nav: Dashboard `/`, Questions `/questions`, Components `/components`, Evaluations `/evaluations`, Settings `/settings`; collapsed to icons on narrow screens), `src/components/shell/theme-toggle.tsx` (light/dark/system, persisted in `localStorage`, no flash: inline script in layout sets the class before paint)
 - Create: `src/components/markdown/markdown.tsx` (`<Markdown source={string} />` — react-markdown + remark-gfm, Tailwind typography-like styles written by hand, code blocks with language `graph` render `<GraphDiagram>`; other code blocks monospace)
 - Create: `src/components/diagram/graph-diagram.tsx` (`"use client"`; props `{ graph: Graph | string }` — a YAML string is parsed with `parseGraphBlock(…, 2)`; builds `referenceSkeletons` → `convertToExcalidrawElements` → `exportToSvg` with `exportBackground: false`, theme-aware; shows a skeleton while loading and an inline error box for invalid YAML)
-- Create: `src/components/content/component-names.ts` — server helper `getComponentNames(): Promise<Record<ComponentId, string>>`
 
 **Interfaces:**
 - Consumes: Tasks 1, 3.
-- Produces: `<Markdown source />`, `<GraphDiagram graph componentNames />` (componentNames passed down from a server component), `<AppSidebar />`, `<ThemeToggle />`.
+- Produces: `<Markdown source />`, `<GraphDiagram graph />`, `<AppSidebar />`, `<ThemeToggle />`.
 
 - [ ] Step 1: implement; replace `src/app/page.tsx` with a placeholder using the shell.
 - [ ] Step 2: verify in the browser (`npm run dev`, open `/`): sidebar renders, theme toggles without flash, a test page rendering a question's High-Level Design shows the diagram. Remove the test page afterwards.
