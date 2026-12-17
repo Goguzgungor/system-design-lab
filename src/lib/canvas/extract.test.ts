@@ -21,6 +21,8 @@ const arrow = (id: string, from: string | null, to: string | null, extra = {}) =
   id,
   type: "arrow",
   isDeleted: false,
+  startArrowhead: null,
+  endArrowhead: "arrow",
   startBinding: from ? { elementId: from, focus: 0, gap: 4 } : null,
   endBinding: to ? { elementId: to, focus: 0, gap: 4 } : null,
   ...extra,
@@ -40,14 +42,14 @@ describe("extractGraph", () => {
       { elementId: "a", componentId: "cache", label: "Redis" },
       { elementId: "b", componentId: "sql-db", label: "Postgres" },
     ]);
-    expect(g.edges).toEqual([{ from: "a", to: "b", label: "write-behind", dashed: true }]);
+    expect(g.edges).toEqual([{ from: "a", to: "b", label: "write-behind", dashed: true, direction: "forward" }]);
     expect(g.annotations).toEqual([]);
   });
 
   it("reports an arrow bound at one end as loose", () => {
     const g = extractGraph([box("a", "cache", "ta"), text("ta", "Redis", "a"), arrow("ar", "a", null)]);
     expect(g.edges).toHaveLength(0);
-    expect(g.looseArrows).toEqual([{ label: "", from: "a" }]);
+    expect(g.looseArrows).toEqual([{ label: "", from: "a", fromLabel: "Redis" }]);
   });
 
   it("handles an empty canvas", () => {
@@ -101,5 +103,90 @@ describe("extractGraph", () => {
     expect(out).toContain("- [Cache] Redis (sessions)");
     expect(out).toContain("- Redis (sessions) → Postgres primary (label) [async]");
     expect(out).toContain("- note");
+  });
+
+  it("names loose arrow targets that are not nodes", () => {
+    const g = extractGraph([
+      box("a", "cache", "ta"),
+      text("ta", "Redis", "a"),
+      text("free", "Some note", null, { x: 500, y: 500, width: 10, height: 10 }),
+      box("empty", null, undefined, { x: 900, y: 900, width: 50, height: 50 }),
+      { id: "fr", type: "frame", name: "Region A", isDeleted: false },
+      arrow("a1", "a", "free"),
+      arrow("a2", "a", "empty"),
+      arrow("a3", "a", "fr"),
+      arrow("a4", "a", null),
+    ]);
+    expect(g.edges).toHaveLength(0);
+    expect(g.looseArrows.map((l) => [l.to, l.toLabel])).toEqual([
+      ["free", "Some note"],
+      ["empty", "unlabelled shape"],
+      ["fr", "Region A"],
+      [undefined, undefined],
+    ]);
+    const out = graphToText(g);
+    expect(out).toContain("Redis → Some note");
+    expect(out).toContain("Redis → unlabelled shape");
+    expect(out).toContain("Redis → Region A");
+    expect(out).toContain("Redis → (nothing)");
+  });
+
+  it("uses free text inside an unlabelled shape as its label", () => {
+    const g = extractGraph([
+      box("a", "cache", "ta"),
+      text("ta", "Redis", "a"),
+      box("c", null, undefined, { x: 100, y: 100, width: 200, height: 100 }),
+      text("inside", "Custom svc", null, { x: 150, y: 130, width: 40, height: 20 }),
+      arrow("ar", "a", "c"),
+    ]);
+    expect(g.nodes[1]).toEqual({ elementId: "c", componentId: null, label: "Custom svc" });
+    expect(g.edges).toHaveLength(1);
+    expect(g.annotations).toEqual([]);
+  });
+
+  it("collapses wrapped and multi-line text to one line", () => {
+    const g = extractGraph([
+      box("a", "cache", "ta"),
+      text("ta", "Postgres\nprimary", "a"),
+      text("n", "line one\nline two", null, { originalText: "line one line two" }),
+    ]);
+    expect(g.nodes[0].label).toBe("Postgres primary");
+    expect(g.annotations).toEqual(["line one line two"]);
+    expect(graphToText(g).split("\n").filter((l) => l.includes("Postgres"))).toHaveLength(1);
+  });
+
+  it("prefers originalText over wrapped text", () => {
+    const g = extractGraph([
+      box("a", "cache", "ta"),
+      text("ta", "Post-\ngres", "a", { originalText: "Postgres" }),
+    ]);
+    expect(g.nodes[0].label).toBe("Postgres");
+  });
+
+  it("reads arrow direction from arrowheads", () => {
+    const base = [box("a", "cache", "ta"), text("ta", "A", "a"), box("b", "sql-db", "tb"), text("tb", "B", "b")];
+    const dir = (extra: object) => extractGraph([...base, arrow("ar", "a", "b", extra)]).edges[0];
+    expect(dir({ startArrowhead: "arrow", endArrowhead: null })).toMatchObject({ from: "b", to: "a", direction: "forward" });
+    expect(dir({ startArrowhead: "arrow", endArrowhead: "arrow" })).toMatchObject({ from: "a", to: "b", direction: "both" });
+    expect(dir({ startArrowhead: null, endArrowhead: null })).toMatchObject({ from: "a", to: "b", direction: "none" });
+    const g = (extra: object) => graphToText(extractGraph([...base, arrow("ar", "a", "b", extra)]));
+    expect(g({ startArrowhead: "arrow", endArrowhead: "arrow" })).toContain("- A ↔ B");
+    expect(g({ endArrowhead: null })).toContain("- A — B");
+    expect(g({})).toContain("- A → B");
+  });
+
+  it("disambiguates duplicate labels", () => {
+    const g = extractGraph([
+      box("a", "cache", "ta"),
+      text("ta", "Cache", "a"),
+      box("b", "cache"),
+      box("c", "sql-db"),
+      arrow("ar", "a", "c"),
+      arrow("ar2", "b", "c"),
+    ]);
+    const out = graphToText(g);
+    expect(out).toContain("- Cache #1 → Relational Database");
+    expect(out).toContain("- Cache #2 → Relational Database");
+    expect(out).toContain("- [Cache] Cache #1");
   });
 });
