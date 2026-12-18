@@ -8,17 +8,17 @@ Content format: `content/README.md`. Validate content: `npm run content:check`.
 - [x] Content format, constants, zod schemas, parser + tests, `content:check`
 
 ## Phase 2 — content (parallel subagents)
-- [ ] 40 component files (`content/components/`)
-- [ ] 40 question files (`content/questions/`)
-- [ ] Review pass (accuracy, consistency) on every question
+- [x] 40 component files (`content/components/`)
+- [x] 40 question files (`content/questions/`)
+- [x] Review pass (accuracy, consistency) on every question — 8 opus reviewers, all 40 fixed in b9e3f99
 
 ## Phase 3 — app (subagent-driven, sequential; plan: `docs/superpowers/plans/2026-12-18-system-design-lab.md`)
 - [x] Plan written
-- [ ] T1 content loader + styles
-- [ ] T2 attempt store
-- [ ] T3 canvas model
-- [ ] T4 attempt API
-- [ ] T5 shell + markdown + diagram
+- [x] T1 content loader + styles
+- [x] T2 attempt store
+- [x] T3 canvas model
+- [x] T4 attempt API
+- [x] T5 shell + markdown + diagram
 - [ ] T6 dashboard + question pages
 - [ ] T7 workspace
 - [ ] T8 review screen
@@ -26,3 +26,10 @@ Content format: `content/README.md`. Validate content: `npm run content:check`.
 - [ ] T10 evaluation UI + settings
 - [ ] T11 component library
 - [ ] T12 final verification
+
+## Acceptance gate (owner's rule, 2026-12-18)
+When the plan is done: verify the whole system is fully usable by a human (real browser, real flows).
+Then dispatch an independent evaluator agent that uses the app as a candidate would and judges whether
+it is genuinely good and useful. If it says not good enough → keep improving and re-run the gate.
+Only stop when the evaluator approves. Never stop before that.
+- [ ] Gate round 1
