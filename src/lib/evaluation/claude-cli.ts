@@ -12,6 +12,12 @@ export class ClaudeCliError extends Error {
 export const DEFAULT_TIMEOUT_MS = 300_000;
 const VERSION_TIMEOUT_MS = 15_000;
 const SNIPPET_CHARS = 300;
+/** stdout and stderr together; a real result is a few tens of KB. */
+const MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
+/** After SIGTERM, how long the process group gets before SIGKILL. */
+const KILL_GRACE_MS = 5_000;
+/** After the CLI exits, how long to wait for its pipes to close before giving up on stragglers holding them. */
+const EXIT_DRAIN_MS = 500;
 
 export interface RunClaudeOptions {
   prompt: string;
@@ -19,6 +25,7 @@ export interface RunClaudeOptions {
   jsonSchema: object;
   model: string;
   resumeSessionId?: string;
+  /** Defaults to `CLAUDE_TIMEOUT_MS` from the environment, else 5 minutes. */
   timeoutMs?: number;
   cwd: string;
   bin?: string;
@@ -33,6 +40,11 @@ export interface RunClaudeResult {
 const resolveBin = (bin?: string) => bin ?? process.env.CLAUDE_BIN ?? "claude";
 const snippet = (s: string) => s.trim().slice(0, SNIPPET_CHARS);
 
+function defaultTimeoutMs(): number {
+  const fromEnv = Number(process.env.CLAUDE_TIMEOUT_MS);
+  return Number.isInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_TIMEOUT_MS;
+}
+
 function describeDuration(ms: number): string {
   if (ms % 60_000 === 0) return `${ms / 60_000} minute${ms === 60_000 ? "" : "s"}`;
   return `${ms / 1000} seconds`;
@@ -44,36 +56,106 @@ function notFound(bin: string): ClaudeCliError {
   );
 }
 
+function killGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // The group is already gone.
+  }
+}
+
+// Process groups of CLIs still running. They are detached from the server's group, so a Ctrl-C in the
+// terminal does not reach them; when the server exits, take them down too. Process-wide via globalThis.
+const g = globalThis as typeof globalThis & { __sdlClaudeGroups?: Set<number> };
+const liveGroups = (g.__sdlClaudeGroups ??= (() => {
+  const groups = new Set<number>();
+  process.once("exit", () => groups.forEach((pid) => killGroup(pid, "SIGTERM")));
+  return groups;
+})());
+
 interface Exit {
   code: number | null;
   signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
-  timedOut: boolean;
+  aborted: "timeout" | "overflow" | null;
 }
 
-/** Spawns the CLI without a shell, writes `input` to stdin and collects its output; kills it after `timeoutMs`. */
+/**
+ * Spawns the CLI without a shell, writes `input` to stdin and collects its output. The CLI leads its
+ * own process group, so a timeout or runaway output kills it with anything it started. Settles on
+ * `close` normally, or shortly after `exit` when a stray process keeps the pipes open.
+ */
 function exec(bin: string, args: string[], opts: { input: string; cwd?: string; timeoutMs: number }): Promise<Exit> {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
-    }, opts.timeoutMs);
+    const child = spawn(bin, args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const pid = child.pid;
+    if (pid !== undefined) liveGroups.add(pid);
 
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-    child.on("error", (err: NodeJS.ErrnoException) => {
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let bytes = 0;
+    let aborted: Exit["aborted"] = null;
+    let exit: Pick<Exit, "code" | "signal"> | null = null;
+    let closed = false;
+    let settled = false;
+    let graceTimer: NodeJS.Timeout | undefined;
+    let drainTimer: NodeJS.Timeout | undefined;
+
+    const finish = () => {
+      settled = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
+      clearTimeout(drainTimer);
+      if (pid !== undefined) {
+        // Whatever is left in the group (a straggler holding the pipes, or a CLI ignoring SIGTERM) goes now.
+        if (aborted || !closed) killGroup(pid, "SIGKILL");
+        liveGroups.delete(pid);
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const settle = () => {
+      if (settled) return;
+      finish();
+      resolve({
+        code: exit?.code ?? null,
+        signal: exit?.signal ?? null,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+        aborted,
+      });
+    };
+    const abort = (reason: NonNullable<Exit["aborted"]>) => {
+      if (aborted || settled) return;
+      aborted = reason;
+      if (pid !== undefined) killGroup(pid, "SIGTERM");
+      graceTimer = setTimeout(settle, KILL_GRACE_MS);
+      if (exit) settle();
+    };
+    const timer = setTimeout(() => abort("timeout"), opts.timeoutMs);
+
+    const collect = (into: Buffer[]) => (chunk: Buffer) => {
+      if (aborted) return;
+      bytes += chunk.length;
+      if (bytes > MAX_OUTPUT_BYTES) abort("overflow");
+      else into.push(chunk);
+    };
+    child.stdout.on("data", collect(stdout));
+    child.stderr.on("data", collect(stderr));
+    child.on("error", (err: NodeJS.ErrnoException) => {
+      if (settled) return;
+      finish();
       reject(err.code === "ENOENT" ? notFound(bin) : new ClaudeCliError(`could not start claude: ${err.message}`));
     });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      resolve({ code, signal, stdout, stderr, timedOut });
+    child.on("exit", (code, signal) => {
+      exit = { code, signal };
+      if (aborted) settle();
+      else drainTimer = setTimeout(settle, EXIT_DRAIN_MS);
+    });
+    child.on("close", () => {
+      closed = true;
+      settle();
     });
     // The CLI may exit before reading its input (e.g. on a usage error); its exit status says why.
     child.stdin.on("error", () => {});
@@ -97,7 +179,8 @@ function parseResult(exit: Exit): { structured: unknown; sessionId: string } {
 
   if (exit.code !== 0) {
     const how = exit.code === null ? `was killed by ${exit.signal}` : `exited with code ${exit.code}`;
-    throw new ClaudeCliError(`claude ${how}: ${snippet(exit.stderr || resultText || exit.stdout) || "no output"}`);
+    // The JSON result says why (e.g. "Please run /login"); stderr is often unrelated noise.
+    throw new ClaudeCliError(`claude ${how}: ${snippet(resultText || exit.stderr || exit.stdout) || "no output"}`);
   }
   if (!result) {
     throw new ClaudeCliError(`claude returned non-JSON output: ${snippet(exit.stdout || exit.stderr) || "(empty)"}`);
@@ -128,10 +211,13 @@ export function buildClaudeArgs(opts: RunClaudeOptions): string[] {
  * resumed turns, so the persona and feedback language always apply). Any failure is a `ClaudeCliError`.
  */
 export async function runClaude(opts: RunClaudeOptions): Promise<RunClaudeResult> {
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs();
   const started = Date.now();
   const exit = await exec(resolveBin(opts.bin), buildClaudeArgs(opts), { input: opts.prompt, cwd: opts.cwd, timeoutMs });
-  if (exit.timedOut) throw new ClaudeCliError(`timed out after ${describeDuration(timeoutMs)}`);
+  if (exit.aborted === "timeout") throw new ClaudeCliError(`timed out after ${describeDuration(timeoutMs)}`);
+  if (exit.aborted === "overflow") {
+    throw new ClaudeCliError(`claude printed more than ${MAX_OUTPUT_BYTES / 1024 / 1024} MB of output and was stopped`);
+  }
   return { ...parseResult(exit), durationMs: Date.now() - started };
 }
 
@@ -139,7 +225,7 @@ export async function runClaude(opts: RunClaudeOptions): Promise<RunClaudeResult
 export async function checkClaude(bin?: string): Promise<EvaluatorStatus> {
   try {
     const exit = await exec(resolveBin(bin), ["--version"], { input: "", timeoutMs: VERSION_TIMEOUT_MS });
-    if (exit.timedOut) return { available: false, error: "claude --version timed out" };
+    if (exit.aborted) return { available: false, error: "claude --version did not finish" };
     if (exit.code !== 0) {
       return { available: false, error: `claude --version failed: ${snippet(exit.stderr || exit.stdout) || "no output"}` };
     }

@@ -15,6 +15,7 @@ import type { Attempt, EvaluationSummary } from "@/lib/attempts/types";
 import { saveSettings } from "@/lib/settings";
 import {
   AttemptNotFinishedError,
+  EvaluationConflictError,
   EvaluationRunningError,
   FollowUpNotFoundError,
   NoEvaluationError,
@@ -41,7 +42,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const k of ["DATA_DIR", "CONTENT_DIR", "CLAUDE_BIN", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS"]) {
+  for (const k of ["DATA_DIR", "CONTENT_DIR", "CLAUDE_BIN", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "CLAUDE_TIMEOUT_MS"]) {
     delete process.env[k];
   }
   await fs.rm(dir, { recursive: true, force: true });
@@ -52,21 +53,27 @@ const component = (id: string, componentId: string, label: string) => [
   { id: `${id}-label`, type: "text", containerId: id, text: label, originalText: label },
 ];
 
-async function finishedAttempt(opts: { scene?: boolean } = {}): Promise<Attempt> {
+const defaultElements = [
+  ...component("api", "app-server", "Shortener API"),
+  ...component("redis", "cache", "Redis"),
+  { id: "arrow", type: "arrow", startBinding: { elementId: "api" }, endBinding: { elementId: "redis" }, endArrowhead: "arrow" },
+];
+
+/** A finished attempt with notes and, unless `elements` is null, a scene. */
+async function finishedAttempt(opts: { elements?: unknown[] | null } = {}): Promise<Attempt> {
   const a = await createAttempt(SLUG);
   await updateAttempt(SLUG, a.id, { notes: { requirements: "Shorten URLs and redirect fast." }, revealedClarifications: [0, 2] });
-  if (opts.scene !== false) {
-    await saveScene(SLUG, a.id, {
-      elements: [
-        ...component("api", "app-server", "Shortener API"),
-        ...component("redis", "cache", "Redis"),
-        { id: "arrow", type: "arrow", startBinding: { elementId: "api" }, endBinding: { elementId: "redis" }, endArrowhead: "arrow" },
-      ],
-      appState: {},
-      files: {},
-    });
+  if (opts.elements !== null) {
+    await saveScene(SLUG, a.id, { elements: opts.elements ?? defaultElements, appState: {}, files: {} });
   }
   return finishAttempt(SLUG, a.id, 1500);
+}
+
+async function evaluatedAttempt(): Promise<Attempt> {
+  const a = await finishedAttempt();
+  await startEvaluation(SLUG, a.id);
+  expect((await settled(a.id)).status).toBe("done");
+  return a;
 }
 
 async function settled(id: string): Promise<EvaluationSummary> {
@@ -86,6 +93,10 @@ async function calls(): Promise<{ args: string[]; cwd: string; prompt: string }[
 }
 
 const readJson = async <T>(file: string): Promise<T> => JSON.parse(await fs.readFile(file, "utf8"));
+
+/** Warnings from this module, not the content loader (which skips the fixture's broken question). */
+const evaluatorWarnings = (warn: { mock: { calls: unknown[][] } }) =>
+  warn.mock.calls.filter(([message]) => String(message).startsWith("evaluation:"));
 
 describe("startEvaluation", () => {
   it("runs the CLI in the background and saves the result, its Markdown and the follow-ups", async () => {
@@ -110,8 +121,11 @@ describe("startEvaluation", () => {
     expect(md).toContain("Design a URL Shortener");
     expect(md).toContain("46/100");
 
-    const followUps = await readJson<FollowUp[]>(path.join(dirOf, "followups.json"));
-    expect(followUps).toEqual(result.followUpQuestions.map((question, index) => ({ index, question })));
+    const followUps = await readJson<{ sessionId: string; followUps: FollowUp[] }>(path.join(dirOf, "followups.json"));
+    expect(followUps).toEqual({
+      sessionId: "fake-session-1",
+      followUps: result.followUpQuestions.map((question, index) => ({ index, question })),
+    });
 
     const [call] = await calls();
     expect(call.cwd).toBe(await fs.realpath(path.join(dir, ".evaluator")));
@@ -123,11 +137,71 @@ describe("startEvaluation", () => {
     expect(call.prompt).toContain("2 of 5");
   });
 
-  it("evaluates the notes alone when nothing was drawn, and says so", async () => {
-    const a = await finishedAttempt({ scene: false });
+  it("evaluates the notes alone when nothing readable was drawn, and says so", async () => {
+    const a = await finishedAttempt({ elements: null });
     await startEvaluation(SLUG, a.id);
     expect((await settled(a.id)).status).toBe("done");
-    expect((await calls())[0].prompt).toContain("The candidate drew nothing on the canvas");
+    const prompt = (await calls())[0].prompt;
+    expect(prompt).toContain("nothing that could be read as components, connections or text");
+    expect(prompt).not.toContain("could not be read");
+  });
+
+  it("mentions unreadable drawing (freehand, images) instead of claiming the canvas is empty", async () => {
+    const a = await finishedAttempt({
+      elements: [
+        { id: "pen", type: "freedraw", points: [[0, 0], [10, 10]] },
+        { id: "img", type: "image", fileId: "f1" },
+        { id: "gone", type: "freedraw", isDeleted: true },
+      ],
+    });
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect((await calls())[0].prompt).toMatch(/2 elements[^.]*could not be read/);
+  });
+
+  it("overrides score, model and session id the model tries to supply", async () => {
+    process.env.FAKE_CLAUDE_MODE = "extra";
+    const a = await finishedAttempt();
+    await startEvaluation(SLUG, a.id);
+    expect(await settled(a.id)).toMatchObject({ status: "done", score: 46, model: "opus" });
+    expect(await getEvaluation(SLUG, a.id)).toMatchObject({ score: 46, model: "opus", sessionId: "fake-session-1" });
+  });
+
+  it("records a timeout as an error that can be retried", async () => {
+    process.env.CLAUDE_BIN = path.join(fixtures, "fake-claude-slow.mjs");
+    process.env.CLAUDE_TIMEOUT_MS = "200";
+    const a = await finishedAttempt();
+    await startEvaluation(SLUG, a.id);
+    const failed = await settled(a.id);
+    expect(failed).toMatchObject({ status: "error", error: expect.stringMatching(/timed out/) });
+
+    process.env.CLAUDE_BIN = path.join(fixtures, "fake-claude-ok.mjs");
+    delete process.env.CLAUDE_TIMEOUT_MS;
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+  });
+
+  it("is refused while a follow-up answer is being graded", async () => {
+    const a = await evaluatedAttempt();
+    process.env.FAKE_CLAUDE_DELAY_MS = "400";
+    const grading = answerFollowUp(SLUG, a.id, 0, "An answer.");
+    await expect(startEvaluation(SLUG, a.id)).rejects.toBeInstanceOf(EvaluationConflictError);
+    await grading;
+    delete process.env.FAKE_CLAUDE_DELAY_MS;
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+  });
+
+  it("treats a corrupt or hand-edited evaluation.json as absent", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const a = await evaluatedAttempt();
+    const file = path.join(attemptDir(SLUG, a.id), "evaluation.json");
+    await fs.writeFile(file, JSON.stringify({ summary: "edited", score: "high" }));
+    expect(await getEvaluation(SLUG, a.id)).toBeNull();
+    expect((await getEvaluationState(SLUG, a.id)).result).toBeUndefined();
+    await fs.writeFile(file, "{");
+    expect(await getEvaluation(SLUG, a.id)).toBeNull();
+    expect(evaluatorWarnings(warn)).toHaveLength(3);
   });
 
   it("writes the feedback language into the system prompt", async () => {
@@ -153,7 +227,7 @@ describe("startEvaluation", () => {
     expect((await settled(a.id)).status).toBe("done");
   });
 
-  it("records an error when the structured output does not match the schema", async () => {
+  it("records an error, without throwing, when the structured output does not match the schema", async () => {
     process.env.FAKE_CLAUDE_MODE = "invalid";
     const a = await finishedAttempt();
     await startEvaluation(SLUG, a.id);
@@ -237,5 +311,33 @@ describe("answerFollowUp", () => {
     process.env.FAKE_CLAUDE_MODE = "error";
     await expect(answerFollowUp(SLUG, a.id, 0, "x")).rejects.toThrow(/login/);
     expect((await getFollowUps(SLUG, a.id))[0].answer).toBeUndefined();
+  });
+});
+
+describe("followups.json", () => {
+  const fresh = ["How would you handle a hot key?", "What happens when the cache fails?", "How do you expire links?"];
+
+  it("is rebuilt from the evaluation when it belongs to another session (a crash between writes)", async () => {
+    const a = await evaluatedAttempt();
+    await answerFollowUp(SLUG, a.id, 0, "An answer.");
+    const file = path.join(attemptDir(SLUG, a.id), "followups.json");
+    const stored = await readJson<{ sessionId: string; followUps: FollowUp[] }>(file);
+    await fs.writeFile(file, JSON.stringify({ ...stored, sessionId: "an-older-session" }));
+
+    const followUps = await getFollowUps(SLUG, a.id);
+    expect(followUps.map((f) => f.question)).toEqual(fresh);
+    expect(followUps[0].answer).toBeUndefined();
+  });
+
+  it("is rebuilt when corrupt or hand-edited, with a warning, and never throws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const a = await evaluatedAttempt();
+    const file = path.join(attemptDir(SLUG, a.id), "followups.json");
+    for (const content of ["{", JSON.stringify([{ index: 0, question: "Old format?" }]), JSON.stringify({ sessionId: 1 })]) {
+      await fs.writeFile(file, content);
+      expect((await getFollowUps(SLUG, a.id)).map((f) => f.question)).toEqual(fresh);
+    }
+    expect(evaluatorWarnings(warn)).toHaveLength(3);
+    expect((await answerFollowUp(SLUG, a.id, 2, "TTL.")).answer).toBe("TTL.");
   });
 });

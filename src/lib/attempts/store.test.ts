@@ -224,4 +224,24 @@ describe("updateAttempt notes merge", () => {
   });
 });
 
+describe("withAttemptLock", () => {
+  it("is shared by separate instances of the store module (route bundles, hot reloads)", async () => {
+    const first = await import("./store");
+    vi.resetModules();
+    const second = await import("./store");
+    expect(second).not.toBe(first);
+
+    const order: string[] = [];
+    const slow = first.withAttemptLock("url-shortener", "20260101-000000-abcd", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      order.push("first");
+    });
+    const fast = second.withAttemptLock("url-shortener", "20260101-000000-abcd", async () => {
+      order.push("second");
+    });
+    await Promise.all([slow, fast]);
+    expect(order).toEqual(["first", "second"]);
+  });
+});
+
 });

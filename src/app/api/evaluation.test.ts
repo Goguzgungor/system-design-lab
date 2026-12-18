@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAttempt, finishAttempt } from "@/lib/attempts/store";
+import { attemptDir, createAttempt, finishAttempt } from "@/lib/attempts/store";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import type { EvaluationResult, FollowUp } from "@/lib/evaluation/types";
 import * as evaluation from "./questions/[slug]/attempts/[attemptId]/evaluation/route";
@@ -80,6 +80,21 @@ describe("evaluation API", () => {
   });
 });
 
+describe("evaluation API with hand-edited files", () => {
+  it("GET answers 200 without a result when evaluation.json is invalid", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const id = await evaluated();
+    await fs.writeFile(path.join(attemptDir(SLUG, id), "evaluation.json"), JSON.stringify({ score: "high" }));
+    const res = await evaluation.GET(req("GET"), ctx(SLUG, id));
+    expect(res.status).toBe(200);
+    const state: EvaluationState = await res.json();
+    expect(state.summary?.status).toBe("done");
+    expect(state.result).toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
 describe("follow-ups API", () => {
   it("lists the follow-ups and grades an answer", async () => {
     const id = await evaluated();
@@ -133,8 +148,26 @@ describe("settings API", () => {
   });
 
   it("PUT rejects invalid values with 400", async () => {
-    for (const body of [{ evaluatorModel: "" }, { evaluatorModel: "x".repeat(65) }, { feedbackLanguage: "de" }, { other: 1 }]) {
+    const bad = [
+      { evaluatorModel: "" },
+      { evaluatorModel: "x".repeat(65) },
+      { evaluatorModel: "-x" },
+      { evaluatorModel: "--resume" },
+      { evaluatorModel: "sonnet --tools Bash" },
+      { evaluatorModel: "opus;rm" },
+      { feedbackLanguage: "de" },
+      { other: 1 },
+    ];
+    for (const body of bad) {
       expect((await settings.PUT(req("PUT", body))).status).toBe(400);
+    }
+  });
+
+  it("PUT accepts aliases and full model names", async () => {
+    for (const evaluatorModel of ["fable", "claude-sonnet-4-5", "claude-opus-4-1[1m]", "us.anthropic.claude-x:0"]) {
+      const res = await settings.PUT(req("PUT", { evaluatorModel }));
+      expect(res.status).toBe(200);
+      expect((await res.json()).evaluatorModel).toBe(evaluatorModel);
     }
   });
 });

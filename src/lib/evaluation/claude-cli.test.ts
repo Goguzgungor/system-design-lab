@@ -1,20 +1,39 @@
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeCliError, checkClaude, runClaude } from "./claude-cli";
 
 const fixtures = path.resolve(import.meta.dirname, "__fixtures__");
 const OK = path.join(fixtures, "fake-claude-ok.mjs");
 const BAD = path.join(fixtures, "fake-claude-bad.mjs");
 const SLOW = path.join(fixtures, "fake-claude-slow.mjs");
+const ORPHAN = path.join(fixtures, "fake-claude-orphan.mjs");
 const MISSING = path.join(fixtures, "no-such-claude");
 
 const base = { prompt: "Grade this design.", jsonSchema: { type: "object" }, model: "sonnet", cwd: os.tmpdir() };
+let scratch: string;
 
-afterEach(() => {
-  delete process.env.FAKE_CLAUDE_MODE;
-  delete process.env.CLAUDE_BIN;
+beforeEach(async () => {
+  scratch = await fs.mkdtemp(path.join(os.tmpdir(), "sdl-cli-"));
 });
+
+afterEach(async () => {
+  for (const k of ["FAKE_CLAUDE_MODE", "CLAUDE_BIN", "CLAUDE_TIMEOUT_MS", "FAKE_CLAUDE_PIDFILE", "FAKE_CLAUDE_ORPHAN_EXIT"]) {
+    delete process.env[k];
+  }
+  await fs.rm(scratch, { recursive: true, force: true });
+});
+
+/** Waits until no process has this pid (signal 0 only checks existence). */
+async function expectDead(pid: number): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(() => process.kill(pid, 0)).toThrow();
+    },
+    { timeout: 3_000, interval: 50 },
+  );
+}
 
 describe("runClaude", () => {
   it("passes the prompt on stdin and returns the structured output and session id", async () => {
@@ -73,6 +92,43 @@ describe("runClaude", () => {
     expect(err).toBeInstanceOf(ClaudeCliError);
     expect((err as Error).message).toMatch(/timed out/);
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("uses CLAUDE_TIMEOUT_MS as the default timeout", async () => {
+    process.env.CLAUDE_TIMEOUT_MS = "200";
+    await expect(runClaude({ ...base, bin: SLOW })).rejects.toThrow(/timed out/);
+  });
+
+  it("on timeout, kills the CLI's whole process group, including a grandchild holding the pipes", async () => {
+    const pidFile = path.join(scratch, "grandchild.pid");
+    process.env.FAKE_CLAUDE_PIDFILE = pidFile;
+    const started = Date.now();
+    await expect(runClaude({ ...base, bin: ORPHAN, timeoutMs: 300 })).rejects.toThrow(/timed out/);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    await expectDead(Number(await fs.readFile(pidFile, "utf8")));
+  });
+
+  it("settles soon after the CLI exits even if a grandchild keeps the pipes open, and kills it", async () => {
+    const pidFile = path.join(scratch, "grandchild.pid");
+    process.env.FAKE_CLAUDE_PIDFILE = pidFile;
+    process.env.FAKE_CLAUDE_ORPHAN_EXIT = "1";
+    const started = Date.now();
+    const r = await runClaude({ ...base, bin: ORPHAN });
+    expect(r).toMatchObject({ structured: { ok: true }, sessionId: "orphan" });
+    expect(Date.now() - started).toBeLessThan(3_000);
+    await expectDead(Number(await fs.readFile(pidFile, "utf8")));
+  });
+
+  it("stops reading and rejects when the CLI prints more than 5 MB", async () => {
+    process.env.FAKE_CLAUDE_MODE = "flood";
+    await expect(runClaude({ ...base, bin: OK })).rejects.toThrow(/more than 5 MB/);
+  });
+
+  it("on a non-zero exit, reports the JSON result rather than stderr noise", async () => {
+    process.env.FAKE_CLAUDE_MODE = "error";
+    const err = await runClaude({ ...base, bin: OK }).catch((e: unknown) => e);
+    expect((err as Error).message).toMatch(/exited with code 1: Invalid API key · Please run \/login/);
+    expect((err as Error).message).not.toMatch(/noisy/);
   });
 
   it("explains when the CLI is not installed", async () => {

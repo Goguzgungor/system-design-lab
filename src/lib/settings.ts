@@ -6,7 +6,13 @@ import { FEEDBACK_LANGUAGES } from "@/lib/evaluation/types";
 import { readJson, writeFileAtomic } from "@/lib/fs/atomic";
 
 export const settingsSchema = z.object({
-  evaluatorModel: z.string().trim().min(1).max(64),
+  // Passed to `claude --model`: an alias or full model name; never something that reads as a flag.
+  evaluatorModel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^(?!-)[A-Za-z0-9._:[\]-]+$/, "use a model alias or name (letters, digits, . _ : [ ] -), not starting with -"),
   feedbackLanguage: z.enum(FEEDBACK_LANGUAGES),
 });
 export type Settings = z.infer<typeof settingsSchema>;

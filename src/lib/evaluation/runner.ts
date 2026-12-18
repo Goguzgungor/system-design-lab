@@ -19,7 +19,14 @@ import { getSettings } from "@/lib/settings";
 import { ClaudeCliError, runClaude } from "./claude-cli";
 import { buildEvaluationPrompt, buildFollowUpPrompt, buildSystemPrompt } from "./prompt";
 import { renderEvaluationMarkdown } from "./render";
-import { evaluationJsonSchema, followUpGradeJsonSchema, followUpGradeSchema, parseEvaluationOutput } from "./schema";
+import {
+  evaluationJsonSchemaFor,
+  followUpGradeJsonSchema,
+  followUpGradeSchema,
+  parseEvaluationOutput,
+  storedEvaluationSchema,
+  storedFollowUpsSchema,
+} from "./schema";
 import { computeScore } from "./score";
 import type { EvaluationResult, FollowUp } from "./types";
 
@@ -82,15 +89,21 @@ async function evaluatorCwd(): Promise<string> {
   return dir;
 }
 
-/** Reads one of this module's JSON files; a corrupt file reads as missing, with a warning. */
-async function readOwnJson<T>(file: string): Promise<T | null> {
+/** Reads one of this module's JSON files; a corrupt or hand-edited file reads as missing, with a warning. */
+async function readValidated<T>(file: string, schema: z.ZodType<T>): Promise<T | null> {
+  let raw: unknown;
   try {
-    return await readJson<T>(file);
+    raw = await readJson<unknown>(file);
   } catch (err) {
     if (!(err instanceof CorruptFileError)) throw err;
     console.warn(`evaluation: ignoring corrupt ${file}`);
     return null;
   }
+  if (raw === null) return null;
+  const parsed = schema.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  console.warn(`evaluation: ignoring ${file}, which does not have the expected shape`);
+  return null;
 }
 
 /** Runs a zod parse of the model's output; a mismatch becomes a readable `ClaudeCliError`. */
@@ -106,6 +119,16 @@ function validated<T>(parse: () => T): T {
 const isEmptyGraph = (g: ExtractedGraph) =>
   !g.nodes.length && !g.edges.length && !g.looseArrows.length && !g.annotations.length;
 
+const liveElementCount = (elements: readonly unknown[]) =>
+  elements.filter((e) => typeof e === "object" && e !== null && (e as { isDeleted?: unknown }).isDeleted !== true)
+    .length;
+
+const freshFollowUps = (r: EvaluationResult): FollowUp[] => r.followUpQuestions.map((question, index) => ({ index, question }));
+
+async function writeFollowUps(slug: string, id: string, sessionId: string, followUps: FollowUp[]): Promise<void> {
+  await writeFileAtomic(followUpsFile(slug, id), JSON.stringify({ sessionId, followUps }, null, 2));
+}
+
 /**
  * Marks the attempt's evaluation as running and starts it in the background; poll the attempt's
  * `evaluation` summary (or `getEvaluationState`) for the outcome.
@@ -115,8 +138,12 @@ export async function startEvaluation(slug: string, id: string): Promise<Evaluat
   const [attempt, question] = await Promise.all([requireAttempt(slug, id), getQuestion(slug)]);
   if (!question) throw new AttemptNotFoundError(slug, id);
   if (attempt.status !== "finished") throw new AttemptNotFinishedError();
-  // Check and claim without an await in between, so concurrent starts cannot both pass.
+  // Check and claim without an await in between, so concurrent starts (or a follow-up being graded,
+  // which writes followups.json for the current session) cannot interleave with this run.
   if (state.running.has(key) || isRunning(attempt.evaluation)) throw new EvaluationRunningError();
+  if (state.followUpQueue.has(key)) {
+    throw new EvaluationConflictError("A follow-up answer is being graded; try again when it is done");
+  }
   state.running.add(key);
 
   const summary: EvaluationSummary = { status: "running", startedAt: new Date().toISOString() };
@@ -133,12 +160,14 @@ export async function startEvaluation(slug: string, id: string): Promise<Evaluat
 async function runEvaluation(slug: string, id: string, question: Question, startedAt: string): Promise<void> {
   try {
     const attempt = await requireAttempt(slug, id);
-    const scene = await getScene(slug, id);
-    const graph = extractGraph(scene?.elements ?? []);
+    const elements = (await getScene(slug, id))?.elements ?? [];
+    const graph = extractGraph(elements);
     const settings = await getSettings();
+    const keyPointIds = question.keyPoints.map((k) => k.id);
     const prompt = buildEvaluationPrompt({
       question,
       graphText: isEmptyGraph(graph) ? "" : graphToText(graph),
+      canvasElements: liveElementCount(elements),
       notes: attempt.notes,
       elapsedSeconds: attempt.elapsedSeconds,
       revealedClarifications: attempt.revealedClarifications.length,
@@ -146,16 +175,11 @@ async function runEvaluation(slug: string, id: string, question: Question, start
     const run = await runClaude({
       prompt,
       systemPrompt: buildSystemPrompt(settings.feedbackLanguage),
-      jsonSchema: evaluationJsonSchema,
+      jsonSchema: evaluationJsonSchemaFor(keyPointIds),
       model: settings.evaluatorModel,
       cwd: await evaluatorCwd(),
     });
-    const output = validated(() =>
-      parseEvaluationOutput(
-        run.structured,
-        question.keyPoints.map((k) => k.id),
-      ),
-    );
+    const output = validated(() => parseEvaluationOutput(run.structured, keyPointIds));
     const result: EvaluationResult = {
       ...output,
       score: computeScore(output.dimensions, question.keyPoints, output.keyPoints),
@@ -167,10 +191,11 @@ async function runEvaluation(slug: string, id: string, question: Question, start
 
     // The attempt may have been deleted meanwhile; do not recreate its directory.
     if (!(await getAttempt(slug, id))) return;
-    const followUps: FollowUp[] = result.followUpQuestions.map((q, index) => ({ index, question: q }));
+    // evaluation.json first: if the process dies before followups.json is replaced, the old file names
+    // the old session and is rebuilt from this result on read.
     await writeFileAtomic(evaluationFile(slug, id), JSON.stringify(result, null, 2));
     await writeFileAtomic(markdownFile(slug, id), renderEvaluationMarkdown(result, question));
-    await writeFileAtomic(followUpsFile(slug, id), JSON.stringify(followUps, null, 2));
+    await writeFollowUps(slug, id, result.sessionId, freshFollowUps(result));
     await setEvaluationSummary(slug, id, {
       status: "done",
       startedAt,
@@ -188,7 +213,7 @@ async function runEvaluation(slug: string, id: string, question: Question, start
 }
 
 export async function getEvaluation(slug: string, id: string): Promise<EvaluationResult | null> {
-  return readOwnJson<EvaluationResult>(evaluationFile(slug, id));
+  return readValidated<EvaluationResult>(evaluationFile(slug, id), storedEvaluationSchema);
 }
 
 /** The attempt's evaluation summary (a stale "running" one reads as an error) and the latest result, if any. */
@@ -205,12 +230,17 @@ export async function getEvaluationState(
   return result ? { summary, result } : { summary };
 }
 
+/**
+ * The follow-ups of the current evaluation. `followups.json` counts only if it belongs to the
+ * evaluation's session; otherwise (crash between writes, hand edits) they are rebuilt, unanswered.
+ */
 export async function getFollowUps(slug: string, id: string): Promise<FollowUp[]> {
   await requireAttempt(slug, id);
-  const stored = await readOwnJson<FollowUp[]>(followUpsFile(slug, id));
-  if (Array.isArray(stored)) return stored;
   const evaluation = await getEvaluation(slug, id);
-  return evaluation?.followUpQuestions.map((question, index) => ({ index, question })) ?? [];
+  if (!evaluation) return [];
+  const stored = await readValidated(followUpsFile(slug, id), storedFollowUpsSchema);
+  if (stored?.sessionId === evaluation.sessionId) return stored.followUps;
+  return freshFollowUps(evaluation);
 }
 
 /** Runs follow-up gradings of one attempt one at a time: they share a CLI session and `followups.json`. */
@@ -232,6 +262,7 @@ async function queued<T>(key: string, fn: () => Promise<T>): Promise<T> {
 /** Grades an answer in the evaluation's CLI session and saves it; answering the same index again overwrites it. */
 export async function answerFollowUp(slug: string, id: string, index: number, answer: string): Promise<FollowUp> {
   const key = jobKey(slug, id);
+  // Queued synchronously, so `startEvaluation` sees the grading from this call on.
   return queued(key, async () => {
     const attempt = await requireAttempt(slug, id);
     if (state.running.has(key) || isRunning(attempt.evaluation)) throw new EvaluationRunningError();
@@ -256,7 +287,7 @@ export async function answerFollowUp(slug: string, id: string, index: number, an
     }
     const graded: FollowUp = { index, question: current.question, answer, grade, answeredAt: new Date().toISOString() };
     const followUps = (await getFollowUps(slug, id)).map((f) => (f.index === index ? graded : f));
-    await writeFileAtomic(followUpsFile(slug, id), JSON.stringify(followUps, null, 2));
+    await writeFollowUps(slug, id, evaluation.sessionId, followUps);
     return graded;
   });
 }
