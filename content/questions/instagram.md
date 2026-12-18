@@ -503,7 +503,7 @@ server-side gain, makes images seem instant.
     normal accounts and pulled at read time for very large accounts (or another
     scheme whose read and write cost is justified with numbers).
   weight: 3
-  signals: [worker, cache, event-stream]
+  signals: [worker, cache, event-stream, kv-store, message-queue]
 - id: metadata-blob-separation
   title: Metadata and media bytes stored separately, sized with numbers
   description: >

@@ -476,7 +476,7 @@ and returns `409 Conflict` with the updated cart if anything changed since the q
     Latest courier positions live in an in-memory geospatial store partitioned by market;
     history goes to cheap append-friendly storage for disputes and model training.
   weight: 2
-  signals: [geo-index, cache]
+  signals: [geo-index, cache, kv-store]
 - id: geo-aware-discovery
   title: Deliverability-aware discovery and search
   description: >
@@ -497,7 +497,7 @@ and returns `409 Conflict` with the updated cart if anything changed since the q
     State changes are published reliably (outbox or equivalent) so dispatch, notifications
     and tracking react asynchronously; merchants, couriers and customers get pushed updates.
   weight: 2
-  signals: [event-stream, websocket-server]
+  signals: [event-stream, websocket-server, message-queue]
 ```
 
 ## Trade-offs and Alternatives

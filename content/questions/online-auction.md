@@ -336,7 +336,7 @@ Fan-out: each Live Update Gateway node holds ~50k connections and a local map fr
     Viewers get pushed or short-polled updates within about 2 s, coalesced per auction so
     a hot item with 100k viewers does not generate millions of messages per second.
   weight: 3
-  signals: [websocket-server, event-stream]
+  signals: [websocket-server, event-stream, message-queue]
 - id: proxy-bidding-rules
   title: Correct proxy bidding and increments
   description: >

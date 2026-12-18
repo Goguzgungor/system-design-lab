@@ -381,7 +381,7 @@ Recording options:
     failure does not interrupt media; top-of-hour join bursts are absorbed with caching and
     pre-scaling.
   weight: 2
-  signals: [cache]
+  signals: [cache, kv-store]
 - id: recording-pipeline
   title: Recording as an asynchronous pipeline
   description: >

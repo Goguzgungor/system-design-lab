@@ -441,7 +441,7 @@ Corrections are always new, balanced adjusting entries with a reason code and an
     capture from the ledger transaction, so an event exists if and only if the money moved;
     consumers are idempotent.
   weight: 2
-  signals: [cdc, event-stream]
+  signals: [cdc, event-stream, message-queue]
 - id: external-payment-state-machine
   title: Durable state machines for asynchronous provider flows
   description: >

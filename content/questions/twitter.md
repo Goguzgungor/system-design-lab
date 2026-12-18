@@ -440,7 +440,7 @@ and "load newer" is the same query in the other direction.
     entries) in a fast store, usually memory, sized with arithmetic (users × entries
     × bytes), kept only for recently active users, with post bodies stored once.
   weight: 3
-  signals: [cache]
+  signals: [cache, kv-store]
 - id: capacity-math
   title: Capacity estimate that drives the design
   description: >

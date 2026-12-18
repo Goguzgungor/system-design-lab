@@ -406,7 +406,7 @@ Limits stop abuse, not unfairness under saturation. When queues form, the router
     Each request emits input, cached and output token counts as an idempotent event into an
     asynchronous pipeline for billing, quota reconciliation and capacity analytics.
   weight: 1
-  signals: [event-stream]
+  signals: [event-stream, message-queue]
 ```
 
 ## Trade-offs and Alternatives

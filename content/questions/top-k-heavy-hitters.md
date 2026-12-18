@@ -275,7 +275,7 @@ edges:
     A streaming job maintains windowed counts (exact or sketched) and publishes each
     top-K list once per minute to a fast store; requests never aggregate raw events.
   weight: 3
-  signals: [stream-processor, cache]
+  signals: [stream-processor, cache, kv-store]
 - id: bounded-counting-state
   title: Counting state sized and bounded deliberately
   description: >

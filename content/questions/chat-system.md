@@ -12,7 +12,7 @@ timeLimitMinutes: 45
 
 We want to build a mobile-first messaging app in the spirit of WhatsApp. People chat one-to-one and in groups. When both sides are online, messages should appear almost instantly; when the recipient's phone is off or on a bad network, the message must still arrive later.
 
-Users want to see whether a message was sent, delivered and read, and whether a contact is online. Many people use the app on a phone and a laptop at the same time, and both should show the same conversations.
+Users want to see whether a message was sent, delivered and read, and whether a contact is online. Many people use the app on a phone and a laptop at once, and both should show the same conversations.
 
 Design the backend for this at the scale of a global consumer messaging product.
 
@@ -361,7 +361,7 @@ Idempotency spans the path. The client retries an unacknowledged message with th
 
 Push notifications cover users with no live session, or whose delivery RPC failed. If half of recipients are offline, raw peak demand is ~900K pushes/s; collapsing per conversation and per-device rate caps cut this several-fold. The push carries only the conversation id and an encrypted preview; the app wakes, connects and syncs.
 
-Each device is just another endpoint: the sender's other devices receive the sequenced copy of the sender's own message, so all devices converge on one order. A newly linked device loads the conversation index, the newest 50 messages of each recent conversation, and older pages lazily.
+Each device is another endpoint: the sender's other devices receive the sequenced copy of the sender's own message, so all devices converge on one order. A newly linked device loads the conversation index, the newest 50 messages of each recent conversation, and older pages lazily.
 
 ### Group fan-out and membership changes
 
@@ -391,7 +391,7 @@ Membership must change at a precise point in the stream. An add or remove is wri
     gateway tier, and a registry or pub/sub routing maps each device to its gateway, so
     the server pushes instead of clients polling.
   weight: 3
-  signals: [websocket-server, cache]
+  signals: [websocket-server, cache, kv-store]
 - id: per-conversation-ordering
   title: Consistent per-conversation order with gap detection
   description: >
@@ -429,7 +429,7 @@ Membership must change at a precise point in the stream. An add or remove is wri
     Group messages are stored once and fanned out, large groups asynchronously in chunks;
     membership changes are ordered relative to messages.
   weight: 2
-  signals: [worker, message-queue]
+  signals: [worker, message-queue, event-stream]
 - id: receipts-as-watermarks
   title: Delivery and read receipts as per-member watermarks
   description: >
@@ -448,7 +448,7 @@ Membership must change at a precise point in the stream. An add or remove is wri
     Presence comes from connection state and heartbeats with TTLs and is pushed only to
     users viewing that contact; typing events are never persisted.
   weight: 2
-  signals: [cache]
+  signals: [cache, kv-store]
 - id: media-out-of-band
   title: Media uploaded out of band
   description: >

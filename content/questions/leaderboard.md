@@ -250,7 +250,7 @@ The reference stays on one primary, since 5.5 GB fits easily, with hash sharding
     set, skip list with spans, order-statistic tree) and explains why COUNT(*) on a
     relational index cannot serve exact ranks for 50M players.
   weight: 3
-  signals: [cache]
+  signals: [cache, kv-store]
 - id: rank-and-neighbors
   title: Top N, exact rank and neighbors answered directly
   description: >
@@ -324,5 +324,5 @@ The reference stays on one primary, since 5.5 GB fits easily, with hash sharding
 - **How would you add daily boards?** Another key per day with a TTL, fed absolute daily totals kept in the same DynamoDB transaction, not `ZINCRBY`; it holds only that day's ~25M active players (~2.75 GB).
 - **How do you tell a player "you climbed 1,204 places"?** The updater calls `ZREVRANK` before and after its `ZADD` and publishes the difference to a notification topic.
 - **A cheater is found mid-season. What happens?** Ban them, `ZREM` them from all boards and drop their future events. For a rollback, send an admin event on their Kafka partition; the updater writes the lower total without `GT`.
-- **Can the top-10 screen update live?** Polling every few seconds with an ETag is cheap given the one-second cache; a WebSocket push also works but adds a stateful tier.
+- **Can the top-10 screen update live?** Polling every few seconds with an ETag is cheap given the one-second cache; a WebSocket push works but adds a stateful tier.
 - **What if a whole region fails?** Replicate the score tables across regions; the standby rebuilds its sorted set in about five minutes.
