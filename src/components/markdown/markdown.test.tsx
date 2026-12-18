@@ -66,6 +66,15 @@ describe("Markdown", () => {
     expect(internal).not.toContain("target=");
   });
 
+  it("keeps the classes remark-gfm adds: hidden footnote heading, task lists", () => {
+    const footnote = render("A claim.[^1]\n\n[^1]: The source.");
+    expect(footnote).toMatch(/<h2[^>]*class="[^"]*\bsr-only\b[^"]*"[^>]*>Footnotes<\/h2>/);
+    const tasks = render("- [x] shard the table\n- [ ] add a cache");
+    expect(tasks).toMatch(/<ul[^>]*class="[^"]*\bcontains-task-list\b/);
+    expect(tasks.match(/<li[^>]*class="[^"]*\btask-list-item\b/g)).toHaveLength(2);
+    expect(tasks).toContain('type="checkbox"');
+  });
+
   it("does not render raw HTML from the source", () => {
     const html = render("<script>alert(1)</script>\n\nSafe text");
     expect(html).not.toContain("<script");

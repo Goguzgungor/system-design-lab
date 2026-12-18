@@ -19,6 +19,9 @@ describe("GraphDiagram (first render)", () => {
     expect(html).toContain('data-slot="graph-diagram"');
     expect(html).toContain('aria-busy="true"');
     expect(html).toMatch(/aspect-ratio:\s*[\d.]+ ?\/ ?[\d.]+/);
+    // Labels never shrink below 11px inline: past that the drawing scrolls sideways.
+    expect(html).toMatch(/min-width:\s*\d+px/);
+    expect(html).toContain("overflow-x-auto");
     expect(html).toMatch(/<figcaption[^>]*><span[^>]*>Write path<\/span>/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Enlarge<\/button>/);
   });
@@ -36,5 +39,8 @@ describe("GraphDiagram (first render)", () => {
     expect(html).toContain('data-slot="graph-diagram-error"');
     expect(html).toContain("not-a-component");
     expect(html).not.toContain('data-slot="graph-diagram"');
+    // Static content: not announced as an alert on page load.
+    expect(html).toContain('role="note"');
+    expect(html).not.toContain('role="alert"');
   });
 });

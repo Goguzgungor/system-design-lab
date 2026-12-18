@@ -1,20 +1,22 @@
 "use client";
 
 import { Maximize2Icon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useResolvedTheme } from "@/hooks/use-theme";
-import { layoutGraph, referenceSkeletons } from "@/lib/canvas/layout";
-import { parseGraphBlock } from "@/lib/content/parse";
+import { LABEL_FONT_SIZE, referenceSkeletons, type Direction } from "@/lib/canvas/layout";
+import { parseGraphBlock } from "@/lib/content/graph";
 import type { Graph } from "@/lib/content/schema";
 import type { ResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { drawingSizes, EXPORT_PADDING, INLINE_MIN_SCALE, inlineDirection, inlineScale } from "./fit";
 
-const EXPORT_PADDING = 16;
-/** Opened larger, labels stay readable: below this scale the dialog scrolls instead of shrinking. */
-const EXPANDED_MIN_SCALE = 0.7;
+/** Opened larger, labels render at least this large: below it the dialog scrolls instead of shrinking. */
+const EXPANDED_MIN_SCALE = 14 / LABEL_FONT_SIZE;
+/** Column width assumed for the placeholder until the real one is measured. */
+const ASSUMED_COLUMN_WIDTH = 960;
 
 interface RenderedSvg {
   markup: string;
@@ -30,7 +32,7 @@ function parse(graph: Graph | string): ParsedGraph {
   return result.value ? { graph: result.value } : { errors: result.errors };
 }
 
-async function renderSvg(graph: Graph, theme: ResolvedTheme): Promise<RenderedSvg> {
+async function renderSvg(graph: Graph, direction: Direction, theme: ResolvedTheme): Promise<RenderedSvg> {
   const [{ convertToExcalidrawElements, exportToSvg }] = await Promise.all([
     import("@excalidraw/excalidraw"),
     // Excalifont comes from an @font-face in globals.css. Loading it first makes the label
@@ -38,7 +40,7 @@ async function renderSvg(graph: Graph, theme: ResolvedTheme): Promise<RenderedSv
     document.fonts.load("16px Excalifont"),
   ]);
   const svg = await exportToSvg({
-    elements: convertToExcalidrawElements(referenceSkeletons(graph)),
+    elements: convertToExcalidrawElements(referenceSkeletons(graph, { direction })),
     appState: { exportBackground: false, exportWithDarkMode: theme === "dark" },
     files: null,
     exportPadding: EXPORT_PADDING,
@@ -68,9 +70,10 @@ function sizeStyle(width: number, height: number, minScale = 0): CSSProperties {
 
 /**
  * Read-only reference diagram for a `graph` block, drawn in Excalidraw's hand-drawn style and
- * following the app theme. Inline it always fits as an overview; "Enlarge" (or a click on the
- * drawing) opens it at a readable size. A YAML string is validated first; invalid input shows
- * the validation errors instead.
+ * following the app theme. Inline it fits the column with labels at 11px or more: a wide LR graph
+ * is laid out top-to-bottom when that keeps it readable, and as a last resort the drawing scrolls
+ * sideways. "Enlarge" (or a click on the drawing) opens it larger. A YAML string is validated
+ * first; invalid input shows the validation errors instead.
  */
 export function GraphDiagram({ graph, className }: { graph: Graph | string; className?: string }) {
   const parsed = useMemo(() => parse(graph), [graph]);
@@ -84,16 +87,28 @@ type RenderState =
 
 function Diagram({ graph, className }: { graph: Graph; className?: string }) {
   const theme = useResolvedTheme();
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [available, setAvailable] = useState<number | null>(null);
   const [state, setState] = useState<RenderState | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const estimate = useMemo(() => {
-    const { width, height } = layoutGraph(graph);
-    return { width: width + 2 * EXPORT_PADDING, height: height + 2 * EXPORT_PADDING };
-  }, [graph]);
+  const sizes = useMemo(() => drawingSizes(graph), [graph]);
+  const measured = available !== null;
+  const column = available ?? ASSUMED_COLUMN_WIDTH;
+  const direction = inlineDirection(graph.direction, sizes, column);
 
   useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const observer = new ResizeObserver(([entry]) => setAvailable(Math.floor(entry.contentRect.width)));
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    // Drawn once the column is measured, so it is not drawn twice in different directions.
+    if (!measured) return;
     let cancelled = false;
-    renderSvg(graph, theme).then(
+    renderSvg(graph, direction, theme).then(
       (svg) => {
         if (!cancelled) setState({ graph, svg });
       },
@@ -104,30 +119,37 @@ function Diagram({ graph, className }: { graph: Graph; className?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [graph, theme]);
+  }, [graph, direction, theme, measured]);
 
-  // After a theme switch the previous drawing stays up until the new one is ready.
+  // While a new drawing renders (theme or direction change) the previous one stays up.
   const current = state?.graph === graph ? state : null;
   if (current?.error !== undefined) return <DiagramError className={className} details={[current.error]} />;
   const svg = current?.svg;
   const title = graph.title ?? "Architecture diagram";
+  const shown = svg ?? sizes[direction];
+  const { scrolls } = inlineScale(shown.width, column);
 
   return (
     <figure data-slot="graph-diagram" className={cn("my-5 overflow-hidden rounded-lg border bg-card", className)}>
-      <div className="p-3">
+      <div
+        ref={frameRef}
+        className="overflow-x-auto p-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+        // Keyboard users can scroll a drawing that is wider than the column.
+        tabIndex={svg && scrolls ? 0 : undefined}
+      >
         {svg ? (
           <div
             role="img"
             aria-label={title}
             title="Click to enlarge"
             className="mx-auto cursor-zoom-in [&>svg]:block [&>svg]:size-full"
-            style={sizeStyle(svg.width, svg.height)}
+            style={sizeStyle(svg.width, svg.height, INLINE_MIN_SCALE)}
             onClick={() => setExpanded(true)}
             dangerouslySetInnerHTML={{ __html: svg.markup }}
           />
         ) : (
           <div role="img" aria-label={title} aria-busy="true">
-            <Skeleton className="mx-auto rounded-md" style={sizeStyle(estimate.width, estimate.height)} />
+            <Skeleton className="mx-auto rounded-md" style={sizeStyle(shown.width, shown.height, INLINE_MIN_SCALE)} />
           </div>
         )}
       </div>
@@ -160,7 +182,7 @@ function DiagramError({ details, className }: { details: string[]; className?: s
   return (
     <div
       data-slot="graph-diagram-error"
-      role="alert"
+      role="note"
       className={cn(
         "my-5 flex gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm",
         className,

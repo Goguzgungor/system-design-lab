@@ -1,6 +1,5 @@
 import matter from "gray-matter";
 import YAML from "yaml";
-import type { z } from "zod";
 import {
   COMPONENT_CATEGORY_BY_ID,
   COMPONENT_NAME_BY_ID,
@@ -11,7 +10,6 @@ import {
 } from "./constants";
 import {
   componentFrontmatterSchema,
-  graphSchema,
   keyPointsSchema,
   questionFrontmatterSchema,
   type ComponentFrontmatter,
@@ -19,12 +17,10 @@ import {
   type KeyPoint,
   type QuestionFrontmatter,
 } from "./schema";
+import { parseGraphBlock, zodMessages, type ParseResult } from "./graph";
 
-export interface ParseResult<T> {
-  value?: T;
-  errors: string[];
-  warnings: string[];
-}
+// Graph-block parsing lives in ./graph (no gray-matter) so client code can use it.
+export { parseGraphBlock, type ParseResult };
 
 export interface Section {
   heading: string;
@@ -158,35 +154,6 @@ export function parseQAList(body: string): QA[] {
 
 export function countWords(markdown: string): number {
   return (stripFencedBlocks(markdown, ["graph"]).match(/[A-Za-z0-9][\w'’.-]*/g) ?? []).length;
-}
-
-function zodMessages(prefix: string, error: z.ZodError): string[] {
-  return error.issues.map((i) => `${prefix}${i.path.length ? ` ${i.path.join(".")}` : ""}: ${i.message}`);
-}
-
-export function parseGraphBlock(yamlText: string, minNodes: number): ParseResult<Graph> {
-  let data: unknown;
-  try {
-    data = YAML.parse(yamlText);
-  } catch (e) {
-    return { errors: [`graph YAML: ${(e as Error).message.split("\n")[0]}`], warnings: [] };
-  }
-  const r = graphSchema({ minNodes }).safeParse(data);
-  if (!r.success) {
-    const errors = zodMessages("graph", r.error);
-    // Refinements do not run when the base shape fails; report dangling edges anyway.
-    const raw = data as { nodes?: { id?: unknown }[]; edges?: { from?: unknown; to?: unknown }[] } | null;
-    if (raw && Array.isArray(raw.nodes) && Array.isArray(raw.edges)) {
-      const ids = new Set(raw.nodes.map((n) => n?.id));
-      raw.edges.forEach((e, i) => {
-        for (const end of [e?.from, e?.to]) {
-          if (!ids.has(end)) errors.push(`graph edges.${i}: edge endpoint "${String(end)}" is not a node id`);
-        }
-      });
-    }
-    return { errors, warnings: [] };
-  }
-  return { value: r.data, errors: [], warnings: [] };
 }
 
 export function parseQuestion(fileName: string, raw: string): ParseResult<Question> {

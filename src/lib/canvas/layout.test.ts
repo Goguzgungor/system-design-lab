@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, expect, it } from "vitest";
 import type { Graph } from "@/lib/content/schema";
-import { layoutGraph, referenceSkeletons } from "./layout";
+import { LABEL_FONT_SIZE, layoutGraph, referenceSkeletons } from "./layout";
+import { textWidth } from "./text";
 
 const graph: Graph = {
   direction: "LR",
@@ -28,11 +29,110 @@ describe("layoutGraph", () => {
     expect(l.height).toBeGreaterThan(0);
   });
 
-  it("leaves room between shapes for an arrow label", () => {
-    const label = "replicate asynchronously"; // 24 characters
+  it("wraps a long arrow label and leaves room between shapes for it", () => {
+    const label = "replicate asynchronously";
     const labelled: Graph = { ...graph, edges: [{ from: "c", to: "lb", style: "solid", label }] };
-    const { nodes } = layoutGraph(labelled);
-    expect(nodes.lb.x - (nodes.c.x + nodes.c.width)).toBeGreaterThan(label.length * 7);
+    const { nodes, labels } = layoutGraph(labelled);
+    const lines = labels.edges[0]!.split("\n");
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join(" ")).toBe(label);
+    const widest = Math.max(...lines.map((l) => textWidth(l, LABEL_FONT_SIZE)));
+    expect(nodes.lb.x - (nodes.c.x + nodes.c.width)).toBeGreaterThan(widest);
+  });
+
+  it("makes a shape tall enough for a long wrapped label", () => {
+    const long: Graph = {
+      ...graph,
+      nodes: graph.nodes.map((n) =>
+        n.id === "lb" ? { ...n, label: "Regional load balancer for every edge site", note: "L7, TLS termination" } : n,
+      ),
+    };
+    const short = layoutGraph(graph);
+    const { nodes, labels } = layoutGraph(long);
+    const lines = labels.nodes.lb.split("\n");
+    expect(lines.length).toBeGreaterThan(3);
+    for (const line of lines) expect(textWidth(line, LABEL_FONT_SIZE)).toBeLessThan(nodes.lb.width - 10);
+    expect(nodes.lb.height).toBeGreaterThan(short.nodes.lb.height);
+    expect(nodes.lb.height).toBeGreaterThanOrEqual(lines.length * LABEL_FONT_SIZE * 1.25 + 10);
+  });
+
+  it("widens a shape for a word that cannot break, instead of splitting it", () => {
+    const word = "AuroraServerlessCluster";
+    const long: Graph = { ...graph, nodes: graph.nodes.map((n) => (n.id === "db" ? { ...n, label: word } : n)) };
+    const { nodes, labels } = layoutGraph(long);
+    expect(labels.nodes.db).toBe(word);
+    // The text fits the square inscribed in the ellipse, less Excalidraw's padding.
+    expect(Math.round((nodes.db.width / 2) * Math.SQRT2) - 10).toBeGreaterThanOrEqual(textWidth(word, LABEL_FONT_SIZE));
+  });
+
+  it("lays the graph out in the requested direction instead of its own", () => {
+    const own = layoutGraph(graph);
+    const tb = layoutGraph(graph, { direction: "TB" });
+    expect(own.direction).toBe("LR");
+    expect(tb.direction).toBe("TB");
+    expect(tb.nodes.c.y).toBeLessThan(tb.nodes.lb.y);
+    expect(tb.nodes.lb.y).toBeLessThan(tb.nodes.db.y);
+    expect(tb.width).toBeLessThan(own.width);
+  });
+
+  it("routes no arrow through a shape it does not connect", () => {
+    // Small enough to read, and plain dagre routes cut through a neighbour here in both directions.
+    const busy: Graph = {
+      direction: "LR",
+      nodes: [
+        { id: "worker", type: "worker" },
+        { id: "stream", type: "event-stream" },
+        { id: "gateway", type: "api-gateway" },
+        { id: "db", type: "sql-db" },
+        { id: "cache", type: "cache" },
+      ],
+      edges: [
+        { from: "stream", to: "db", style: "solid" },
+        { from: "worker", to: "gateway", style: "solid", label: "add to seen filter" },
+        { from: "worker", to: "db", style: "solid", label: "reads" },
+        { from: "stream", to: "gateway", style: "solid", label: "score" },
+        { from: "gateway", to: "cache", style: "solid", label: "fan out" },
+      ],
+    };
+    const inside = (p: { x: number; y: number }, b: { x: number; y: number; width: number; height: number }) =>
+      p.x > b.x + 2 && p.x < b.x + b.width - 2 && p.y > b.y + 2 && p.y < b.y + b.height - 2;
+    for (const direction of ["LR", "TB"] as const) {
+      const { nodes, edges } = layoutGraph(busy, { direction });
+      busy.edges.forEach((edge, i) => {
+        const route = edges[i];
+        for (const [id, box] of Object.entries(nodes)) {
+          if (id === edge.from || id === edge.to) continue;
+          for (let k = 0; k + 1 < route.length; k++) {
+            for (let t = 0; t <= 1; t += 0.01) {
+              const p = { x: route[k].x + (route[k + 1].x - route[k].x) * t, y: route[k].y + (route[k + 1].y - route[k].y) * t };
+              expect(inside(p, box), `${direction}: ${edge.from}->${edge.to} through ${id}`).toBe(false);
+            }
+          }
+        }
+      });
+    }
+  });
+
+  it("keeps two edges between the same pair of shapes apart", () => {
+    const parallel: Graph = {
+      direction: "LR",
+      nodes: [
+        { id: "a", type: "service" },
+        { id: "b", type: "sql-db" },
+      ],
+      edges: [
+        { from: "a", to: "b", style: "solid", label: "writes" },
+        { from: "a", to: "b", style: "dashed", label: "nightly export" },
+      ],
+    };
+    const { edges } = layoutGraph(parallel);
+    expect(edges).toHaveLength(2);
+    expect(edges[0]).not.toEqual(edges[1]);
+    const arrows = (referenceSkeletons(parallel) as unknown as Record<string, any>[]).filter((e) => e.type === "arrow");
+    expect(arrows.map((a) => a.label.text.replace(/\n/g, " "))).toEqual(["writes", "nightly export"]);
+    // Each label sits on its own route, so they do not overlap.
+    const middle = (route: { x: number; y: number }[]) => route[Math.floor(route.length / 2)];
+    expect(Math.abs(middle(edges[0]).y - middle(edges[1]).y)).toBeGreaterThan(LABEL_FONT_SIZE);
   });
 });
 

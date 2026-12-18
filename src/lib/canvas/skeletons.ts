@@ -5,11 +5,11 @@ import { CATEGORY_STYLE, SIZE_FOR, STROKE, shapeFor } from "./styles";
 export function componentSkeleton(
   c: { id: ComponentId; name: string },
   at: { x: number; y: number },
-  opts: { elementId?: string; label?: string } = {},
+  opts: { elementId?: string; label?: string; size?: { width: number; height: number } } = {},
 ): ExcalidrawElementSkeleton {
   const category = COMPONENT_CATEGORY_BY_ID[c.id];
   const shape = shapeFor(category);
-  const { width, height } = SIZE_FOR(shape);
+  const { width, height } = opts.size ?? SIZE_FOR(shape);
   return {
     type: shape,
     ...(opts.elementId ? { id: opts.elementId } : {}),
