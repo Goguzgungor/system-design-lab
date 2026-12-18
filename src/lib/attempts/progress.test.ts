@@ -40,6 +40,7 @@ describe("computeProgress", () => {
       slug: "one",
       status: "solved",
       attempts: 3,
+      finished: 2,
       openAttempts: 1,
       bestScore: 74,
       lastActivity: "2026-12-18T12:00:00.000Z",
@@ -48,6 +49,7 @@ describe("computeProgress", () => {
       slug: "two",
       status: "in-progress",
       attempts: 2,
+      finished: 0,
       openAttempts: 2,
       lastActivity: "2026-12-18T08:00:00.000Z",
     });
@@ -80,5 +82,15 @@ describe("computeProgress", () => {
     const p = computeProgress([attempt("one", { status: "finished" })]);
     expect(p.one).toMatchObject({ status: "solved", attempts: 1, openAttempts: 0 });
     expect(p.one.bestScore).toBeUndefined();
+  });
+
+  it("counts finished attempts, empty ones too, apart from open ones", () => {
+    const p = computeProgress([
+      attempt("one", { status: "finished", finishedEmpty: true }),
+      attempt("one", { status: "in-progress" }),
+      attempt("two", { status: "in-progress" }),
+    ]);
+    expect(p.one.finished).toBe(1);
+    expect(p.two.finished).toBe(0);
   });
 });

@@ -226,6 +226,9 @@ export interface Place {
   mode: ViewMode;
   pinned: string | null;
   centre: string | null;
+  /** Which of the shapes with that label it was, in the drawing's order (0 when it has no twin). */
+  pinnedRank: number;
+  centreRank: number;
 }
 
 /** A view's place: see Place. */
@@ -234,11 +237,17 @@ export function placeOf(
   { view, size, mode, pinned, moved }: { view: View; size: Size; mode: ViewMode; pinned: string | null; moved: boolean },
 ): Place {
   const labelOf = (node: SceneNode | null | undefined) => node?.label || null;
+  const rankOf = (node: SceneNode | null | undefined) =>
+    node?.label ? graph.nodes.filter((n) => n.label === node.label).findIndex((n) => n.id === node.id) : 0;
   const middle = { x: size.width / 2 / view.zoom - view.scrollX, y: size.height / 2 / view.zoom - view.scrollY };
+  const pinnedNode = pinned ? graph.nodes.find((n) => n.id === pinned) : null;
+  const centreNode = moved ? nearestNode(graph, middle) : null;
   return {
     mode,
-    pinned: labelOf(pinned ? graph.nodes.find((n) => n.id === pinned) : null),
-    centre: moved ? labelOf(nearestNode(graph, middle)) : null,
+    pinned: labelOf(pinnedNode),
+    centre: labelOf(centreNode),
+    pinnedRank: rankOf(pinnedNode),
+    centreRank: rankOf(centreNode),
   };
 }
 
@@ -247,9 +256,13 @@ export function placeOf(
  * on (the highlighted one, else the one that was in the middle), if they are still there.
  */
 export function restorePlace(graph: SceneGraph, place: Place): { pinned: string | null; anchor: SceneNode | null } {
-  const find = (label: string | null) => (label ? (graph.nodes.find((n) => n.label === label) ?? null) : null);
-  const pinned = find(place.pinned);
-  return { pinned: pinned?.id ?? null, anchor: pinned ?? find(place.centre) };
+  // Of several shapes with one label, the one of the same rank (the last if there are fewer now).
+  const find = (label: string | null, rank: number) => {
+    const same = label ? graph.nodes.filter((n) => n.label === label) : [];
+    return same[Math.min(rank, same.length - 1)] ?? null;
+  };
+  const pinned = find(place.pinned, place.pinnedRank);
+  return { pinned: pinned?.id ?? null, anchor: pinned ?? find(place.centre, place.centreRank) };
 }
 
 /** An element's own look, as a highlight changes it. */
@@ -388,16 +401,27 @@ export function inView(bounds: Bounds, view: View, viewport: Size): boolean {
 
 /**
  * A view centred on an area: at the current zoom, or at `minZoom` (labels legible) if that is larger,
- * zoomed out as far as needed to show the area whole but never below `minZoom`.
+ * zoomed out as far as needed to show the area whole but never below `minZoom`. Centred in `room`
+ * (screen px; default the whole pane): the part of the pane that nothing covers.
  */
-export function revealView(bounds: Bounds, view: View, viewport: Size, minZoom: number): View {
+export function revealView(
+  bounds: Bounds,
+  view: View,
+  viewport: Size,
+  minZoom: number,
+  room: Bounds = { minX: 0, minY: 0, maxX: viewport.width, maxY: viewport.height },
+): View {
   const fit = Math.min(
-    (viewport.width - 2 * FIT_PADDING) / Math.max(1, bounds.maxX - bounds.minX),
-    (viewport.height - 2 * FIT_PADDING) / Math.max(1, bounds.maxY - bounds.minY),
+    (room.maxX - room.minX - 2 * FIT_PADDING) / Math.max(1, bounds.maxX - bounds.minX),
+    (room.maxY - room.minY - 2 * FIT_PADDING) / Math.max(1, bounds.maxY - bounds.minY),
   );
   const zoom = Math.max(minZoom, Math.min(Math.max(view.zoom, minZoom), fit));
   const middle = centre(bounds);
-  return { zoom, scrollX: viewport.width / 2 / zoom - middle.x, scrollY: viewport.height / 2 / zoom - middle.y };
+  return {
+    zoom,
+    scrollX: (room.minX + room.maxX) / 2 / zoom - middle.x,
+    scrollY: (room.minY + room.maxY) / 2 / zoom - middle.y,
+  };
 }
 
 /**

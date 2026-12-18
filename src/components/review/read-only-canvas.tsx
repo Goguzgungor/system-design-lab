@@ -24,6 +24,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -81,6 +82,8 @@ const CARD_GAP = 8;
 const CARD_INSET = 8;
 /** The Components list's width (Tailwind w-56), above the view buttons at the pane's right. */
 const LIST_WIDTH = 224;
+/** The least width an open list may leave for a revealed shape to be centred in (else the whole pane). */
+const MIN_ROOM = 160;
 
 /** Nothing in a read-only view should change or export the scene; the theme follows the app. */
 const UI_OPTIONS: ExcalidrawProps["UIOptions"] = {
@@ -252,13 +255,15 @@ export function ReadOnlyCanvas({
   const [hovered, setHovered] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
+  // The open list's rendered height, for the part of the pane it covers.
+  const [listHeight, setListHeight] = useState(0);
   const known = (id: string | null) => (id && graph?.nodes.some((n) => n.id === id) ? id : null);
   const shown = known(hovered) ?? known(pinned);
 
   // What callbacks from the editor (and the pane going) read.
-  const traceRef = useRef({ graph, pinned });
+  const traceRef = useRef({ graph, pinned, listOpen });
   useEffect(() => {
-    traceRef.current = { graph, pinned };
+    traceRef.current = { graph, pinned, listOpen };
   });
 
   const sizeMatches = useCallback((state: Pick<AppState, "width" | "height">) => {
@@ -391,8 +396,12 @@ export function ReadOnlyCanvas({
       const now = current();
       if (!now) return;
       const { view: from, size } = now;
-      let target = revealView(area, from, size, legibleZoomRef.current);
-      if (fallback && !inView(area, target, size)) target = revealView(fallback, from, size, legibleZoomRef.current);
+      // An open list covers the pane's right side: centre in what it leaves.
+      const free = size.width - LIST_WIDTH - 2 * CARD_INSET;
+      const room =
+        traceRef.current.listOpen && free >= MIN_ROOM ? { minX: 0, minY: 0, maxX: free, maxY: size.height } : undefined;
+      let target = revealView(area, from, size, legibleZoomRef.current, room);
+      if (fallback && !inView(area, target, size)) target = revealView(fallback, from, size, legibleZoomRef.current, room);
       goTo(target, true);
     },
     [current, goTo],
@@ -481,7 +490,8 @@ export function ReadOnlyCanvas({
   }
 
   const shownNode = shown && graph ? graph.nodes.find((n) => n.id === shown) : undefined;
-  const shownConnections = shownNode && graph ? connections(graph, shownNode.id) : [];
+  // Stable between renders, so the card's measuring does not run on every pan frame.
+  const shownConnections = useMemo(() => (shownNode && graph ? connections(graph, shownNode.id) : []), [graph, shownNode]);
 
   return (
     <div className="relative h-full" onKeyDown={onKeyDown}>
@@ -540,6 +550,7 @@ export function ReadOnlyCanvas({
           name={name}
           nodes={graph.nodes}
           pinned={pinned}
+          onHeight={setListHeight}
           onHover={(id) => {
             cancelLeave();
             setHovered(id);
@@ -555,7 +566,18 @@ export function ReadOnlyCanvas({
           node={shownNode}
           list={shownConnections}
           view={view}
-          blocked={listOpen ? [{ minX: view.width - LIST_WIDTH - 2 * CARD_INSET, minY: 0, maxX: view.width, maxY: view.height }] : []}
+          blocked={
+            listOpen
+              ? [
+                  {
+                    minX: view.width - LIST_WIDTH - 2 * CARD_INSET,
+                    minY: view.height - VIEW_BUTTONS_ROOM - listHeight - CARD_INSET,
+                    maxX: view.width,
+                    maxY: view.height,
+                  },
+                ]
+              : []
+          }
           onEnter={cancelLeave}
           onLeave={leave}
           onFollow={(c) => follow(c.edge, c.other)}
@@ -592,6 +614,7 @@ function ComponentList({
   name,
   nodes,
   pinned,
+  onHeight,
   onHover,
   onPick,
 }: {
@@ -599,12 +622,26 @@ function ComponentList({
   name: string;
   nodes: SceneNode[];
   pinned: string | null;
+  /** Its rendered height, as it changes; 0 once it goes. */
+  onHeight: (height: number) => void;
   onHover: (id: string | null) => void;
   onPick: (node: SceneNode) => void;
 }) {
   const [active, setActive] = useState(() => Math.max(0, nodes.findIndex((n) => n.id === pinned)));
   const listRef = useRef<HTMLUListElement>(null);
   const current = Math.min(active, nodes.length - 1);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    onHeight(box.offsetHeight);
+    const observer = new ResizeObserver(() => onHeight(box.offsetHeight));
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+      onHeight(0);
+    };
+  }, [onHeight]);
 
   function onKeyDown(event: KeyboardEvent<HTMLUListElement>) {
     const moves: Record<string, number> = { ArrowDown: current + 1, ArrowUp: current - 1, Home: 0, End: nodes.length - 1 };
@@ -617,6 +654,7 @@ function ComponentList({
 
   return (
     <div
+      ref={boxRef}
       id={id}
       role="group"
       aria-label={`Components in ${name}`}

@@ -303,24 +303,50 @@ describe("places", () => {
       mode: "legible",
       pinned: "DB",
       centre: "Cache",
+      pinnedRank: 0,
+      centreRank: 0,
     });
     expect(placeOf(before, { view, size, mode: "fit", pinned: null, moved: false })).toEqual({
       mode: "fit",
       pinned: null,
       centre: null,
+      pinnedRank: 0,
+      centreRank: 0,
     });
   });
 
   it("finds the place again in the drawing built anew: the highlighted shape first", () => {
-    expect(restorePlace(after, { mode: "legible", pinned: "DB", centre: "Cache" })).toEqual({
+    expect(restorePlace(after, { mode: "legible", pinned: "DB", centre: "Cache", pinnedRank: 0, centreRank: 0 })).toEqual({
       pinned: "x",
       anchor: after.nodes.find((n) => n.id === "x"),
     });
-    expect(restorePlace(after, { mode: "legible", pinned: null, centre: "Cache" })).toEqual({
+    expect(restorePlace(after, { mode: "legible", pinned: null, centre: "Cache", pinnedRank: 0, centreRank: 0 })).toEqual({
       pinned: null,
       anchor: after.nodes.find((n) => n.id === "z"),
     });
-    expect(restorePlace(after, { mode: "fit", pinned: "Gone", centre: null })).toEqual({ pinned: null, anchor: null });
+    expect(restorePlace(after, { mode: "fit", pinned: "Gone", centre: null, pinnedRank: 0, centreRank: 0 })).toEqual({ pinned: null, anchor: null });
+  });
+});
+
+describe("places with two shapes of one label", () => {
+  const twins = (order: string[]) =>
+    sceneGraph(order.flatMap((id, i) => [shape(id, i * 300, 0), label(`${id}-t`, id, "Cache")]));
+  const before = twins(["first", "second"]);
+
+  it("remembers which of the same-labelled shapes it was", () => {
+    const size = { width: 600, height: 400 };
+    const view = { zoom: 1, scrollX: 0, scrollY: 0 };
+    const place = placeOf(before, { view, size, mode: "legible", pinned: "second", moved: false });
+    expect(place).toMatchObject({ pinned: "Cache", pinnedRank: 1 });
+  });
+
+  it("finds the same one again in a drawing built anew, not the first with that label", () => {
+    const after = twins(["a", "b"]);
+    const found = restorePlace(after, { mode: "legible", pinned: "Cache", centre: null, pinnedRank: 1, centreRank: 0 });
+    expect(found.pinned).toBe("b");
+    // Fewer of them now: the last rather than nothing.
+    const one = twins(["only"]);
+    expect(restorePlace(one, { mode: "legible", pinned: "Cache", centre: null, pinnedRank: 1, centreRank: 0 }).pinned).toBe("only");
   });
 });
 
@@ -434,6 +460,22 @@ describe("revealView", () => {
     expect(view.zoom).toBe(0.6875);
     expect(middle(view)).toEqual({ x: 1070, y: 532 });
     expect(inView(node, view, viewport)).toBe(true);
+  });
+
+  it("centres in the given room, such as the part of the pane an open list leaves", () => {
+    const room = { minX: 0, minY: 0, maxX: 300, maxY: 400 };
+    const view = revealView(node, { zoom: 1, scrollX: 0, scrollY: 0 }, viewport, 0.6875, room);
+    const shown = screenBox(node, view);
+    expect((shown.minX + shown.maxX) / 2).toBeCloseTo(150);
+    expect((shown.minY + shown.maxY) / 2).toBeCloseTo(200);
+  });
+
+  it("zooms out to fit the room, not the whole pane", () => {
+    const wide = { minX: 0, minY: 0, maxX: 500, maxY: 100 };
+    const room = { minX: 0, minY: 0, maxX: 300, maxY: 400 };
+    const view = revealView(wide, { zoom: 1, scrollX: 0, scrollY: 0 }, viewport, 0.3, room);
+    const shown = screenBox(wide, view);
+    expect(shown.maxX - shown.minX).toBeLessThanOrEqual(300);
   });
 
   it("keeps a larger zoom", () => {

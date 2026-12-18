@@ -10,6 +10,8 @@ export type QuestionProgress = {
    */
   status: "not-started" | "in-progress" | "solved";
   attempts: number;
+  /** Attempts finished, empty ones too. */
+  finished: number;
   /** Attempts not finished yet. A solved question can still have some (practising it again). */
   openAttempts: number;
   /** Best score of the attempts' latest successful evaluations (kept while a re-run runs or after it failed). */
@@ -29,10 +31,11 @@ export function countsAsSolved(attempt: Pick<Attempt, "status" | "finishedEmpty"
 export function computeProgress(attempts: readonly Attempt[]): Record<string, QuestionProgress> {
   const progress: Record<string, QuestionProgress> = {};
   for (const a of attempts) {
-    const p = (progress[a.slug] ??= { slug: a.slug, status: "in-progress", attempts: 0, openAttempts: 0 });
+    const p = (progress[a.slug] ??= { slug: a.slug, status: "in-progress", attempts: 0, finished: 0, openAttempts: 0 });
     p.attempts += 1;
     if (countsAsSolved(a)) p.status = "solved";
-    if (a.status !== "finished") p.openAttempts += 1;
+    if (a.status === "finished") p.finished += 1;
+    else p.openAttempts += 1;
     const score = lastOutcome(a.evaluation)?.score;
     if (score !== undefined && (p.bestScore === undefined || score > p.bestScore)) p.bestScore = score;
     if (!p.lastActivity || a.updatedAt > p.lastActivity) p.lastActivity = a.updatedAt;

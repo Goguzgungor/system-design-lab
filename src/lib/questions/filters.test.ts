@@ -36,6 +36,7 @@ const progress: Record<string, QuestionProgress> = {
     slug: "url-shortener",
     status: "solved",
     attempts: 2,
+    finished: 1,
     openAttempts: 1,
     bestScore: 74,
     lastActivity: "2026-12-17T10:00:00.000Z",
@@ -44,6 +45,7 @@ const progress: Record<string, QuestionProgress> = {
     slug: "rate-limiter",
     status: "solved",
     attempts: 1,
+    finished: 1,
     openAttempts: 0,
     bestScore: 88,
     lastActivity: "2026-12-15T10:00:00.000Z",
@@ -52,6 +54,7 @@ const progress: Record<string, QuestionProgress> = {
     slug: "chat-system",
     status: "in-progress",
     attempts: 1,
+    finished: 0,
     openAttempts: 1,
     lastActivity: "2026-12-18T09:00:00.000Z",
   },
@@ -77,6 +80,19 @@ describe("toQuestionRows", () => {
   it("attaches progress and defaults to not started", () => {
     expect(rows[0]).toMatchObject({ slug: "pastebin", status: "not-started", attempts: 0, openAttempts: 0 });
     expect(rows[1]).toMatchObject({ slug: "url-shortener", status: "solved", attempts: 2, openAttempts: 1, bestScore: 74 });
+  });
+});
+
+describe("tag reveal", () => {
+  it("shows a question's tags only once it has a finished attempt", () => {
+    const by = Object.fromEntries(rows.map((r) => [r.slug, r.tagsShown]));
+    expect(by).toEqual({
+      pastebin: false,
+      "url-shortener": true,
+      "chat-system": false,
+      "rate-limiter": true,
+      "llm-inference-platform": false,
+    });
   });
 });
 

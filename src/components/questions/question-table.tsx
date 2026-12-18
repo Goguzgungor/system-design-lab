@@ -302,9 +302,11 @@ export function QuestionTable({
                     >
                       {row.title}
                     </Link>
-                    <span className="hidden min-w-0 truncate text-xs text-muted-foreground/80 2xl:inline">
-                      {row.tags.slice(0, 4).join(", ")}
-                    </span>
+                    {row.tagsShown && (
+                      <span className="hidden min-w-0 truncate text-xs text-muted-foreground/80 2xl:inline">
+                        {row.tags.slice(0, 4).join(", ")}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{row.summary}</p>
                 </TableCell>
