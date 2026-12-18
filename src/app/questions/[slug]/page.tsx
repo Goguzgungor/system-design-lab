@@ -118,15 +118,10 @@ async function QuestionOverview({ params }: Pick<PageProps<"/questions/[slug]">,
             >
               <ProgressProperties slug={slug} />
             </Suspense>
-            <Property label="Tags" wide>
-              <ul className="flex flex-wrap gap-1">
-                {question.tags.map((tag) => (
-                  <li key={tag} className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                    {tag}
-                  </li>
-                ))}
-              </ul>
-            </Property>
+            {/* Tags name the approach, so they wait for a finished attempt. */}
+            <Suspense fallback={null}>
+              <TopicsProperty slug={slug} tags={question.tags} />
+            </Suspense>
           </dl>
         </aside>
 
@@ -215,6 +210,22 @@ async function ProgressProperties({ slug }: { slug: string }) {
         )}
       </Property>
     </>
+  );
+}
+
+async function TopicsProperty({ slug, tags }: { slug: string; tags: string[] }) {
+  const { progress } = await loadAttempts(slug);
+  if (!progress || progress.finished === 0 || tags.length === 0) return null;
+  return (
+    <Property label="Topics" wide>
+      <ul className="flex flex-wrap gap-1">
+        {tags.map((tag) => (
+          <li key={tag} className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+            {tag}
+          </li>
+        ))}
+      </ul>
+    </Property>
   );
 }
 

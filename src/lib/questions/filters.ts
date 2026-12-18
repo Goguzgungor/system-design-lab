@@ -33,6 +33,8 @@ export const EMPTY_FILTERS: QuestionFilters = { q: "", difficulty: null, categor
 export type QuestionRow = QuestionSummary & {
   status: QuestionStatus;
   attempts: number;
+  /** Tags give the approach away, so they show only once a finished attempt exists; search may still match them. */
+  tagsShown: boolean;
   openAttempts: number;
   bestScore?: number;
   lastActivity?: string;
@@ -48,6 +50,7 @@ export function toQuestionRows(
       ...q,
       status: p?.status ?? "not-started",
       attempts: p?.attempts ?? 0,
+      tagsShown: (p?.finished ?? 0) > 0,
       openAttempts: p?.openAttempts ?? 0,
       ...(p?.bestScore !== undefined && { bestScore: p.bestScore }),
       ...(p?.lastActivity !== undefined && { lastActivity: p.lastActivity }),
