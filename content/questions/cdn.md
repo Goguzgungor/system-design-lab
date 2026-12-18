@@ -143,16 +143,19 @@ The **data plane** is about 250 PoPs, each with border routers (BGP to transit p
 4. Rendezvous hashing over the PoP's servers picks the key's owner. If that is this server it reads RAM or NVMe; otherwise it fetches from the owner across the PoP network, which adds about 0.1 ms. The hit is served with `Age` and `Cache-Status` headers.
 
 **Cache miss**
+
 5. The owner collapses concurrent requests for the key into one upstream fetch and sends it to the property's shield PoP over a persistent TLS connection.
 6. The shield checks its own cache, collapses again, and on a miss fetches from the customer origin over a warm connection pool, validating the origin's certificate.
 7. The response streams back through shield and edge to the user while both caches store it. Nobody waits for the whole body to arrive. Uncacheable responses pass through without being stored.
 
 **Control path**
+
 8. The control-plane API validates and compiles a config change, stores it as an immutable version in Postgres and publishes it to Kafka. An agent in each PoP pulls the new version, verifies it and swaps it in atomically on every server. Rollout is staged, canary PoPs first.
 9. Purges are appended to the Kafka purge log. PoP agents apply them on shields first, then edges, and acknowledge offsets; the API reports completion once every PoP has acknowledged.
 10. The certificate manager issues and renews certificates over ACME, wraps private keys with HSM-held keys, records certificates in Postgres and stores the wrapped keys in the key store. Edges fetch a hostname's certificate and wrapped key the first time they see its SNI and keep them in memory.
 
 **Steering and observability**
+
 11. Edges report health and load, and monitoring also collects real-user latency measurements. The steering controller turns them into DNS mapping tables and BGP actions, for example withdrawing an anycast prefix from a failing or overloaded PoP.
 12. Access logs stream through the log pipeline into ClickHouse for customer analytics and billing.
 
