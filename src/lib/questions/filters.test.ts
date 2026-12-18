@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { QuestionProgress } from "@/lib/attempts/store";
+import type { QuestionProgress } from "@/lib/attempts/progress";
 import type { QuestionSummary } from "@/lib/content/load";
 import {
   EMPTY_FILTERS,
@@ -32,9 +32,29 @@ const questions = [
 ];
 
 const progress: Record<string, QuestionProgress> = {
-  "url-shortener": { slug: "url-shortener", status: "solved", attempts: 2, bestScore: 74, lastActivity: "2026-12-17T10:00:00.000Z" },
-  "rate-limiter": { slug: "rate-limiter", status: "solved", attempts: 1, bestScore: 88, lastActivity: "2026-12-15T10:00:00.000Z" },
-  "chat-system": { slug: "chat-system", status: "in-progress", attempts: 1, lastActivity: "2026-12-18T09:00:00.000Z" },
+  "url-shortener": {
+    slug: "url-shortener",
+    status: "solved",
+    attempts: 2,
+    openAttempts: 1,
+    bestScore: 74,
+    lastActivity: "2026-12-17T10:00:00.000Z",
+  },
+  "rate-limiter": {
+    slug: "rate-limiter",
+    status: "solved",
+    attempts: 1,
+    openAttempts: 0,
+    bestScore: 88,
+    lastActivity: "2026-12-15T10:00:00.000Z",
+  },
+  "chat-system": {
+    slug: "chat-system",
+    status: "in-progress",
+    attempts: 1,
+    openAttempts: 1,
+    lastActivity: "2026-12-18T09:00:00.000Z",
+  },
 };
 
 const rows = toQuestionRows(questions, progress);
@@ -55,8 +75,8 @@ describe("sortCatalog", () => {
 
 describe("toQuestionRows", () => {
   it("attaches progress and defaults to not started", () => {
-    expect(rows[0]).toMatchObject({ slug: "pastebin", status: "not-started", attempts: 0 });
-    expect(rows[1]).toMatchObject({ slug: "url-shortener", status: "solved", attempts: 2, bestScore: 74 });
+    expect(rows[0]).toMatchObject({ slug: "pastebin", status: "not-started", attempts: 0, openAttempts: 0 });
+    expect(rows[1]).toMatchObject({ slug: "url-shortener", status: "solved", attempts: 2, openAttempts: 1, bestScore: 74 });
   });
 });
 
@@ -72,7 +92,8 @@ describe("URL state", () => {
       status: "solved",
       sort: { key: "activity", desc: true },
     });
-    expect(parseFilters(new URLSearchParams("sort=bogus&difficulty=EASY"))).toEqual(EMPTY_FILTERS);
+    expect(parseFilters(new URLSearchParams("sort=bogus&difficulty=EASY&status=done"))).toEqual(EMPTY_FILTERS);
+    expect(parseFilters(new URLSearchParams("status=open")).status).toBe("open");
   });
 
   it("serialises only what is set and round-trips", () => {
@@ -106,6 +127,11 @@ describe("applyFilters", () => {
     expect(slugs({ difficulty: "easy" })).toEqual(["pastebin", "url-shortener"]);
     expect(slugs({ category: "fundamentals", status: "solved" })).toEqual(["url-shortener"]);
     expect(slugs({ status: "not-started" })).toEqual(["pastebin", "llm-inference-platform"]);
+  });
+
+  it("filters to questions with an open attempt, solved or not", () => {
+    expect(slugs({ status: "open" })).toEqual(["url-shortener", "chat-system"]);
+    expect(slugs({ status: "in-progress" })).toEqual(["chat-system"]);
   });
 
   it("searches title, summary, tags and category name; every word must match", () => {

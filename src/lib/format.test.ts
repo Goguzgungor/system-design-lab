@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDateTime, formatDuration, formatRelativeTime } from "./format";
+import { formatDateTime, formatDuration, formatRelativeTime, isOverTimeLimit } from "./format";
 
 const now = new Date(2026, 11, 18, 14, 0, 0).getTime();
 const ago = (ms: number) => new Date(now - ms).toISOString();
@@ -37,5 +37,13 @@ describe("formatDuration", () => {
     expect(formatDuration(45)).toBe("<1 min");
     expect(formatDuration(754)).toBe("12 min");
     expect(formatDuration(3900)).toBe("65 min");
+  });
+});
+
+describe("isOverTimeLimit", () => {
+  it("is over once elapsed time passes the limit, to the second", () => {
+    expect(isOverTimeLimit(35 * 60, 35)).toBe(false);
+    expect(isOverTimeLimit(35 * 60 + 1, 35)).toBe(true);
+    expect(isOverTimeLimit(0, 35)).toBe(false);
   });
 });

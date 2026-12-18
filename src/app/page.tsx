@@ -8,7 +8,8 @@ import { QuestionTable, QuestionTableSkeleton } from "@/components/questions/que
 import { RefreshOnReturn } from "@/components/refresh-on-return";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getAllQuestions, toSummary } from "@/lib/content/load";
-import { getProgress, listAttempts } from "@/lib/attempts/store";
+import { computeProgress } from "@/lib/attempts/progress";
+import { listAttempts } from "@/lib/attempts/store";
 import { computeDashboardStats } from "@/lib/dashboard/stats";
 import { sortCatalog, toQuestionRows } from "@/lib/questions/filters";
 
@@ -26,15 +27,18 @@ export default function DashboardPage() {
   );
 }
 
-/** Per request: attempts change while the app runs. `now` anchors every relative date on the page. */
+/**
+ * Per request: attempts change while the app runs. Every attempt file is read once; stats and table rows
+ * both derive from that one list. `now` anchors every relative date on the page.
+ */
 async function loadDashboard() {
   await connection();
-  const [questions, attempts, progress] = await Promise.all([getAllQuestions(), listAttempts(), getProgress()]);
+  const [questions, attempts] = await Promise.all([getAllQuestions(), listAttempts()]);
   const summaries = sortCatalog(questions.map(toSummary));
   return {
     now: Date.now(),
-    stats: computeDashboardStats(summaries, attempts, progress),
-    rows: toQuestionRows(summaries, progress),
+    stats: computeDashboardStats(summaries, attempts),
+    rows: toQuestionRows(summaries, computeProgress(attempts)),
   };
 }
 

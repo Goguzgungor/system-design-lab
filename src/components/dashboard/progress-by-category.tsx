@@ -5,7 +5,7 @@ import { STATUS_FILL } from "@/components/questions/question-status";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Difficulty, QuestionCategory } from "@/lib/content/constants";
 import type { ProgressGroup, QuestionStatusItem } from "@/lib/dashboard/stats";
-import { categoryLabel, difficultyLabel, statusLabel, type QuestionStatus } from "@/lib/labels";
+import { categoryLabel, difficultyLabel, openAttemptsNote, statusLabel, type QuestionStatus } from "@/lib/labels";
 import { questionHref } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
@@ -100,7 +100,9 @@ function Squares({ questions }: { questions: QuestionStatusItem[] }) {
           />
           <TooltipContent side="top" className="flex-col items-start gap-0.5">
             <span className="font-medium">{q.title}</span>
-            <span className="opacity-70">{statusLabel(q.status)}</span>
+            <span className="opacity-70">
+              {[statusLabel(q.status), openAttemptsNote(q.status, q.openAttempts)].filter(Boolean).join(" · ")}
+            </span>
           </TooltipContent>
         </Tooltip>
       ))}

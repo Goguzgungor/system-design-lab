@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { QUESTION_CATEGORIES } from "@/lib/content/constants";
-import { categoryLabel, difficultyLabel, statusLabel, verdictLabel } from "./labels";
+import { categoryLabel, difficultyLabel, openAttemptsNote, statusFilterLabel, statusLabel, verdictLabel } from "./labels";
 
 describe("labels", () => {
   it("derives readable category names from their ids", () => {
@@ -23,5 +23,18 @@ describe("labels", () => {
     expect(statusLabel("solved")).toBe("Solved");
     expect(verdictLabel("strong-no-hire")).toBe("Strong no hire");
     expect(verdictLabel("hire")).toBe("Hire");
+  });
+
+  it("labels the status filter, including the open-attempt option", () => {
+    expect(statusFilterLabel("solved")).toBe("Solved");
+    expect(statusFilterLabel("open")).toBe("Has open attempt");
+  });
+
+  it("notes open attempts only where the status alone doesn't say so", () => {
+    expect(openAttemptsNote("solved", 1)).toBe("1 open");
+    expect(openAttemptsNote("solved", 0)).toBeNull();
+    expect(openAttemptsNote("in-progress", 1)).toBeNull();
+    expect(openAttemptsNote("in-progress", 2)).toBe("2 open");
+    expect(openAttemptsNote("not-started", 0)).toBeNull();
   });
 });

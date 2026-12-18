@@ -7,7 +7,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** The four headline numbers, as one strip of hairline-separated cells. */
 export function StatsCards({ stats }: { stats: DashboardStats }) {
-  const { total, solved, inProgress, openAttempts, attempts, finishedAttempts, averageScore, evaluated } = stats;
+  const { total, solved, openQuestions, openAttempts, attempts, finishedAttempts, averageScore, evaluated } = stats;
   const share = total ? Math.round((solved / total) * 100) : 0;
   return (
     <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border lg:grid-cols-4">
@@ -22,10 +22,11 @@ export function StatsCards({ stats }: { stats: DashboardStats }) {
         }
         detail={total ? `${share}% of all questions` : "No questions yet"}
       />
+      {/* Questions with an open attempt, including solved ones being practised again; the link lists exactly these. */}
       <Stat
         label="In progress"
-        href="/questions?status=in-progress"
-        value={inProgress}
+        href="/questions?status=open"
+        value={openQuestions}
         detail={openAttempts ? `${plural(openAttempts, "open attempt")}` : "Nothing open"}
       />
       <Stat label="Attempts" value={attempts} detail={`${finishedAttempts} finished`} />

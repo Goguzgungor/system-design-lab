@@ -6,7 +6,7 @@ import { connection } from "next/server";
 import { cache, Suspense, type ReactNode } from "react";
 import { Score } from "@/components/attempts/evaluation-result";
 import { Markdown } from "@/components/markdown/markdown";
-import { AttemptsTable } from "@/components/questions/attempts-table";
+import { AttemptsTable, type AttemptRow } from "@/components/questions/attempts-table";
 import { DifficultyBadge } from "@/components/questions/difficulty-badge";
 import { QuestionStatusLabel } from "@/components/questions/question-status";
 import { StartAttemptButton } from "@/components/questions/start-attempt-button";
@@ -14,7 +14,8 @@ import { RefreshOnReturn } from "@/components/refresh-on-return";
 import { RelativeTime } from "@/components/relative-time";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getProgress, listAttempts } from "@/lib/attempts/store";
+import { computeProgress } from "@/lib/attempts/progress";
+import { listAttempts } from "@/lib/attempts/store";
 import { getAllQuestions, getQuestion, toSummary } from "@/lib/content/load";
 import { categoryLabel } from "@/lib/labels";
 import { attemptHref } from "@/lib/routes";
@@ -30,11 +31,11 @@ async function loadQuestion(slug: string) {
   return question && { ...toSummary(question), problem: question.sections.Problem };
 }
 
-/** Attempts are read per request; shared by the boundaries below within one render. */
+/** Attempts are read per request (only this question's); shared by the boundaries below within one render. */
 const loadAttempts = cache(async (slug: string) => {
   await connection();
-  const [attempts, progress] = await Promise.all([listAttempts(slug), getProgress()]);
-  return { attempts, progress: progress[slug], now: Date.now() };
+  const attempts = await listAttempts(slug);
+  return { attempts, progress: computeProgress(attempts)[slug], now: Date.now() };
 });
 
 export async function generateMetadata({ params }: PageProps<"/questions/[slug]">): Promise<Metadata> {
@@ -195,7 +196,7 @@ async function ProgressProperties({ slug }: { slug: string }) {
   return (
     <>
       <Property label="Status">
-        <QuestionStatusLabel status={progress?.status ?? "not-started"} />
+        <QuestionStatusLabel status={progress?.status ?? "not-started"} openAttempts={progress?.openAttempts} />
         {progress?.lastActivity && (
           <span className="mt-0.5 block text-xs text-muted-foreground">
             Last activity <RelativeTime iso={progress.lastActivity} now={now} />
@@ -215,10 +216,20 @@ async function ProgressProperties({ slug }: { slug: string }) {
 
 async function Attempts({ slug, timeLimitMinutes }: { slug: string; timeLimitMinutes: number }) {
   const { attempts, now } = await loadAttempts(slug);
+  // Only what the table shows goes to the client, not every attempt's notes.
+  const rows = attempts.map(
+    ({ id, status, createdAt, elapsedSeconds, evaluation }): AttemptRow => ({
+      id,
+      status,
+      createdAt,
+      elapsedSeconds,
+      ...(evaluation && { evaluation }),
+    }),
+  );
   return (
     <>
       <RefreshOnReturn />
-      <AttemptsTable slug={slug} attempts={attempts} timeLimitMinutes={timeLimitMinutes} now={now} />
+      <AttemptsTable slug={slug} attempts={rows} timeLimitMinutes={timeLimitMinutes} now={now} />
     </>
   );
 }

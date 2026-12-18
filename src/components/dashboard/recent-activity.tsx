@@ -6,6 +6,7 @@ import { StartAttemptButton } from "@/components/questions/start-attempt-button"
 import { RelativeTime } from "@/components/relative-time";
 import { buttonVariants } from "@/components/ui/button";
 import type { AttemptWithQuestion, DashboardStats } from "@/lib/dashboard/stats";
+import { isOverTimeLimit } from "@/lib/format";
 import { categoryLabel } from "@/lib/labels";
 import { attemptHref, questionHref, reviewHref } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -23,24 +24,24 @@ function SectionHeading({ id, children, action }: { id: string; children: string
 
 /** The latest in-progress attempt; with none open, the next question not yet tried. */
 export function ContinueCard({
-  stats: { continueAttempt, openAttempts, upNext },
+  stats: { continueAttempt, openAttempts, openQuestions, upNext },
   now,
 }: {
-  stats: Pick<DashboardStats, "continueAttempt" | "openAttempts" | "upNext">;
+  stats: Pick<DashboardStats, "continueAttempt" | "openAttempts" | "openQuestions" | "upNext">;
   now: number;
 }) {
-  const others = openAttempts - 1;
   return (
     <section aria-labelledby="continue-heading" className="flex flex-col gap-3">
       <SectionHeading
         id="continue-heading"
         action={
-          others > 0 && (
+          // Only worth a link when there is more open work than the card shows. The count matches the list it opens.
+          openAttempts > 1 && (
             <Link
-              href="/questions?sort=-activity"
+              href="/questions?status=open&sort=-activity"
               className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             >
-              {others} more open
+              {openQuestions} open {openQuestions === 1 ? "question" : "questions"}
             </Link>
           )
         }
@@ -81,7 +82,7 @@ export function ContinueCard({
 function OpenAttempt({ item: { attempt, question }, now }: { item: AttemptWithQuestion; now: number }) {
   const limit = question.timeLimitMinutes;
   const used = Math.floor(attempt.elapsedSeconds / 60);
-  const over = used > limit;
+  const over = isOverTimeLimit(attempt.elapsedSeconds, limit);
   return (
     <div className="flex flex-col gap-3.5 rounded-xl border px-4 py-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

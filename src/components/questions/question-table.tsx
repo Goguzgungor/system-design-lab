@@ -5,16 +5,16 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { DifficultyBadge, DifficultyGlyph } from "@/components/questions/difficulty-badge";
-import { QuestionStatusLabel, StatusIcon } from "@/components/questions/question-status";
+import { OpenAttemptIcon, QuestionStatusLabel, StatusIcon } from "@/components/questions/question-status";
 import { RelativeTime } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DIFFICULTIES, QUESTION_CATEGORIES, type QuestionCategory } from "@/lib/content/constants";
-import { categoryLabel, difficultyLabel, statusLabel, type QuestionStatus } from "@/lib/labels";
+import { categoryLabel, difficultyLabel, statusFilterLabel, statusLabel } from "@/lib/labels";
 import {
   EMPTY_FILTERS,
   QUESTION_STATUSES,
@@ -27,6 +27,7 @@ import {
   type QuestionRow,
   type QuestionSort,
   type SortKey,
+  type StatusFilter,
 } from "@/lib/questions/filters";
 import { questionHref } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -206,14 +207,14 @@ export function QuestionTable({ rows, now, className }: { rows: QuestionRow[]; n
           </SelectContent>
         </Select>
 
-        <Select<QuestionStatus | null> value={filters.status} onValueChange={(status) => update({ status })}>
+        <Select<StatusFilter | null> value={filters.status} onValueChange={(status) => update({ status })}>
           <SelectTrigger aria-label="Status" className="min-w-32">
             <SelectValue>
-              {(value: QuestionStatus | null) =>
+              {(value: StatusFilter | null) =>
                 value ? (
                   <>
-                    <StatusIcon status={value} />
-                    {statusLabel(value)}
+                    {value === "open" ? <OpenAttemptIcon /> : <StatusIcon status={value} />}
+                    {statusFilterLabel(value)}
                   </>
                 ) : (
                   "Any status"
@@ -229,6 +230,11 @@ export function QuestionTable({ rows, now, className }: { rows: QuestionRow[]; n
                 {statusLabel(s)}
               </SelectItem>
             ))}
+            <SelectSeparator />
+            <SelectItem value="open">
+              <OpenAttemptIcon />
+              {statusFilterLabel("open")}
+            </SelectItem>
           </SelectContent>
         </Select>
 
@@ -258,7 +264,7 @@ export function QuestionTable({ rows, now, className }: { rows: QuestionRow[]; n
               />
               <SortableHead label="Difficulty" sortKey="difficulty" sort={filters.sort} onSort={onSort} className="w-28" />
               <SortableHead label="Time" sortKey="time" sort={filters.sort} onSort={onSort} className="w-20" />
-              <SortableHead label="Status" sortKey="status" sort={filters.sort} onSort={onSort} className="w-36" />
+              <SortableHead label="Status" sortKey="status" sort={filters.sort} onSort={onSort} className="w-40" />
               <SortableHead
                 label="Activity"
                 sortKey="activity"
@@ -300,7 +306,7 @@ export function QuestionTable({ rows, now, className }: { rows: QuestionRow[]; n
                   {row.timeLimitMinutes} min
                 </TableCell>
                 <TableCell>
-                  <QuestionStatusLabel status={row.status} bestScore={row.bestScore} />
+                  <QuestionStatusLabel status={row.status} bestScore={row.bestScore} openAttempts={row.openAttempts} />
                 </TableCell>
                 <TableCell className="hidden pr-4 text-[13px] text-muted-foreground xl:table-cell">
                   {row.lastActivity ? <RelativeTime iso={row.lastActivity} now={now} /> : <span aria-label="None">—</span>}

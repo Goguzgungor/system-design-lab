@@ -22,7 +22,8 @@ export async function createAttemptRequest(slug: string, fromAttemptId?: string)
   return (await res.json()) as Attempt;
 }
 
+/** An attempt that is already gone (deleted in another tab, say) counts as deleted. */
 export async function deleteAttemptRequest(slug: string, attemptId: string): Promise<void> {
   const res = await fetch(`/api/questions/${slug}/attempts/${attemptId}`, { method: "DELETE" });
-  if (!res.ok) throw new Error(await errorMessage(res));
+  if (!res.ok && res.status !== 404) throw new Error(await errorMessage(res));
 }

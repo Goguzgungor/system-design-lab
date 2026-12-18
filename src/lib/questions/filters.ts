@@ -1,4 +1,4 @@
-import type { QuestionProgress } from "@/lib/attempts/store";
+import type { QuestionProgress } from "@/lib/attempts/progress";
 import { DIFFICULTIES, QUESTION_CATEGORIES, type Difficulty, type QuestionCategory } from "@/lib/content/constants";
 import type { QuestionSummary } from "@/lib/content/load";
 import { categoryLabel, type QuestionStatus } from "@/lib/labels";
@@ -6,6 +6,10 @@ import { categoryLabel, type QuestionStatus } from "@/lib/labels";
 /** Search, filter and sort state of the question table; lives in the URL query string. */
 
 export const QUESTION_STATUSES = ["not-started", "in-progress", "solved"] as const satisfies readonly QuestionStatus[];
+
+/** The status filter: one of the statuses, or "open" for questions with an open attempt (solved or not). */
+export const STATUS_FILTERS = [...QUESTION_STATUSES, "open"] as const;
+export type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 export const SORT_KEYS = ["title", "category", "difficulty", "time", "status", "activity"] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
@@ -19,7 +23,7 @@ export interface QuestionFilters {
   q: string;
   difficulty: Difficulty | null;
   category: QuestionCategory | null;
-  status: QuestionStatus | null;
+  status: StatusFilter | null;
   /** null = the order rows come in (catalog order, see `sortCatalog`). */
   sort: QuestionSort | null;
 }
@@ -29,6 +33,7 @@ export const EMPTY_FILTERS: QuestionFilters = { q: "", difficulty: null, categor
 export type QuestionRow = QuestionSummary & {
   status: QuestionStatus;
   attempts: number;
+  openAttempts: number;
   bestScore?: number;
   lastActivity?: string;
 };
@@ -43,6 +48,7 @@ export function toQuestionRows(
       ...q,
       status: p?.status ?? "not-started",
       attempts: p?.attempts ?? 0,
+      openAttempts: p?.openAttempts ?? 0,
       ...(p?.bestScore !== undefined && { bestScore: p.bestScore }),
       ...(p?.lastActivity !== undefined && { lastActivity: p.lastActivity }),
     };
@@ -61,7 +67,7 @@ export function parseFilters(params: { get(name: string): string | null }): Ques
     q: (params.get("q") ?? "").trim(),
     difficulty: oneOf(DIFFICULTIES, params.get("difficulty")),
     category: oneOf(QUESTION_CATEGORIES, params.get("category")),
-    status: oneOf(QUESTION_STATUSES, params.get("status")),
+    status: oneOf(STATUS_FILTERS, params.get("status")),
     sort: sortKey ? { key: sortKey, desc } : null,
   };
 }
@@ -140,7 +146,7 @@ export function applyFilters(rows: QuestionRow[], f: QuestionFilters): QuestionR
     (r) =>
       (!f.difficulty || r.difficulty === f.difficulty) &&
       (!f.category || r.category === f.category) &&
-      (!f.status || r.status === f.status) &&
+      (!f.status || (f.status === "open" ? r.openAttempts > 0 : r.status === f.status)) &&
       matchesSearch(r, terms),
   );
   if (!f.sort) return out;

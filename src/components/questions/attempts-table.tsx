@@ -28,12 +28,15 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createAttemptRequest, deleteAttemptRequest } from "@/lib/api/attempts-client";
 import type { Attempt } from "@/lib/attempts/types";
-import { formatDuration } from "@/lib/format";
+import { formatDuration, isOverTimeLimit } from "@/lib/format";
 import { attemptHref, reviewHref } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
+/** What the table needs from an attempt; map on the server so notes never reach the client. */
+export type AttemptRow = Pick<Attempt, "id" | "status" | "createdAt" | "elapsedSeconds" | "evaluation">;
+
 interface NumberedAttempt {
-  attempt: Attempt;
+  attempt: AttemptRow;
   /** 1 = the first attempt ever made on this question. */
   number: number;
 }
@@ -47,7 +50,7 @@ export function AttemptsTable({
 }: {
   slug: string;
   /** Newest first. */
-  attempts: Attempt[];
+  attempts: AttemptRow[];
   timeLimitMinutes: number;
   now: number;
 }) {
@@ -80,6 +83,7 @@ export function AttemptsTable({
         router.push(attemptHref(slug, copy.id));
       } catch (err) {
         toast.error(`Couldn't duplicate attempt ${number}`, { description: (err as Error).message });
+        router.refresh(); // The list may be out of date (e.g. the attempt was deleted elsewhere).
       }
     });
   }
@@ -95,6 +99,7 @@ export function AttemptsTable({
         router.refresh();
       } catch (err) {
         toast.error(`Couldn't delete attempt ${number}`, { description: (err as Error).message });
+        router.refresh();
       }
     });
   }
@@ -119,7 +124,7 @@ export function AttemptsTable({
             {numbered.map((item) => {
               const { attempt, number } = item;
               const finished = attempt.status === "finished";
-              const overLimit = attempt.elapsedSeconds > timeLimitMinutes * 60;
+              const overLimit = isOverTimeLimit(attempt.elapsedSeconds, timeLimitMinutes);
               return (
                 <TableRow key={attempt.id} className="text-[13px]">
                   <TableCell className="pl-4">

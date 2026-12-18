@@ -41,3 +41,8 @@ export function formatDuration(seconds: number): string {
   if (seconds < 60) return "<1 min";
   return `${Math.floor(seconds / 60)} min`;
 }
+
+/** Whether an attempt has used more than its question's time limit (to the second, not the shown minute). */
+export function isOverTimeLimit(elapsedSeconds: number, timeLimitMinutes: number): boolean {
+  return elapsedSeconds > timeLimitMinutes * 60;
+}

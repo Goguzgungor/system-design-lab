@@ -1,4 +1,4 @@
-import type { QuestionProgress } from "@/lib/attempts/store";
+import { computeProgress } from "@/lib/attempts/progress";
 import type { Attempt } from "@/lib/attempts/types";
 import { DIFFICULTIES, QUESTION_CATEGORIES, type Difficulty, type QuestionCategory } from "@/lib/content/constants";
 import type { QuestionSummary } from "@/lib/content/load";
@@ -8,6 +8,7 @@ export interface QuestionStatusItem {
   slug: string;
   title: string;
   status: QuestionStatus;
+  openAttempts: number;
 }
 
 export interface ProgressGroup<K extends string> {
@@ -26,8 +27,8 @@ export interface AttemptWithQuestion {
 export interface DashboardStats {
   total: number;
   solved: number;
-  /** Questions with attempts but none finished. */
-  inProgress: number;
+  /** Questions with at least one open attempt, solved or not (what the "open" filter shows). */
+  openQuestions: number;
   attempts: number;
   finishedAttempts: number;
   /** Mean evaluation score over finished evaluations; null when there are none. */
@@ -37,6 +38,7 @@ export interface DashboardStats {
   byCategory: ProgressGroup<QuestionCategory>[];
   /** The most recently touched in-progress attempt. */
   continueAttempt: AttemptWithQuestion | null;
+  /** In-progress attempts across all questions. */
   openAttempts: number;
   /** First question in catalog order that has never been attempted. */
   upNext: QuestionSummary | null;
@@ -50,13 +52,11 @@ function groupBy<K extends string>(
   keys: readonly K[],
   questions: QuestionSummary[],
   keyOf: (q: QuestionSummary) => K,
-  statusOf: (slug: string) => QuestionStatus,
+  itemOf: (q: QuestionSummary) => QuestionStatusItem,
 ): ProgressGroup<K>[] {
   return keys
     .map((key) => {
-      const items = questions
-        .filter((q) => keyOf(q) === key)
-        .map((q) => ({ slug: q.slug, title: q.title, status: statusOf(q.slug) }));
+      const items = questions.filter((q) => keyOf(q) === key).map(itemOf);
       return {
         key,
         solved: items.filter((i) => i.status === "solved").length,
@@ -68,17 +68,22 @@ function groupBy<K extends string>(
 }
 
 /**
- * Everything the dashboard shows, from the catalog (in catalog order), all attempts and per-question
- * progress. Attempts and progress for questions no longer in the catalog are ignored.
+ * Everything the dashboard shows, from the catalog (in catalog order) and all attempts. Per-question
+ * progress is derived from the same attempts, so the numbers can't disagree. Attempts for questions no
+ * longer in the catalog are ignored.
  */
-export function computeDashboardStats(
-  questions: QuestionSummary[],
-  allAttempts: Attempt[],
-  progress: Record<string, QuestionProgress>,
-): DashboardStats {
+export function computeDashboardStats(questions: QuestionSummary[], allAttempts: Attempt[]): DashboardStats {
   const bySlug = new Map(questions.map((q) => [q.slug, q]));
-  const statusOf = (slug: string): QuestionStatus => progress[slug]?.status ?? "not-started";
   const attempts = allAttempts.filter((a) => bySlug.has(a.slug));
+  const progress = computeProgress(attempts);
+  const statusOf = (slug: string): QuestionStatus => progress[slug]?.status ?? "not-started";
+  const openOf = (slug: string): number => progress[slug]?.openAttempts ?? 0;
+  const itemOf = (q: QuestionSummary): QuestionStatusItem => ({
+    slug: q.slug,
+    title: q.title,
+    status: statusOf(q.slug),
+    openAttempts: openOf(q.slug),
+  });
   const withQuestion = (attempt: Attempt): AttemptWithQuestion => ({ attempt, question: bySlug.get(attempt.slug)! });
 
   const evaluated = attempts.filter(
@@ -94,13 +99,13 @@ export function computeDashboardStats(
   return {
     total: questions.length,
     solved: questions.filter((q) => statusOf(q.slug) === "solved").length,
-    inProgress: questions.filter((q) => statusOf(q.slug) === "in-progress").length,
+    openQuestions: questions.filter((q) => openOf(q.slug) > 0).length,
     attempts: attempts.length,
     finishedAttempts: attempts.filter((a) => a.status === "finished").length,
     averageScore: scores.length ? scores.reduce((sum, s) => sum + s, 0) / scores.length : null,
     evaluated: scores.length,
-    byDifficulty: groupBy(DIFFICULTIES, questions, (q) => q.difficulty, statusOf),
-    byCategory: groupBy(QUESTION_CATEGORIES, questions, (q) => q.category, statusOf),
+    byDifficulty: groupBy(DIFFICULTIES, questions, (q) => q.difficulty, itemOf),
+    byCategory: groupBy(QUESTION_CATEGORIES, questions, (q) => q.category, itemOf),
     continueAttempt: open[0] ? withQuestion(open[0]) : null,
     openAttempts: open.length,
     upNext: questions.find((q) => statusOf(q.slug) === "not-started") ?? null,

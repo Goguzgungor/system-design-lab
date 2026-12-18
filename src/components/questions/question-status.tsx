@@ -1,4 +1,5 @@
-import { statusLabel, type QuestionStatus } from "@/lib/labels";
+import { CircleDotIcon } from "lucide-react";
+import { openAttemptsNote, statusLabel, type QuestionStatus } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 /** Status colours, shared by the status icon and the dashboard's progress squares. */
@@ -34,16 +35,27 @@ export function StatusIcon({ status, className }: { status: QuestionStatus; clas
   );
 }
 
-/** Status with its icon; solved questions also show their best evaluation score. */
+/** Marks the "has open attempt" filter: open work, whatever the question's status. */
+export function OpenAttemptIcon({ className }: { className?: string }) {
+  return <CircleDotIcon aria-hidden className={cn("size-3.5 shrink-0 text-blue-500", className)} />;
+}
+
+/**
+ * Status with its icon; solved questions also show their best evaluation score, and open attempts the status
+ * doesn't already imply ("Solved 74 · 1 open").
+ */
 export function QuestionStatusLabel({
   status,
   bestScore,
+  openAttempts = 0,
   className,
 }: {
   status: QuestionStatus;
   bestScore?: number;
+  openAttempts?: number;
   className?: string;
 }) {
+  const openNote = openAttemptsNote(status, openAttempts);
   return (
     <span
       data-slot="question-status"
@@ -59,6 +71,14 @@ export function QuestionStatusLabel({
       {bestScore !== undefined && (
         <span className="text-muted-foreground tabular-nums" title="Best evaluation score">
           {bestScore}
+        </span>
+      )}
+      {openNote && (
+        <span
+          className="whitespace-nowrap text-blue-700 tabular-nums dark:text-blue-400"
+          title={`${openAttempts} open ${openAttempts === 1 ? "attempt" : "attempts"}`}
+        >
+          · {openNote}
         </span>
       )}
     </span>

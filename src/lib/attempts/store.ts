@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
 import type { Attempt, EvaluationSummary, NoteSection, StoredScene } from "./types";
+import { computeProgress, type QuestionProgress } from "./progress";
 
 export { CorruptFileError };
 
@@ -232,24 +233,9 @@ export async function setEvaluationSummary(
   });
 }
 
-export type QuestionProgress = {
-  slug: string;
-  status: "not-started" | "in-progress" | "solved";
-  attempts: number;
-  bestScore?: number;
-  lastActivity?: string;
-};
+export type { QuestionProgress };
 
-/** Only questions with at least one attempt appear; solved = any finished attempt. */
+/** Only questions with at least one attempt appear; solved = any finished attempt. See `computeProgress`. */
 export async function getProgress(): Promise<Record<string, QuestionProgress>> {
-  const progress: Record<string, QuestionProgress> = {};
-  for (const a of await listAttempts()) {
-    const p = (progress[a.slug] ??= { slug: a.slug, status: "in-progress", attempts: 0 });
-    p.attempts += 1;
-    if (a.status === "finished") p.status = "solved";
-    const score = a.evaluation?.score;
-    if (score !== undefined && (p.bestScore === undefined || score > p.bestScore)) p.bestScore = score;
-    if (!p.lastActivity || a.updatedAt > p.lastActivity) p.lastActivity = a.updatedAt;
-  }
-  return progress;
+  return computeProgress(await listAttempts());
 }
