@@ -38,10 +38,13 @@ Only stop when the evaluator approves. Never stop before that.
       palette toggle and aliases, DPR repaint) — each reviewed and merged
 - [x] Final review of the post-gate work (264b37f..70c390d): no Critical/Important
 - [x] Gate round 2 — GOOD, no blockers (docs/acceptance/round-2.md)
-- [ ] Final bounded wave (owner asked to wind development down): exact palette drops with no
+- [x] Final bounded wave (owner asked to wind development down): exact palette drops with no
       camera move, follow-up grading that survives a reload and can't run twice, clarifying
       questions always in view, notes line breaks in the review, notes spellcheck off, three
-      copy/edge fixes from the final review
+      copy/edge fixes from the final review, tests isolated from the real data/ and `claude`
+      (merged 9df7632, each half reviewed)
+- Development is wound down (owner, 2026-12-18). Every decision taken on the owner's behalf is
+  in `docs/rulings.md`. New work only on request — start from the backlog below.
 
 ## Backlog (not scheduled — pick up only if the owner asks)
 From gate round 2 (docs/acceptance/round-2.md):
