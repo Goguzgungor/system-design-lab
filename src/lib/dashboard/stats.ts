@@ -1,0 +1,112 @@
+import type { QuestionProgress } from "@/lib/attempts/store";
+import type { Attempt } from "@/lib/attempts/types";
+import { DIFFICULTIES, QUESTION_CATEGORIES, type Difficulty, type QuestionCategory } from "@/lib/content/constants";
+import type { QuestionSummary } from "@/lib/content/load";
+import type { QuestionStatus } from "@/lib/labels";
+
+export interface QuestionStatusItem {
+  slug: string;
+  title: string;
+  status: QuestionStatus;
+}
+
+export interface ProgressGroup<K extends string> {
+  key: K;
+  solved: number;
+  total: number;
+  /** In catalog order. */
+  questions: QuestionStatusItem[];
+}
+
+export interface AttemptWithQuestion {
+  attempt: Attempt;
+  question: QuestionSummary;
+}
+
+export interface DashboardStats {
+  total: number;
+  solved: number;
+  /** Questions with attempts but none finished. */
+  inProgress: number;
+  attempts: number;
+  finishedAttempts: number;
+  /** Mean evaluation score over finished evaluations; null when there are none. */
+  averageScore: number | null;
+  evaluated: number;
+  byDifficulty: ProgressGroup<Difficulty>[];
+  byCategory: ProgressGroup<QuestionCategory>[];
+  /** The most recently touched in-progress attempt. */
+  continueAttempt: AttemptWithQuestion | null;
+  openAttempts: number;
+  /** First question in catalog order that has never been attempted. */
+  upNext: QuestionSummary | null;
+  /** Latest five finished evaluations, newest first. */
+  recentEvaluations: AttemptWithQuestion[];
+}
+
+const RECENT_EVALUATIONS = 5;
+
+function groupBy<K extends string>(
+  keys: readonly K[],
+  questions: QuestionSummary[],
+  keyOf: (q: QuestionSummary) => K,
+  statusOf: (slug: string) => QuestionStatus,
+): ProgressGroup<K>[] {
+  return keys
+    .map((key) => {
+      const items = questions
+        .filter((q) => keyOf(q) === key)
+        .map((q) => ({ slug: q.slug, title: q.title, status: statusOf(q.slug) }));
+      return {
+        key,
+        solved: items.filter((i) => i.status === "solved").length,
+        total: items.length,
+        questions: items,
+      };
+    })
+    .filter((g) => g.total > 0);
+}
+
+/**
+ * Everything the dashboard shows, from the catalog (in catalog order), all attempts and per-question
+ * progress. Attempts and progress for questions no longer in the catalog are ignored.
+ */
+export function computeDashboardStats(
+  questions: QuestionSummary[],
+  allAttempts: Attempt[],
+  progress: Record<string, QuestionProgress>,
+): DashboardStats {
+  const bySlug = new Map(questions.map((q) => [q.slug, q]));
+  const statusOf = (slug: string): QuestionStatus => progress[slug]?.status ?? "not-started";
+  const attempts = allAttempts.filter((a) => bySlug.has(a.slug));
+  const withQuestion = (attempt: Attempt): AttemptWithQuestion => ({ attempt, question: bySlug.get(attempt.slug)! });
+
+  const evaluated = attempts.filter(
+    (a) => a.evaluation?.status === "done" && typeof a.evaluation.score === "number",
+  );
+  const scores = evaluated.map((a) => a.evaluation!.score!);
+  const evaluatedAt = (a: Attempt) => a.evaluation?.finishedAt ?? a.finishedAt ?? a.updatedAt;
+
+  const open = attempts
+    .filter((a) => a.status === "in-progress")
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  return {
+    total: questions.length,
+    solved: questions.filter((q) => statusOf(q.slug) === "solved").length,
+    inProgress: questions.filter((q) => statusOf(q.slug) === "in-progress").length,
+    attempts: attempts.length,
+    finishedAttempts: attempts.filter((a) => a.status === "finished").length,
+    averageScore: scores.length ? scores.reduce((sum, s) => sum + s, 0) / scores.length : null,
+    evaluated: scores.length,
+    byDifficulty: groupBy(DIFFICULTIES, questions, (q) => q.difficulty, statusOf),
+    byCategory: groupBy(QUESTION_CATEGORIES, questions, (q) => q.category, statusOf),
+    continueAttempt: open[0] ? withQuestion(open[0]) : null,
+    openAttempts: open.length,
+    upNext: questions.find((q) => statusOf(q.slug) === "not-started") ?? null,
+    recentEvaluations: evaluated
+      .sort((a, b) => evaluatedAt(b).localeCompare(evaluatedAt(a)))
+      .slice(0, RECENT_EVALUATIONS)
+      .map(withQuestion),
+  };
+}

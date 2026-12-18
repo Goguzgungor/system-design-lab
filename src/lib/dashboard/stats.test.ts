@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import type { QuestionProgress } from "@/lib/attempts/store";
+import type { Attempt, EvaluationSummary } from "@/lib/attempts/types";
+import type { QuestionSummary } from "@/lib/content/load";
+import { computeDashboardStats } from "./stats";
+
+function question(slug: string, difficulty: QuestionSummary["difficulty"], category: QuestionSummary["category"]) {
+  return {
+    slug,
+    title: `Design ${slug}`,
+    difficulty,
+    category,
+    tags: ["t"],
+    summary: `Summary of ${slug}`,
+    timeLimitMinutes: 45,
+  } satisfies QuestionSummary;
+}
+
+let seq = 0;
+function attempt(slug: string, over: Partial<Attempt> = {}): Attempt {
+  seq += 1;
+  const created = `2026-12-1${seq % 10}T10:00:00.000Z`;
+  return {
+    id: `20261218-1000${String(seq).padStart(2, "0")}-abcd`,
+    slug,
+    status: "in-progress",
+    createdAt: created,
+    updatedAt: created,
+    elapsedSeconds: 0,
+    notes: { requirements: "", estimation: "", api: "", dataModel: "", deepDives: "" },
+    revealedClarifications: [],
+    selfCheck: {},
+    ...over,
+  };
+}
+
+const done = (score: number, finishedAt: string, over: Partial<EvaluationSummary> = {}): EvaluationSummary => ({
+  status: "done",
+  startedAt: finishedAt,
+  finishedAt,
+  score,
+  verdict: "hire",
+  ...over,
+});
+
+const questions = [
+  question("url-shortener", "easy", "fundamentals"),
+  question("pastebin", "easy", "fundamentals"),
+  question("chat-system", "medium", "messaging"),
+  question("rate-limiter", "medium", "infrastructure"),
+  question("payment-system", "hard", "commerce"),
+];
+
+const progress = (entries: Record<string, QuestionProgress["status"]>): Record<string, QuestionProgress> =>
+  Object.fromEntries(Object.entries(entries).map(([slug, status]) => [slug, { slug, status, attempts: 1 }]));
+
+describe("computeDashboardStats", () => {
+  it("reports an empty start honestly", () => {
+    const s = computeDashboardStats(questions, [], {});
+    expect(s).toMatchObject({
+      total: 5,
+      solved: 0,
+      inProgress: 0,
+      attempts: 0,
+      finishedAttempts: 0,
+      averageScore: null,
+      evaluated: 0,
+      continueAttempt: null,
+      openAttempts: 0,
+      recentEvaluations: [],
+    });
+    expect(s.upNext?.slug).toBe("url-shortener");
+  });
+
+  it("counts solved and in-progress questions from progress", () => {
+    const s = computeDashboardStats(
+      questions,
+      [],
+      progress({ "url-shortener": "solved", "chat-system": "in-progress", "rate-limiter": "solved" }),
+    );
+    expect(s.solved).toBe(2);
+    expect(s.inProgress).toBe(1);
+    expect(s.upNext?.slug).toBe("pastebin");
+  });
+
+  it("groups questions by difficulty and by category in catalog order, skipping empty groups", () => {
+    const s = computeDashboardStats(questions, [], progress({ "url-shortener": "solved", "chat-system": "in-progress" }));
+    expect(s.byDifficulty.map((g) => [g.key, g.solved, g.total])).toEqual([
+      ["easy", 1, 2],
+      ["medium", 0, 2],
+      ["hard", 0, 1],
+    ]);
+    expect(s.byDifficulty[1].questions.map((q) => [q.slug, q.status])).toEqual([
+      ["chat-system", "in-progress"],
+      ["rate-limiter", "not-started"],
+    ]);
+    expect(s.byCategory.map((g) => g.key)).toEqual(["fundamentals", "messaging", "commerce", "infrastructure"]);
+    expect(s.byCategory[0]).toMatchObject({ solved: 1, total: 2 });
+  });
+
+  it("averages scores of finished evaluations only", () => {
+    const attempts = [
+      attempt("url-shortener", { status: "finished", evaluation: done(60, "2026-12-18T09:00:00.000Z") }),
+      attempt("pastebin", { status: "finished", evaluation: done(81, "2026-12-18T10:00:00.000Z") }),
+      attempt("chat-system", {
+        status: "finished",
+        evaluation: { status: "running", startedAt: "2026-12-18T11:00:00.000Z" },
+      }),
+      attempt("rate-limiter", {
+        status: "finished",
+        evaluation: { status: "error", startedAt: "2026-12-18T11:00:00.000Z", error: "timeout" },
+      }),
+    ];
+    const s = computeDashboardStats(questions, attempts, {});
+    expect(s.averageScore).toBe(70.5);
+    expect(s.evaluated).toBe(2);
+    expect(s.attempts).toBe(4);
+    expect(s.finishedAttempts).toBe(4);
+  });
+
+  it("continues the most recently updated in-progress attempt", () => {
+    const older = attempt("chat-system", { updatedAt: "2026-12-18T08:00:00.000Z" });
+    const newer = attempt("payment-system", { updatedAt: "2026-12-18T12:00:00.000Z" });
+    const finished = attempt("url-shortener", { status: "finished", updatedAt: "2026-12-18T13:00:00.000Z" });
+    const s = computeDashboardStats(questions, [older, finished, newer], {});
+    expect(s.continueAttempt?.attempt.id).toBe(newer.id);
+    expect(s.continueAttempt?.question.slug).toBe("payment-system");
+    expect(s.openAttempts).toBe(2);
+  });
+
+  it("lists the five latest finished evaluations, newest first", () => {
+    const attempts = Array.from({ length: 7 }, (_, i) =>
+      attempt(questions[i % questions.length].slug, {
+        status: "finished",
+        evaluation: done(50 + i, `2026-12-1${i}T10:00:00.000Z`),
+      }),
+    );
+    const s = computeDashboardStats(questions, attempts, {});
+    expect(s.recentEvaluations.map((r) => r.attempt.evaluation?.score)).toEqual([56, 55, 54, 53, 52]);
+    expect(s.recentEvaluations[0].question.slug).toBe(questions[6 % questions.length].slug);
+  });
+
+  it("ignores attempts and progress for questions that are no longer in the catalog", () => {
+    const attempts = [
+      attempt("removed-question", { status: "finished", evaluation: done(99, "2026-12-18T10:00:00.000Z") }),
+      attempt("removed-question"),
+    ];
+    const s = computeDashboardStats(questions, attempts, progress({ "removed-question": "solved" }));
+    expect(s).toMatchObject({
+      solved: 0,
+      attempts: 0,
+      averageScore: null,
+      continueAttempt: null,
+      recentEvaluations: [],
+    });
+  });
+});
