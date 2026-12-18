@@ -1,7 +1,6 @@
 "use client";
 
 import "@excalidraw/excalidraw/index.css";
-import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type {
   AppState,
   ExcalidrawImperativeAPI,
@@ -38,10 +37,12 @@ import {
   FIT_COVERAGE,
   FIT_MAX_ZOOM,
   initialLayout,
+  opensAgain,
   referenceGeometry,
   referenceView,
   type Bounds,
   type Layout,
+  type OpenedView,
   type View,
 } from "./compare-view";
 
@@ -147,24 +148,17 @@ function CanvasMessage({ children }: { children: ReactNode }) {
 /** How a pane opens: its view for a viewport and the drawing's bounds, or null while it cannot yet. */
 type ViewFor = (viewport: Size, bounds: Bounds) => View | null;
 
-/** The scene, viewport size and opening rule a view was last opened with. */
-interface Opened {
-  elements: readonly ExcalidrawElement[];
-  width: number;
-  height: number;
-  viewFor: ViewFor;
-}
-
 /**
  * A read-only Excalidraw view of one scene. It opens as `viewFor` says (legible, at the drawing's
  * start; "Fit whole drawing" gives the overview), and opens again whenever its scene, its size or
- * that rule changes. While `wheelScrollsPage` is set, a plain vertical wheel scrolls the page
- * instead of panning the drawing (drag pans; pinch or Ctrl/Cmd + wheel zooms).
+ * `viewKey` changes (see opensAgain). While `wheelScrollsPage` is set, a plain vertical wheel
+ * scrolls the page instead of panning the drawing (drag pans; pinch or Ctrl/Cmd + wheel zooms).
  */
 function ReadOnlyCanvas({
   source,
   sourceKey,
   viewFor,
+  viewKey,
   wheelScrollsPage,
   onResize,
 }: {
@@ -173,6 +167,11 @@ function ReadOnlyCanvas({
   /** A new key replaces the view with a fresh one built from `source`. */
   sourceKey: string;
   viewFor: ViewFor;
+  /**
+   * Changes when `viewFor` would open the view differently. A string, not `viewFor` itself: a new
+   * but equivalent rule (a refresh brings fresh, equal server data) must leave the view alone.
+   */
+  viewKey: string;
   wheelScrollsPage: boolean;
   onResize?: (size: Size) => void;
 }) {
@@ -180,7 +179,7 @@ function ReadOnlyCanvas({
   const frameRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const libRef = useRef<ExcalidrawModule | null>(null);
-  const openedRef = useRef<Opened | null>(null);
+  const openedRef = useRef<OpenedView | null>(null);
   const onResizeRef = useRef(onResize);
   useEffect(() => {
     onResizeRef.current = onResize;
@@ -194,34 +193,26 @@ function ReadOnlyCanvas({
   // Keyed on the scene itself rather than a one-off flag: a remount (React's development double
   // mount, or Next showing a hidden page again) runs initialData again, and whichever scene lands
   // last gets opened. Excalidraw keeps the elements array while only the view changes, so panning,
-  // zooming and theme changes leave the view alone. A new `viewFor` re-renders Excalidraw, which
-  // calls this again.
+  // zooming, theme changes and re-renders leave the view alone. A new `viewKey` re-renders
+  // Excalidraw, which calls this again.
   const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>(
     (elements, appState) => {
       const api = apiRef.current;
       const lib = libRef.current;
       if (!api || !lib || !sizeMatches(appState)) return;
-      const { width, height } = appState;
-      const opened = openedRef.current;
-      if (
-        opened?.elements === elements &&
-        opened.width === width &&
-        opened.height === height &&
-        opened.viewFor === viewFor
-      ) {
-        return;
-      }
+      const next = { elements, width: appState.width, height: appState.height, key: viewKey };
+      if (!opensAgain(openedRef.current, next)) return;
       const visible = elements.filter((element) => !element.isDeleted);
       if (visible.length === 0) return;
       const [minX, minY, maxX, maxY] = lib.getCommonBounds(visible);
-      const view = viewFor({ width, height }, { minX, minY, maxX, maxY });
+      const view = viewFor({ width: next.width, height: next.height }, { minX, minY, maxX, maxY });
       if (!view) return;
-      openedRef.current = { elements, width, height, viewFor };
+      openedRef.current = next;
       api.updateScene({
         appState: { zoom: { value: view.zoom as NormalizedZoomValue }, scrollX: view.scrollX, scrollY: view.scrollY },
       });
     },
-    [sizeMatches, viewFor],
+    [sizeMatches, viewFor, viewKey],
   );
 
   const onApi = useCallback((api: ExcalidrawImperativeAPI, lib: ExcalidrawModule) => {
@@ -359,6 +350,7 @@ function ReferenceCanvas({
       source={source}
       sourceKey={direction ?? ""}
       viewFor={viewFor}
+      viewKey={direction ?? ""}
       wheelScrollsPage={wheelScrollsPage}
       onResize={onResize}
     />
@@ -406,8 +398,8 @@ function EmptyDesign() {
 
 /**
  * The attempt's drawing next to the reference architecture, both read-only and opened at a legible
- * size. Side by side or stacked (first chosen from the space available, then the owner's last
- * choice), and expandable to the whole window.
+ * size. Side by side or stacked (the owner's last choice; at first side by side wherever the
+ * reference reads well there, see initialLayout), and expandable to the whole window.
  */
 export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; graph: Graph }) {
   const headingId = useId();
@@ -566,6 +558,8 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
               source={designSource}
               sourceKey="design"
               viewFor={designViewFor}
+              // Its zoom follows the reference's, which depends on the reference's direction.
+              viewKey={direction ?? ""}
               wheelScrollsPage={!expanded}
             />
           ) : (

@@ -8,11 +8,11 @@ import type { Graph } from "@/lib/content/schema";
 import {
   designView,
   initialLayout,
+  opensAgain,
   referenceGeometry,
   referenceView,
   startView,
   VIEW_MARGIN,
-  visibleShapes,
   type Bounds,
   type Layout,
   type View,
@@ -150,6 +150,23 @@ describe("referenceGeometry", () => {
     );
     expect(geometry.entries).toHaveLength(1);
   });
+
+  it("falls back to the whole first rank when none of its shapes is a source", () => {
+    // The a-b loop starts the drawing (a is drawn first); s has no incoming arrow but joins at t,
+    // further down.
+    const geometry = referenceGeometry(
+      graph([
+        ["a", "b"],
+        ["b", "a"],
+        ["b", "t"],
+        ["s", "t"],
+      ]),
+      "TB",
+    );
+    const top = Math.min(...geometry.shapes.map((shape) => shape.minY));
+    expect(geometry.entries).toHaveLength(1);
+    expect(geometry.entries[0].minY).toBe(top);
+  });
 });
 
 describe("designView", () => {
@@ -165,18 +182,48 @@ describe("designView", () => {
 });
 
 describe("initialLayout", () => {
+  // 1024×768: a side-by-side pane is 354 px wide, a stacked one 720 px.
   const measured = { width: 720, paneHeight: 586, gap: 12 };
 
-  it("stacks the panes when both would show the reference the same", () => {
-    const g = graph([["a", "b"]]);
+  it("puts the panes side by side when that reference opens legible with an entry in view", () => {
+    const g = graph([
+      ["a", "b"],
+      ["b", "c"],
+    ]);
     const geometries = { LR: referenceGeometry(g, "LR"), TB: referenceGeometry(g, "TB") };
-    expect(initialLayout("TB", drawingSizes(g), geometries, measured)).toBe("stacked");
+    expect(initialLayout("TB", drawingSizes(g), geometries, measured)).toBe("side-by-side");
+  });
+
+  it("stacks the panes when no entry would show whole in a side-by-side pane", () => {
+    // One entry 600 wide: at the 11px floor it needs 412 px, more than the 354 px of a side pane.
+    const entry = { minX: 0, minY: 0, maxX: 600, maxY: 64 };
+    const geometry = { direction: "TB" as const, bounds: entry, shapes: [entry], entries: [entry] };
+    const size = { width: 600, height: 64 };
+    expect(initialLayout("TB", { LR: size, TB: size }, { LR: geometry, TB: geometry }, measured)).toBe("stacked");
   });
 
   it("stacks the panes before anything is measured", () => {
     const g = graph([["a", "b"]]);
     const geometries = { LR: referenceGeometry(g, "LR"), TB: referenceGeometry(g, "TB") };
     expect(initialLayout("TB", drawingSizes(g), geometries, { width: 0, paneHeight: 0, gap: 12 })).toBe("stacked");
+  });
+});
+
+describe("opensAgain", () => {
+  const elements = [{ id: "a" }];
+  const opened = { elements, width: 560, height: 718, key: "TB" };
+
+  it("leaves a panned or zoomed view alone when the page re-renders with equal data", () => {
+    // A refresh brings a new but equal graph: the scene, the pane's size and the direction stay.
+    expect(opensAgain(opened, { elements, width: 560, height: 718, key: "TB" })).toBe(false);
+  });
+
+  it("opens again for a new scene, a new pane size or a new direction", () => {
+    expect(opensAgain(null, opened)).toBe(true);
+    expect(opensAgain(opened, { ...opened, elements: [{ id: "a" }] })).toBe(true);
+    expect(opensAgain(opened, { ...opened, width: 1134 })).toBe(true);
+    expect(opensAgain(opened, { ...opened, height: 586 })).toBe(true);
+    expect(opensAgain(opened, { ...opened, key: "LR" })).toBe(true);
   });
 });
 
@@ -219,23 +266,14 @@ describe("every question's reference on load", () => {
       });
     }
 
-    it(`picks the layout that shows more of the reference at ${s.name} (stacked on a tie)`, () => {
-      for (const q of questions) {
-        const sizes = drawingSizes(q.graph);
+    // Every reference opens legible with an entry in view side by side (checked above), so every
+    // question opens side by side.
+    it(`opens every question side by side at ${s.name}`, () => {
+      const stacked = questions.filter((q) => {
         const geometries = { LR: referenceGeometry(q.graph, "LR"), TB: referenceGeometry(q.graph, "TB") };
-        const shown = (layout: Layout) => {
-          const box = paneBox(layout, s);
-          const geometry = geometries[directionForBox(q.graph.direction, sizes, box)];
-          const view = referenceView(geometry, box);
-          return { shapes: visibleShapes(geometry.shapes, view, box), zoom: view.zoom };
-        };
-        const side = shown("side-by-side");
-        const stacked = shown("stacked");
-        const sideBetter = side.shapes > stacked.shapes || (side.shapes === stacked.shapes && side.zoom > stacked.zoom);
-        expect(initialLayout(q.graph.direction, sizes, geometries, s), q.slug).toBe(
-          sideBetter ? "side-by-side" : "stacked",
-        );
-      }
+        return initialLayout(q.graph.direction, drawingSizes(q.graph), geometries, s) !== "side-by-side";
+      });
+      expect(stacked.map((q) => q.slug)).toEqual([]);
     });
   }
 });

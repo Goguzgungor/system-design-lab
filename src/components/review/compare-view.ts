@@ -85,8 +85,8 @@ export interface ReferenceGeometry extends Flow {
 
 /**
  * The reference graph's layout in `direction`, matching the drawing built from it: its bounds, its
- * shapes, and its entries (the shapes without incoming arrows in the first rank, or the first
- * rank itself when every shape has one).
+ * shapes, and its entries (the shapes of the first rank without incoming arrows, or the whole first
+ * rank when each of its shapes has one).
  */
 export function referenceGeometry(graph: Graph, direction: Direction): ReferenceGeometry {
   const layout = layoutGraph(graph, { direction });
@@ -94,7 +94,9 @@ export function referenceGeometry(graph: Graph, direction: Direction): Reference
     const { x, y, width, height } = layout.nodes[id];
     return { minX: x, minY: y, maxX: x + width, maxY: y + height };
   };
-  const shapes = graph.nodes.map((node) => box(node.id));
+  const reached = new Set(graph.edges.map((edge) => edge.to));
+  const nodes = graph.nodes.map((node) => ({ box: box(node.id), source: !reached.has(node.id) }));
+  const shapes = nodes.map((node) => node.box);
   const points = layout.edges.flat();
   const bounds = {
     minX: Math.min(0, ...shapes.map((s) => s.minX), ...points.map((p) => p.x)),
@@ -106,12 +108,11 @@ export function referenceGeometry(graph: Graph, direction: Direction): Reference
   // Shapes of a rank share their centre along the flow.
   const along = direction === "TB" ? "y" : "x";
   const centre = (b: Bounds) => Math.round(along === "y" ? (b.minY + b.maxY) / 2 : (b.minX + b.maxX) / 2);
-  const reached = new Set(graph.edges.map((edge) => edge.to));
-  const sources = graph.nodes.filter((node) => !reached.has(node.id)).map((node) => box(node.id));
-  const candidates = sources.length > 0 ? sources : shapes;
-  const first = Math.min(...candidates.map(centre));
-  const entries = candidates
-    .filter((b) => centre(b) === first)
+  const first = Math.min(...shapes.map(centre));
+  const firstRank = nodes.filter((node) => centre(node.box) === first);
+  const sources = firstRank.filter((node) => node.source);
+  const entries = (sources.length > 0 ? sources : firstRank)
+    .map((node) => node.box)
     .sort((a, b) => (along === "y" ? a.minX - b.minX : a.minY - b.minY));
 
   return { direction, bounds, shapes, entries };
@@ -155,8 +156,9 @@ export function visibleShapes(shapes: Bounds[], view: View, viewport: Size): num
 
 /**
  * Layout to open the comparison in, for a section `width` px wide whose panes are `paneHeight` px
- * tall either way: the one whose reference pane opens showing more complete shapes (then the larger
- * zoom), in the direction that pane would draw it. Stacked on a tie.
+ * tall either way. Side by side, so both drawings show together, whenever the reference opens there
+ * (in the direction that pane would draw it) with labels at 11px or more and an entry shape whole
+ * in view; stacked otherwise, and before the section is measured.
  */
 export function initialLayout(
   own: Direction,
@@ -165,13 +167,32 @@ export function initialLayout(
   { width, paneHeight, gap }: { width: number; paneHeight: number; gap: number },
 ): Layout {
   if (width <= 2 * gap || paneHeight <= 0) return "stacked";
-  const shown = (box: Size) => {
-    const geometry = geometries[directionForBox(own, sizes, box)];
-    const view = referenceView(geometry, box);
-    return { shapes: visibleShapes(geometry.shapes, view, box), zoom: view.zoom };
-  };
-  const side = shown({ width: (width - gap) / 2, height: paneHeight });
-  const stacked = shown({ width, height: paneHeight });
-  const sideShowsMore = side.shapes > stacked.shapes || (side.shapes === stacked.shapes && side.zoom > stacked.zoom);
-  return sideShowsMore ? "side-by-side" : "stacked";
+  const box = { width: (width - gap) / 2, height: paneHeight };
+  const geometry = geometries[directionForBox(own, sizes, box)];
+  const view = referenceView(geometry, box);
+  const legible = view.zoom >= INLINE_MIN_SCALE;
+  return legible && visibleShapes(geometry.entries, view, box) > 0 ? "side-by-side" : "stacked";
+}
+
+/** What a pane's view was opened for: its scene (by identity), its size and a key for its rule. */
+export interface OpenedView {
+  elements: readonly unknown[];
+  width: number;
+  height: number;
+  /** Stands for everything else the opening view depends on (the reference's direction). */
+  key: string;
+}
+
+/**
+ * Whether a pane opens its view again: only for a new scene, a new size or a new key. Anything else
+ * (a re-render, or fresh but equal server data after a refresh) leaves the owner's pan and zoom.
+ */
+export function opensAgain(opened: OpenedView | null, next: OpenedView): boolean {
+  return (
+    !opened ||
+    opened.elements !== next.elements ||
+    opened.width !== next.width ||
+    opened.height !== next.height ||
+    opened.key !== next.key
+  );
 }
