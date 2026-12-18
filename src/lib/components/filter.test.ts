@@ -46,11 +46,29 @@ describe("filterItems", () => {
 
 describe("joinShownText", () => {
   it("keeps adjacent blocks apart, so words do not fuse and phrases do not span blocks", () => {
-    const shown = joinShownText(["Spreads load", "consistent", "hashing", "ends here"]);
+    const [p, li1, li2] = ["p", "li1", "li2"];
+    const shown = joinShownText([
+      { text: "Spreads load", block: p },
+      { text: "consistent", block: li1 },
+      { text: "hashing", block: li2 },
+      { text: "ends here", block: p },
+    ]);
     const one = [{ name: "LB", searchText: searchTextOf("lb", shown) }];
     expect(filterItems(one, "loadconsistent")).toEqual([]);
     expect(filterItems(one, "consistenthashing")).toEqual([]);
     expect(filterItems(one, "load consistent")).toHaveLength(1);
     expect(filterItems(one, "consistent  hashing")).toHaveLength(1);
+  });
+
+  it("keeps inline neighbours joined as they are", () => {
+    const li = "li";
+    const shown = joinShownText([
+      { text: "An append-only ", block: li },
+      { text: "log", block: li },
+      { text: ".", block: li },
+      { text: "cache", block: li },
+      { text: "-aside", block: li },
+    ]);
+    expect(shown).toBe("An append-only log.cache-aside");
   });
 });

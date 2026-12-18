@@ -12,14 +12,14 @@ An in-memory key-value layer that serves hot data in well under a millisecond, a
 
 ## When to use
 - Read-heavy workloads with skewed access, where a small fraction of keys gets most reads.
-- Expensive computed results: rendered timelines, aggregated counts, session data, rate-limit counters.
+- Expensive computed results: timelines, aggregated counts, session data, rate-limit counters.
 - Protecting a database whose read capacity cannot grow further affordably.
 
 ## Trade-offs
 - Staleness: cache-aside with TTLs is eventually consistent; write-through stays fresher but slows writes; invalidation can race with concurrent reads unless you delete after the database commit and keep TTLs short or use versioned keys.
-- Memory is expensive; size it to the working set: 20% of 500 GB hot means about 100 GB of RAM across a few shards.
-- A cold cache or mass expiry sends a thundering herd to the database (use request coalescing and jittered TTLs); one hot key can saturate a shard (replicate it or add an in-process tier).
-- Cache penetration: keys that exist nowhere (typos, scans, attackers) always miss and hit the database. Cache a short-lived "not found", or put a Bloom filter of valid keys in front: "no" is certain, "maybe" goes on. No false negatives; ~10 bits per key gives ~1% false positives; it cannot delete.
+- Memory is expensive; size it to the working set: 20% of 500 GB hot means about 100 GB of RAM across a few shards with replicas.
+- A cold cache or mass expiry sends a thundering herd to the database (coalesce requests, jitter TTLs); one hot key can saturate a shard (replicate it or add an in-process tier).
+- Cache penetration: keys that exist nowhere (typos, scans, attackers) always miss and hit the database. Cache a short-lived "not found", or put a Bloom filter of valid keys in front: "no" is certain, "maybe" goes on. It must be updated on every insert (else a new key gets a false "no") and, since it cannot delete, rebuilt periodically; ~10 bits per key gives ~1% false positives.
 - Hit ratio drives everything: going from 90% to 99% cuts database reads by 10x.
 
 ## Interview tips

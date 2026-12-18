@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { QuestionNotFound } from "@/components/questions/question-not-found";
 import { ComponentIcon } from "@/components/workspace/component-icon";
 import { Workspace, WorkspaceSkeleton } from "@/components/workspace/workspace";
 import { getAttempt, getScene, isValidAttemptId } from "@/lib/attempts/store";
@@ -44,7 +45,7 @@ export async function generateMetadata({
   params,
 }: PageProps<"/questions/[slug]/attempts/[attemptId]">): Promise<Metadata> {
   const question = await loadQuestion((await params).slug);
-  return { title: question ? `Practice: ${question.title}` : "Attempt not found" };
+  return { title: question ? `Practice: ${question.title}` : "Question not found" };
 }
 
 export default function AttemptPage({ params }: PageProps<"/questions/[slug]/attempts/[attemptId]">) {
@@ -58,7 +59,9 @@ export default function AttemptPage({ params }: PageProps<"/questions/[slug]/att
 async function AttemptWorkspace({ params }: Pick<PageProps<"/questions/[slug]/attempts/[attemptId]">, "params">) {
   const { slug, attemptId } = await params;
   const question = await loadQuestion(slug);
-  if (!question || !isValidAttemptId(attemptId)) notFound();
+  // An unknown question is not an unknown attempt.
+  if (!question) return <QuestionNotFound />;
+  if (!isValidAttemptId(attemptId)) notFound();
 
   // The attempt and its drawing are read per request.
   await connection();
