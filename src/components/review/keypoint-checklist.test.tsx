@@ -91,4 +91,21 @@ describe("KeypointChecklist", () => {
     expect(html).toMatch(/<span class="[^"]*whitespace-nowrap[^"]*">0 of 1 essential covered<\/span>/);
     expect(html).toMatch(/<span class="[^"]*whitespace-nowrap[^"]*">0 of 3 in all<\/span>/);
   });
+
+  it("has no stray text in the progress bar and keeps its accessible name and value", () => {
+    const html = renderToStaticMarkup(
+      <KeypointChecklist
+        slug="url-shortener"
+        attemptId="20261218-100657-dlmu"
+        keyPoints={keyPoints}
+        selfCheck={{ "kp-a": true }}
+        hints={{}}
+      />,
+    );
+    expect(html).not.toMatch(/>x</);
+    expect(html).toMatch(/role="(meter|progressbar)"[^>]*aria-label="Key points covered"|aria-label="Key points covered"[^>]*role="(meter|progressbar)"/);
+    expect(html).toContain('aria-valuenow="1"');
+    expect(html).toContain('aria-valuemax="3"');
+    expect(html).toContain('aria-valuetext="1 of 3 key points covered"');
+  });
 });

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Progress } from "@/components/ui/progress";
 import { patchAttemptRequest } from "@/lib/api/attempts-client";
 import { CATEGORY_STYLE } from "@/lib/canvas/styles";
 import { COMPONENT_CATEGORY_BY_ID, COMPONENT_NAME_BY_ID, type ComponentId } from "@/lib/content/constants";
@@ -157,13 +156,8 @@ export function KeypointChecklist({
             </p>
           )}
         </div>
-        <Progress
-          value={progress.all.checked}
-          max={progress.all.total}
-          aria-label="Key points covered"
-          getAriaValueText={() => `${progress.all.checked} of ${progress.all.total} key points covered`}
-          className="w-full gap-1.5 sm:w-auto sm:min-w-52"
-        >
+        {/* Not the shared Progress: its root appends a visually hidden "x" text node that reaches innerText and screen readers. */}
+        <div className="flex w-full flex-col gap-1.5 sm:w-auto sm:min-w-52">
           {/* Wraps only between the two halves. */}
           <p className="w-full text-xs text-muted-foreground tabular-nums">
             <span className="font-medium whitespace-nowrap text-foreground">
@@ -171,7 +165,21 @@ export function KeypointChecklist({
             </span>{" "}
             · <span className="whitespace-nowrap">{`${progress.all.checked} of ${progress.all.total} in all`}</span>
           </p>
-        </Progress>
+          <div
+            role="progressbar"
+            aria-label="Key points covered"
+            aria-valuemin={0}
+            aria-valuemax={progress.all.total}
+            aria-valuenow={progress.all.checked}
+            aria-valuetext={`${progress.all.checked} of ${progress.all.total} key points covered`}
+            className="h-1 w-full overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              className="h-full bg-primary transition-all"
+              style={{ width: `${progress.all.total ? (progress.all.checked / progress.all.total) * 100 : 0}%` }}
+            />
+          </div>
+        </div>
       </div>
 
       <ul className="divide-y overflow-hidden rounded-xl border">
