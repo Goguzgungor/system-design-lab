@@ -7,6 +7,7 @@ import {
   dimensionRows,
   elapsedSeconds,
   evaluationView,
+  evaluatorModelHint,
   evaluatorModelOptions,
   isTakingLong,
   keyPointCoverage,
@@ -192,5 +193,15 @@ describe("evaluatorModelOptions", () => {
   it("offers opus, sonnet and fable, plus the current model when it is something else", () => {
     expect(evaluatorModelOptions("opus")).toEqual(["opus", "sonnet", "fable"]);
     expect(evaluatorModelOptions("claude-sonnet-4-5")).toEqual(["opus", "sonnet", "fable", "claude-sonnet-4-5"]);
+  });
+});
+
+describe("evaluatorModelHint", () => {
+  it("says what to expect of each offered model", () => {
+    expect(evaluatorModelHint("opus")).toMatch(/deep/i);
+    expect(evaluatorModelHint("opus")).toMatch(/few minutes/);
+    expect(evaluatorModelHint("sonnet")).toMatch(/under a minute/);
+    expect(evaluatorModelHint("fable")).toMatch(/alternative model/i);
+    expect(evaluatorModelHint("claude-sonnet-4-5")).toMatch(/settings\.json/);
   });
 });

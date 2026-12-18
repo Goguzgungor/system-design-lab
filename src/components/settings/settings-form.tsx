@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { saveSettingsRequest } from "@/lib/api/evaluation-client";
 import { FEEDBACK_LANGUAGES, type FeedbackLanguage } from "@/lib/evaluation/types";
-import { evaluatorModelOptions } from "@/lib/evaluation/view";
+import { evaluatorModelHint, evaluatorModelOptions } from "@/lib/evaluation/view";
 import { feedbackLanguageLabel } from "@/lib/labels";
 import type { Settings } from "@/lib/settings";
 
@@ -53,6 +53,9 @@ export function SettingsForm({ initial }: { initial: Settings }) {
           <>
             The Claude model for new evaluations (passed to <code className="font-mono text-xs whitespace-nowrap">claude --model</code>).
             Follow-up answers are graded by the model that ran their evaluation.
+            <span className="mt-1.5 block text-foreground">
+              {settings.evaluatorModel}: {evaluatorModelHint(settings.evaluatorModel)}
+            </span>
           </>
         }
       >
@@ -69,8 +72,11 @@ export function SettingsForm({ initial }: { initial: Settings }) {
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false} align="start" className="p-1">
             {evaluatorModelOptions(settings.evaluatorModel).map((model) => (
-              <SelectItem key={model} value={model}>
-                {model}
+              <SelectItem key={model} value={model} label={model}>
+                <span className="flex flex-col gap-0.5 py-0.5">
+                  <span>{model}</span>
+                  <span className="text-xs text-muted-foreground">{evaluatorModelHint(model)}</span>
+                </span>
               </SelectItem>
             ))}
           </SelectContent>

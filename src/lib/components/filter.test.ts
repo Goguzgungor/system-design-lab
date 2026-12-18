@@ -29,4 +29,17 @@ describe("filterItems", () => {
   it("returns nothing when nothing matches", () => {
     expect(names("zzz")).toEqual([]);
   });
+
+  it("matches the card's text too, across line breaks and Markdown", () => {
+    const withBody = [
+      {
+        ...docs[0],
+        intro: "Spreads requests over servers.",
+        sections: { "When to use": "Use **consistent\nhashing** to keep sessions sticky.", "Trade-offs": "", "Interview tips": "" },
+      },
+      { ...docs[1], intro: "An append-only log.", sections: { "When to use": "", "Trade-offs": "", "Interview tips": "" } },
+    ].map((d) => ({ name: d.name, searchText: searchTextOf(d) }));
+    expect(filterItems(withBody, "consistent hashing").map((i) => i.name)).toEqual(["Load Balancer"]);
+    expect(filterItems(withBody, "append-only  LOG").map((i) => i.name)).toEqual(["Event Stream"]);
+  });
 });

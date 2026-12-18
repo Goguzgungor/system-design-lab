@@ -155,6 +155,23 @@ export function keyPointCoverage(statuses: readonly KeyPointStatus[]): Record<Ke
 /** Model aliases offered in Settings. */
 export const EVALUATOR_MODELS = ["opus", "sonnet", "fable"] as const;
 
+/**
+ * What to expect of a model, for choosing one. The CLI documents `fable` only as an alias of a latest
+ * model, so it is described as an alternative rather than with made-up traits.
+ */
+export function evaluatorModelHint(model: string): string {
+  switch (model) {
+    case "opus":
+      return "The deepest review; a run can take a few minutes.";
+    case "sonnet":
+      return "Fast: a run takes under a minute, with a lighter review.";
+    case "fable":
+      return "An alternative model.";
+    default:
+      return "Set by hand in settings.json.";
+  }
+}
+
 /** The offered models, plus the current one when it is something else (set by hand in settings.json). */
 export function evaluatorModelOptions(current: string): string[] {
   const offered: readonly string[] = EVALUATOR_MODELS;
