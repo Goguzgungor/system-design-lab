@@ -68,7 +68,7 @@ cloud sync.
 | Topic | Decision |
 |---|---|
 | Framework | Next.js 16.5 App Router, TypeScript, Tailwind v4, shadcn/ui (base-nova), `cacheComponents: true`. Read `node_modules/next/dist/docs/` before writing Next code — APIs differ from older versions. |
-| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. |
+| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. Upgrade check: the review's read-only panes hide Excalidraw's menus by its internal class names `.App-bottom-bar` and `.layer-ui__wrapper` (`src/components/review/diagram-compare.tsx`). |
 | Content | Markdown in `content/` (format: `content/README.md`), validated by `npm run content:check`; parsed by `src/lib/content/`. |
 | Runtime data | Files under `data/` (git-ignored): `data/attempts/<slug>/<attemptId>/` with `attempt.json` (metadata, notes, timer, self-check), `scene.excalidraw` (Excalidraw JSON), `evaluation.json` + `evaluation.md`, `followups.json`. Written by route handlers / server actions with `node:fs`. Atomic writes (write temp + rename). |
 | Reference diagram | `graph` block → `@dagrejs/dagre` layout → Excalidraw elements via `convertToExcalidrawElements`, shown in view mode. |

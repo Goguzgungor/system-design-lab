@@ -41,3 +41,24 @@ export function inlineScale(width: number, available: number): { scale: number; 
   const fit = Math.min(1, available / width);
   return { scale: Math.max(fit, INLINE_MIN_SCALE), scrolls: fit < INLINE_MIN_SCALE };
 }
+
+/** Scale at which a drawing fits inside a box. */
+export function fitScale(drawing: Size, box: Size): number {
+  return Math.min(box.width / drawing.width, box.height / drawing.height);
+}
+
+/**
+ * How much larger the other direction must show a drawing before it replaces the current one.
+ * Measured against the current direction, so a pane resized around the tie keeps its drawing.
+ */
+const SWITCH_GAIN = 1.15;
+
+/**
+ * Direction for a drawing shown fitted in a box (a pane that pans and zooms): the current one,
+ * unless the other direction comes out clearly larger, as a wide left-to-right graph does in a
+ * narrow, tall pane. Start from the graph's own direction, which its author chose.
+ */
+export function directionForBox(current: Direction, sizes: Record<Direction, Size>, box: Size): Direction {
+  const other: Direction = current === "LR" ? "TB" : "LR";
+  return fitScale(sizes[other], box) > fitScale(sizes[current], box) * SWITCH_GAIN ? other : current;
+}

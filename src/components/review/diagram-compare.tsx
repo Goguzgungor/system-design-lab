@@ -1,6 +1,7 @@
 "use client";
 
 import "@excalidraw/excalidraw/index.css";
+import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type {
   AppState,
   ExcalidrawImperativeAPI,
@@ -21,7 +22,7 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { drawingSizes } from "@/components/diagram/fit";
+import { directionForBox, drawingSizes, INLINE_MIN_SCALE, type Size } from "@/components/diagram/fit";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -30,18 +31,23 @@ import type { StoredScene } from "@/lib/attempts/types";
 import { referenceSkeletons, type Direction } from "@/lib/canvas/layout";
 import { loadExcalidraw, type ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
 import type { Graph } from "@/lib/content/schema";
-import { directionForBox, type Size } from "@/lib/review/reference-direction";
 import { cn } from "@/lib/utils";
 import { initialSceneData, viewportCenter } from "@/lib/workspace/scene";
-
-type Layout = "side-by-side" | "stacked";
+import { initialLayout, startView, type Layout } from "./compare-view";
 
 const LAYOUTS: { value: Layout; label: string; icon: LucideIcon }[] = [
   { value: "side-by-side", label: "Side by side", icon: Columns2Icon },
   { value: "stacked", label: "Stacked", icon: Rows2Icon },
 ];
 
-/** A fitted drawing covers this share of its pane, and is never enlarged past 100 %. */
+/** The layout last picked with the toggle, used on every later visit. */
+const LAYOUT_STORAGE_KEY = "review-diagram-layout";
+/** Space between the panes (Tailwind gap-3). */
+const PANE_GAP = 12;
+/** Panes use most of the window's height (room for the section's header above them). */
+const PANE_HEIGHT = "h-[max(22rem,calc(100dvh_-_9rem))]";
+
+/** Fitted, a drawing covers this share of its pane and is never enlarged past 100 %. */
 const FIT_COVERAGE = 0.92;
 const FIT_MAX_ZOOM = 1;
 const ZOOM_STEP = 1.25;
@@ -61,12 +67,46 @@ const UI_OPTIONS: ExcalidrawProps["UIOptions"] = {
   },
 };
 
+function readStoredLayout(): Layout | null {
+  try {
+    const stored = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+    return stored === "side-by-side" || stored === "stacked" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeLayout(layout: Layout): void {
+  try {
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, layout);
+  } catch {
+    // Storage unavailable (private mode): the choice still applies to this page.
+  }
+}
+
+/**
+ * Makes everything outside `element` inert (unfocusable and hidden from assistive tech), as a modal
+ * dialog does, without moving `element` (and the editors in it) into a portal. Returns the undo.
+ */
+function inertOutside(element: HTMLElement): () => void {
+  const changed: HTMLElement[] = [];
+  for (let node = element; node.parentElement && node !== document.body; node = node.parentElement) {
+    for (const sibling of node.parentElement.children) {
+      if (sibling !== node && sibling instanceof HTMLElement && !sibling.inert) {
+        sibling.inert = true;
+        changed.push(sibling);
+      }
+    }
+  }
+  return () => changed.forEach((sibling) => (sibling.inert = false));
+}
+
 /** Builds a view's scene once Excalidraw has loaded (its element helpers need the module). */
 type SceneSource = (lib: ExcalidrawModule) => Promise<ExcalidrawInitialDataState>;
 
 type ViewerProps = Pick<ExcalidrawProps, "theme" | "onChange"> & {
   source: SceneSource;
-  onApi: (api: ExcalidrawImperativeAPI) => void;
+  onApi: (api: ExcalidrawImperativeAPI, lib: ExcalidrawModule) => void;
 };
 
 const Viewer = dynamic(
@@ -81,7 +121,7 @@ const Viewer = dynamic(
           // A function, so every (re)mount builds a fresh scene: a route hidden by Next's Activity
           // unmounts the editor's scene and initialises it again from here when shown.
           initialData={() => source(lib)}
-          excalidrawAPI={onApi}
+          excalidrawAPI={(api) => onApi(api, lib)}
           viewModeEnabled
           zenModeEnabled
           UIOptions={UI_OPTIONS}
@@ -97,10 +137,19 @@ function CanvasMessage({ children }: { children: ReactNode }) {
   return <div className="grid h-full place-items-center text-[13px] text-muted-foreground">{children}</div>;
 }
 
+/** The scene and viewport size a view was last opened for. */
+interface Opened {
+  elements: readonly ExcalidrawElement[];
+  width: number;
+  height: number;
+}
+
 /**
- * A read-only Excalidraw view of one scene, fitted to its frame when it loads and whenever the frame
- * changes size. While `wheelScrollsPage` is set, a plain vertical wheel scrolls the page instead of
- * panning the drawing (drag pans; pinch or Ctrl/Cmd + wheel zooms).
+ * A read-only Excalidraw view of one scene. It opens legible: fitted whole when that keeps labels
+ * at 11px or more, otherwise at that size from the drawing's start (pan or use "Fit whole drawing"
+ * for the overview). It opens again whenever its scene or its size changes. While
+ * `wheelScrollsPage` is set, a plain vertical wheel scrolls the page instead of panning the drawing
+ * (drag pans; pinch or Ctrl/Cmd + wheel zooms).
  */
 function ReadOnlyCanvas({
   source,
@@ -118,42 +167,60 @@ function ReadOnlyCanvas({
   const theme = useResolvedTheme();
   const frameRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
-  // Set when the view should be fitted as soon as Excalidraw knows the frame's current size.
-  const needsFitRef = useRef(true);
+  const libRef = useRef<ExcalidrawModule | null>(null);
+  const openedRef = useRef<Opened | null>(null);
   const onResizeRef = useRef(onResize);
   useEffect(() => {
     onResizeRef.current = onResize;
   }, [onResize]);
-
-  const fit = useCallback((animate: boolean) => {
-    const api = apiRef.current;
-    if (!api || api.getSceneElements().length === 0) return;
-    api.scrollToContent(undefined, {
-      fitToViewport: true,
-      viewportZoomFactor: FIT_COVERAGE,
-      maxZoom: FIT_MAX_ZOOM,
-      animate,
-    });
-  }, []);
 
   const sizeMatches = useCallback((state: Pick<AppState, "width" | "height">) => {
     const frame = frameRef.current?.getBoundingClientRect();
     return !!frame && Math.abs(frame.width - state.width) < 1 && Math.abs(frame.height - state.height) < 1;
   }, []);
 
-  // Excalidraw re-measures its container on resize; the fit waits for that so it uses the new size.
+  // Keyed on the scene itself rather than a one-off flag: a remount (React's development double
+  // mount, or Next showing a hidden page again) runs initialData again, and whichever scene lands
+  // last gets opened. Excalidraw keeps the elements array while only the view changes, so panning,
+  // zooming and theme changes leave the view alone.
   const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>(
     (elements, appState) => {
-      if (!needsFitRef.current || elements.length === 0 || !sizeMatches(appState)) return;
-      needsFitRef.current = false;
-      fit(false);
+      const api = apiRef.current;
+      const lib = libRef.current;
+      if (!api || !lib || !sizeMatches(appState)) return;
+      const opened = openedRef.current;
+      if (opened?.elements === elements && opened.width === appState.width && opened.height === appState.height) return;
+      const visible = elements.filter((element) => !element.isDeleted);
+      if (visible.length === 0) return;
+      openedRef.current = { elements, width: appState.width, height: appState.height };
+      const [minX, minY, maxX, maxY] = lib.getCommonBounds(visible);
+      const view = startView(
+        { minX, minY, maxX, maxY },
+        { width: appState.width, height: appState.height },
+        { minZoom: INLINE_MIN_SCALE, maxZoom: FIT_MAX_ZOOM, coverage: FIT_COVERAGE },
+      );
+      api.updateScene({
+        appState: { zoom: { value: view.zoom as NormalizedZoomValue }, scrollX: view.scrollX, scrollY: view.scrollY },
+      });
     },
-    [fit, sizeMatches],
+    [sizeMatches],
   );
 
-  const onApi = useCallback((api: ExcalidrawImperativeAPI) => {
+  const onApi = useCallback((api: ExcalidrawImperativeAPI, lib: ExcalidrawModule) => {
     apiRef.current = api;
-    needsFitRef.current = true;
+    libRef.current = lib;
+  }, []);
+
+  /** The whole drawing in view, however small that makes it. */
+  const fitWhole = useCallback(() => {
+    const api = apiRef.current;
+    if (!api || api.getSceneElements().length === 0) return;
+    api.scrollToContent(undefined, {
+      fitToViewport: true,
+      viewportZoomFactor: FIT_COVERAGE,
+      maxZoom: FIT_MAX_ZOOM,
+      animate: true,
+    });
   }, []);
 
   useEffect(() => {
@@ -162,17 +229,10 @@ function ReadOnlyCanvas({
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       onResizeRef.current?.({ width, height });
-      needsFitRef.current = true;
-      // Already measured by Excalidraw (no change event will follow): fit now.
-      const api = apiRef.current;
-      if (api && !api.getAppState().isLoading && sizeMatches(api.getAppState())) {
-        needsFitRef.current = false;
-        fit(false);
-      }
     });
     observer.observe(frame);
     return () => observer.disconnect();
-  }, [fit, sizeMatches]);
+  }, []);
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -208,7 +268,9 @@ function ReadOnlyCanvas({
       {/*
         `isolate` keeps Excalidraw's z-indexes below the app's popovers and dialogs. Its own menus
         (desktop layer and the bottom bar it uses in narrow panes) are hidden: the controls below
-        replace them.
+        replace them. These are Excalidraw-internal class names (checked against 0.18; see the
+        dependency note in docs/design.md), and `!` is needed because Excalidraw's stylesheet is not
+        in a cascade layer, so it beats Tailwind's utilities.
       */}
       <div
         ref={frameRef}
@@ -223,7 +285,7 @@ function ReadOnlyCanvas({
       <div className="absolute right-2 bottom-2 z-10 flex items-center gap-0.5 rounded-lg border bg-background/90 p-0.5 shadow-xs backdrop-blur-sm">
         <ViewButton label="Zoom out" icon={MinusIcon} onClick={() => zoomBy(1 / ZOOM_STEP)} />
         <ViewButton label="Zoom in" icon={PlusIcon} onClick={() => zoomBy(ZOOM_STEP)} />
-        <ViewButton label="Fit to view" icon={ScanIcon} onClick={() => fit(true)} />
+        <ViewButton label="Fit whole drawing" icon={ScanIcon} onClick={fitWhole} />
       </div>
     </div>
   );
@@ -244,9 +306,16 @@ function ViewButton({ label, icon: Icon, onClick }: { label: string; icon: Lucid
   );
 }
 
-/** The reference graph, laid out in the direction that shows it largest in its pane. */
-function ReferenceCanvas({ graph, wheelScrollsPage }: { graph: Graph; wheelScrollsPage: boolean }) {
-  const sizes = useMemo(() => drawingSizes(graph), [graph]);
+/** The reference graph, laid out in the direction that shows it larger in its pane. */
+function ReferenceCanvas({
+  graph,
+  sizes,
+  wheelScrollsPage,
+}: {
+  graph: Graph;
+  sizes: Record<Direction, Size>;
+  wheelScrollsPage: boolean;
+}) {
   const [direction, setDirection] = useState<Direction | null>(null);
 
   const source = useMemo<SceneSource | null>(() => {
@@ -267,7 +336,9 @@ function ReferenceCanvas({ graph, wheelScrollsPage }: { graph: Graph; wheelScrol
       sourceKey={direction ?? ""}
       wheelScrollsPage={wheelScrollsPage}
       onResize={(box) => {
-        if (box.width > 0 && box.height > 0) setDirection(directionForBox(graph.direction, sizes, box));
+        if (box.width > 0 && box.height > 0) {
+          setDirection((current) => directionForBox(current ?? graph.direction, sizes, box));
+        }
       }}
     />
   );
@@ -290,7 +361,9 @@ function Pane({
         <span className="font-medium">{title}</span>
         {caption && <span className="min-w-0 truncate text-xs text-muted-foreground">{caption}</span>}
       </figcaption>
-      <div className="min-h-0 flex-1">{children}</div>
+      <div data-pane-body className="min-h-0 flex-1">
+        {children}
+      </div>
     </figure>
   );
 }
@@ -311,14 +384,34 @@ function EmptyDesign() {
 }
 
 /**
- * The attempt's drawing next to the reference architecture, both read-only. Side by side or
- * stacked, and expandable to the whole window for a closer look.
+ * The attempt's drawing next to the reference architecture, both read-only and opened at a legible
+ * size. Side by side or stacked (first chosen from the space available, then the owner's last
+ * choice), and expandable to the whole window.
  */
 export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; graph: Graph }) {
   const headingId = useId();
-  const [layout, setLayout] = useState<Layout>("side-by-side");
+  const sectionRef = useRef<HTMLElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // Null until the section is measured: the editors mount once the layout is known.
+  const [layout, setLayout] = useState<Layout | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const sizes = useMemo(() => drawingSizes(graph), [graph]);
   const hasDrawing = (scene?.elements.length ?? 0) > 0;
+
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid || layout) return;
+    const observer = new ResizeObserver(() => {
+      const width = grid.clientWidth;
+      const paneHeight = grid.querySelector<HTMLElement>("[data-pane-body]")?.clientHeight ?? 0;
+      // Not laid out (a hidden page): decide once it is.
+      if (width === 0) return;
+      setLayout(readStoredLayout() ?? initialLayout(graph.direction, sizes, { width, paneHeight, gap: PANE_GAP }));
+    });
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [layout, graph.direction, sizes]);
 
   // Leaving the page (Next keeps it hidden for Back) closes the full view.
   useLayoutEffect(() => () => setExpanded(false), []);
@@ -328,31 +421,37 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
     [scene],
   );
 
-  // The expanded view covers the page: Escape leaves it and the page behind it stays put.
+  // The full view is modal: the page behind it is inert and does not scroll, Escape closes it, and
+  // focus goes back to its toggle.
   useEffect(() => {
-    if (!expanded) return;
+    const section = sectionRef.current;
+    const toggle = toggleRef.current;
+    if (!expanded || !section) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) setExpanded(false);
     };
     const root = document.documentElement;
     const overflow = root.style.overflow;
     root.style.overflow = "hidden";
+    const restoreInert = inertOutside(section);
     document.addEventListener("keydown", onKeyDown);
     return () => {
       root.style.overflow = overflow;
+      restoreInert();
       document.removeEventListener("keydown", onKeyDown);
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || section.contains(focused)) toggle?.focus();
     };
   }, [expanded]);
 
-  const paneHeight = expanded
-    ? "min-h-0"
-    : layout === "side-by-side"
-      ? "h-[clamp(22rem,64vh,40rem)]"
-      : "h-[clamp(20rem,54vh,34rem)]";
+  const paneHeight = expanded ? "min-h-0" : PANE_HEIGHT;
 
   return (
     <section
+      ref={sectionRef}
       aria-labelledby={headingId}
+      role={expanded ? "dialog" : undefined}
+      aria-modal={expanded || undefined}
       className={cn("flex flex-col gap-3", expanded && "fixed inset-0 z-50 bg-background p-4")}
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -362,8 +461,8 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
           </h2>
           <p className="text-xs text-muted-foreground">
             {expanded
-              ? "Scroll or drag to pan. Pinch or Ctrl + scroll to zoom. Esc to close."
-              : "Drag to pan. Pinch or Ctrl + scroll to zoom."}
+              ? "Scroll or drag to pan, pinch or Ctrl + scroll to zoom. Esc to close."
+              : "Drag to pan, pinch or Ctrl + scroll to zoom. The fit button shows a whole drawing."}
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
@@ -372,10 +471,12 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
             variant="outline"
             size="sm"
             spacing={0}
-            value={[layout]}
+            value={layout ? [layout] : []}
             onValueChange={([next]) => {
               // Pressing the active option again empties the group; keep the current layout.
-              if (next) setLayout(next as Layout);
+              if (!next) return;
+              setLayout(next as Layout);
+              storeLayout(next as Layout);
             }}
           >
             {LAYOUTS.map(({ value, label, icon: Icon }) => (
@@ -385,7 +486,13 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <Button variant="outline" size="sm" aria-pressed={expanded} onClick={() => setExpanded((open) => !open)}>
+          <Button
+            ref={toggleRef}
+            variant="outline"
+            size="sm"
+            aria-pressed={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
             {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
             {expanded ? "Close full view" : "Full view"}
           </Button>
@@ -393,22 +500,29 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
       </div>
 
       <div
+        ref={gridRef}
         className={cn(
           "grid gap-3",
-          layout === "side-by-side" ? "grid-cols-2" : "grid-cols-1",
+          layout === "stacked" ? "grid-cols-1" : "grid-cols-2",
           expanded && "min-h-0 flex-1",
           expanded && layout === "stacked" && "grid-rows-2",
         )}
       >
         <Pane title="Your design" className={paneHeight}>
-          {hasDrawing ? (
+          {!hasDrawing ? (
+            <EmptyDesign />
+          ) : layout ? (
             <ReadOnlyCanvas source={designSource} sourceKey="design" wheelScrollsPage={!expanded} />
           ) : (
-            <EmptyDesign />
+            <CanvasMessage>Loading diagram…</CanvasMessage>
           )}
         </Pane>
         <Pane title="Reference" caption={graph.title} className={paneHeight}>
-          <ReferenceCanvas graph={graph} wheelScrollsPage={!expanded} />
+          {layout ? (
+            <ReferenceCanvas graph={graph} sizes={sizes} wheelScrollsPage={!expanded} />
+          ) : (
+            <CanvasMessage>Loading diagram…</CanvasMessage>
+          )}
         </Pane>
       </div>
     </section>

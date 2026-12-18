@@ -53,9 +53,7 @@ describe("createLatestSync", () => {
     expect(save).toHaveBeenCalledTimes(1);
 
     calls[0].resolve("1");
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(save).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save).toHaveBeenLastCalledWith("3");
   });
 

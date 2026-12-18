@@ -5,23 +5,9 @@ import { useId, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown/markdown";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { QuestionSection } from "@/lib/content/constants";
 import type { QA } from "@/lib/content/parse";
 import { cn } from "@/lib/utils";
-
-/** The solution's sections, grouped into tabs. Key Points is the checklist above, so it is not repeated. */
-const TABS = [
-  { value: "requirements", label: "Requirements", sections: ["Functional Requirements", "Non-Functional Requirements"] },
-  { value: "estimation", label: "Estimation", sections: ["Capacity Estimation"] },
-  { value: "api-data-model", label: "API & Data Model", sections: ["API Design", "Data Model"] },
-  { value: "architecture", label: "Architecture", sections: ["High-Level Design"] },
-  { value: "deep-dives", label: "Deep Dives", sections: ["Deep Dives"] },
-  { value: "trade-offs", label: "Trade-offs & Mistakes", sections: ["Trade-offs and Alternatives", "Common Mistakes"] },
-  { value: "follow-ups", label: "Follow-ups", sections: [] },
-] as const satisfies readonly { value: string; label: string; sections: readonly QuestionSection[] }[];
-
-type TabValue = (typeof TABS)[number]["value"];
-export type ReferenceSections = Record<(typeof TABS)[number]["sections"][number], string>;
+import { REFERENCE_TABS as TABS, type ReferenceSections, type ReferenceTab as TabValue } from "./reference-tabs";
 
 const PROSE = "text-[15px] leading-7";
 

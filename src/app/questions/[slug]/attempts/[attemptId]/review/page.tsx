@@ -10,6 +10,7 @@ import { StartAttemptButton } from "@/components/questions/start-attempt-button"
 import { DiagramCompare } from "@/components/review/diagram-compare";
 import { KeypointChecklist } from "@/components/review/keypoint-checklist";
 import { ReferenceSolution } from "@/components/review/reference-solution";
+import { pickReferenceSections } from "@/components/review/reference-tabs";
 import { YourNotes } from "@/components/review/your-notes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getAttempt, getScene, isValidAttemptId, listAttempts } from "@/lib/attempts/store";
@@ -143,7 +144,7 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
         <ReferenceSolution
           problem={question.sections.Problem}
           clarifyingQuestions={question.clarifyingQuestions}
-          sections={question.sections}
+          sections={pickReferenceSections(question.sections)}
           followUpQuestions={question.followUpQuestions}
         />
       </div>
@@ -168,8 +169,8 @@ function ReviewSkeleton() {
       <Skeleton className="mt-3 h-4 w-[30rem] max-w-full" />
       <Skeleton className="mt-10 h-4 w-48" />
       <div className="mt-3 grid grid-cols-2 gap-3">
-        <Skeleton className="h-[clamp(22rem,64vh,40rem)] rounded-xl" />
-        <Skeleton className="h-[clamp(22rem,64vh,40rem)] rounded-xl" />
+        <Skeleton className="h-[max(22rem,calc(100dvh_-_9rem))] rounded-xl" />
+        <Skeleton className="h-[max(22rem,calc(100dvh_-_9rem))] rounded-xl" />
       </div>
     </div>
   );
