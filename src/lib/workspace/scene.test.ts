@@ -6,7 +6,6 @@ import {
   initialSceneData,
   insertionPoint,
   revealScroll,
-  revealScrollX,
   sceneSignature,
   scrollKeepingCenter,
   shrinkBounds,
@@ -334,7 +333,7 @@ describe("dropPosition", () => {
 
   it("centres the shape on the pointer, wherever it is dropped", () => {
     expect(dropPosition({ x: 500, y: 300 }, size, [])).toEqual({ x: 410, y: 264 });
-    // Near the canvas's left edge too (Excalidraw's properties panel is dealt with by moving the view).
+    // Near the canvas's left edge too: the drop never moves the view, so the shape stays under the pointer.
     expect(dropPosition({ x: 100, y: 300 }, size, [])).toEqual({ x: 10, y: 264 });
   });
 
@@ -348,25 +347,6 @@ describe("dropPosition", () => {
       at.y + size.height > neighbour.y - 20;
     expect(overlaps).toBe(false);
     expect(Math.hypot(at.x - 410, at.y - 264)).toBeLessThanOrEqual(72 + 40 + 20);
-  });
-});
-
-describe("revealScrollX", () => {
-  it("is null when the shape's left edge is already right of the inset", () => {
-    expect(revealScrollX(300, { scrollX: 0, zoom: { value: 1 } }, 240)).toBeNull();
-    expect(revealScrollX(100, { scrollX: 20, zoom: { value: 2 } }, 240)).toBeNull();
-  });
-
-  it("scrolls just enough to bring the shape's left edge to the inset", () => {
-    const at = (left: number, view: { scrollX: number; zoom: { value: number } }) => {
-      const scrollX = revealScrollX(left, view, 240);
-      expect(scrollX).not.toBeNull();
-      // Screen x of the shape's left edge in the moved view.
-      return (left + (scrollX as number)) * view.zoom.value;
-    };
-    expect(at(100, { scrollX: 0, zoom: { value: 1 } })).toBeCloseTo(240);
-    expect(at(-50, { scrollX: 30, zoom: { value: 0.5 } })).toBeCloseTo(240);
-    expect(revealScrollX(100, { scrollX: 0, zoom: { value: 1 } }, 240)).toBe(140);
   });
 });
 

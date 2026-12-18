@@ -190,15 +190,6 @@ export function revealScroll(
 }
 
 /**
- * The scrollX that brings a shape whose left edge is at scene x `left` just right of `inset` screen
- * pixels (Excalidraw's properties panel), or null when it is already clear of them.
- */
-export function revealScrollX(left: number, view: Pick<View, "scrollX" | "zoom">, inset: number): number | null {
-  if ((left + view.scrollX) * view.zoom.value >= inset) return null;
-  return inset / view.zoom.value - left;
-}
-
-/**
  * The scroll that keeps the scene point at the canvas's middle there when the canvas changes size from
  * `before` to `now` (the side panel or the palette shown, hidden or resized): its contents stay in
  * view instead of sliding under the palette. Null when the size is unchanged or the canvas has none
@@ -364,8 +355,7 @@ export function insertionPoint(
 
 /**
  * Top-left corner for a shape dropped at `pointer`: centred on it, as dropped, unless that would put it
- * on something already there; then the nearest free spot (see `insertionPoint`). Where Excalidraw's
- * properties panel would cover it, the view moves instead (see `revealScrollX`).
+ * on something already there; then the nearest free spot (see `insertionPoint`). Never moves the view.
  */
 export function dropPosition(
   pointer: Point,

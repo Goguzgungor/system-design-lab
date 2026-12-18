@@ -13,7 +13,6 @@ import {
   dropPosition,
   insertionPoint,
   revealScroll,
-  revealScrollX,
   shrinkBounds,
   viewportCenter,
   visibleBounds,
@@ -116,8 +115,7 @@ function insertAtCenter(canvas: CanvasHandle, component: PaletteComponent): void
 
 /**
  * Adds a component where it was dropped, centred on the pointer (moved only off something already
- * there). Dropped where the properties panel (shown for the new, selected shape) would cover it, the
- * view moves just enough to show it instead.
+ * there). The view never moves: where Excalidraw's properties panel covers the new shape, it does.
  */
 function insertAtPointer(canvas: CanvasHandle, component: PaletteComponent, event: globalThis.DragEvent): void {
   const appState = canvas.api.getAppState();
@@ -127,8 +125,6 @@ function insertAtPointer(canvas: CanvasHandle, component: PaletteComponent, even
     canvas.api.getSceneElements(),
   );
   insert(canvas, component, at);
-  const scrollX = revealScrollX(at.x, appState, PROPERTIES_PANEL_INSET);
-  if (scrollX !== null) panTo(canvas, { scrollX, scrollY: appState.scrollY });
 }
 
 /** Drag data that makes Excalidraw drop the component as a library item, centred on the pointer. */
@@ -223,8 +219,8 @@ export function Palette({
   const first = searching ? matches[0] : groups[0]?.items[0];
   const headingId = useId();
 
-  // Drops are placed here rather than by Excalidraw (which would leave them under its panel at the left
-  // edge). Capture phase: the event never reaches Excalidraw's own drop handler.
+  // Drops are placed here rather than by Excalidraw (which would not move one off an existing shape).
+  // Capture phase: the event never reaches Excalidraw's own drop handler.
   useEffect(() => {
     if (!canvas) return;
     const byId = new Map(components.map((c) => [c.id as string, c]));

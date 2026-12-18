@@ -97,6 +97,7 @@ export function NotesPanel({
               key={section}
               value={section}
               aria-label={NOTE_LABELS[section]}
+              spellCheck={false}
               title={NOTE_LABELS[section]}
               className="h-7 flex-auto px-1 text-[12px] @max-[18.5rem]/notes:px-0.5 @max-[18.5rem]/notes:text-[11px]"
             >
@@ -116,6 +117,7 @@ export function NotesPanel({
           <TabsContent key={section} value={section} className="flex min-h-0 flex-col gap-1 px-3 pt-2 pb-3">
             <Textarea
               aria-label={NOTE_LABELS[section]}
+              spellCheck={false}
               value={notes[section]}
               onChange={(e) => onChange(section, e.target.value)}
               onPaste={(e) => warnIfPasteIsCut(e, section)}

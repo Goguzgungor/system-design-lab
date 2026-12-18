@@ -36,26 +36,20 @@ export function ProblemPanel({
   }, [shown.length]);
 
   return (
-    <ScrollArea className="h-full">
-      <div className="px-4 pt-3 pb-5">
-        <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Problem</h2>
-        <Markdown source={problem} className="mt-2 text-[13px] leading-6" />
+    <div className="flex h-full min-h-0 flex-col">
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="px-4 pt-3 pb-4">
+          <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Problem</h2>
+          <Markdown source={problem} className="mt-2 text-[13px] leading-6" />
 
-        {clarifications.length > 0 && (
-          <section aria-labelledby={headingId} className="mt-5">
-            <div className="flex items-baseline justify-between gap-2">
+          {shown.length > 0 && (
+            <section aria-labelledby={headingId} className="mt-5">
               <h2
                 id={headingId}
                 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase"
               >
                 Clarifying questions
               </h2>
-              <span className="text-[11px] text-muted-foreground tabular-nums">
-                {shown.length} of {clarifications.length} asked
-              </span>
-            </div>
-
-            {shown.length > 0 && (
               <ol className="mt-2 flex flex-col gap-3">
                 {shown.map(({ qa, index }, i) => (
                   <li
@@ -68,12 +62,22 @@ export function ProblemPanel({
                   </li>
                 ))}
               </ol>
-            )}
+            </section>
+          )}
+        </div>
+      </ScrollArea>
 
+      {clarifications.length > 0 && (
+        // Pinned below the scrolling problem, so the count and the button never need a scroll to be found.
+        <div className="shrink-0 border-t border-border bg-background px-4 py-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {shown.length} of {clarifications.length} asked
+            </span>
             {next === -1 ? (
-              <p className="mt-3 text-[12px] text-muted-foreground">All clarifying questions asked.</p>
+              <span className="text-[12px] text-muted-foreground">All clarifying questions asked.</span>
             ) : (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="ml-auto flex items-center gap-1.5">
                 <Button variant="outline" size="sm" onClick={() => onRevealedChange([...revealed, next])}>
                   <MessageCircleQuestionIcon />
                   Ask a clarifying question
@@ -88,11 +92,11 @@ export function ProblemPanel({
                 >
                   Show all
                 </Button>
-              </div>
+              </span>
             )}
-          </section>
-        )}
-      </div>
-    </ScrollArea>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
