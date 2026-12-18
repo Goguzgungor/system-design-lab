@@ -105,7 +105,10 @@ Set them in the shell that starts the server; there is no `.env` loading of its 
 | `CLAUDE_BIN` | `claude` | Path or name of the Claude Code CLI |
 | `CLAUDE_TIMEOUT_MS` | `600000` | Per-call timeout of the CLI (10 minutes; an opus evaluation takes about 4-5); positive integer |
 
-The tests use fake CLIs, so they never call the real one.
+The tests use fake CLIs and never call the real one: before any test loads, a setup
+file (`src/test/setup.ts`) points `CLAUDE_BIN` at a path where nothing exists and
+`DATA_DIR` at a throwaway folder in the OS temp folder, and teardowns put those back,
+so a test that sets neither fails instead of calling `claude` or writing to `./data`.
 
 ## How evaluation runs
 
@@ -114,23 +117,32 @@ The tests use fake CLIs, so they never call the real one.
 `claude -p --safe-mode --tools "" --output-format json --model <model> --json-schema <schema> --system-prompt <interviewer prompt>`
 with the prompt on stdin and `DATA_DIR/.evaluator/` as the working directory. The
 structured answer is validated, scored in code, and written next to the attempt as
-`evaluation.json` and `evaluation.md`. Each follow-up answer you submit is graded by
-resuming the same CLI session (`--resume <session id>`, plus
-`--system-prompt-snapshot off` so the current prompt and feedback language apply).
+`evaluation.json` and `evaluation.md`. Each follow-up answer you submit is graded in
+the background by resuming the same CLI session (`--resume <session id>`, plus
+`--system-prompt-snapshot off` so the current prompt and feedback language apply), one
+answer at a time. The grading is recorded in `followups.json` with your answer, so the
+page shows it as grading after a reload and updates by itself when the grade lands; a
+second submit of an answer being graded is refused (409) and never starts another CLI
+call.
 The interviewer's text renders as Markdown, and follow-ups answer in the current
 feedback language. `CLAUDE_TIMEOUT_MS` bounds a run.
 
 Quotes shown as "You wrote" are checked verbatim against your notes and diagram;
-otherwise they appear as the interviewer's paraphrase. Every "Held back by" item is
-tied to a key point or a written gap; anything that neither a key point nor the
-rubric asks for is listed as "Beyond the bar" and doesn't lower the score.
+otherwise they appear as the interviewer's paraphrase. "The interviewer found nothing
+on this" is the interviewer's claim; the app cannot check an absence. Every "Held back
+by" item is checked in code against the key points and the written gaps, and one that
+neither backs is left out. Depth that neither a key point nor the rubric asks for is
+listed as "Beyond the bar": the interviewer is told not to count it against you, but
+the dimension scores (and the 0–100 score computed from them) are the model's, and the
+code does not adjust them.
 
 Recovery: the previous score stays visible (and counts) while a re-run is running or
 after it fails ("· previous N"), and the previous evaluation stays readable
-(collapsed) during a re-run. After a server restart a stuck run shows as failed at
-once. A timeout names the model and hints at a faster one; "Check again" re-checks
-the CLI status; follow-ups have "Answer again". "Run again" replaces the result and
-your follow-up answers once the new run succeeds.
+(collapsed) during a re-run. After a server restart a stuck run, or a stuck follow-up
+grading, shows as failed at once; a failed grading keeps your answer to submit again.
+A timeout names the model and hints at a faster one; "Check again" re-checks the CLI
+status; follow-ups have "Answer again". "Run again" replaces the result and your
+follow-up answers once the new run succeeds.
 
 The review page has a sidebar rail, a sticky section nav with linkable sections,
 Focus (remembered) and Full view, "Legible view" and "Fit whole drawing" for the

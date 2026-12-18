@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import { evaluationResult as result } from "./__fixtures__/evaluation-result";
-import { DIMENSIONS, type FollowUp } from "./types";
+import { DIMENSIONS, type FollowUp, type FollowUpGrading } from "./types";
 import {
   cliErrorHint,
   dimensionRows,
@@ -10,12 +10,14 @@ import {
   evaluatorModelHint,
   evaluatorModelOptions,
   isFastModel,
+  isGrading,
   isTakingLong,
   keyPointCoverage,
   mergeFollowUps,
   pollStep,
   sortGapsBySeverity,
   startConflictOutcome,
+  submitConflictOutcome,
 } from "./view";
 
 const startedAt = "2026-12-18T10:00:00.000Z";
@@ -95,6 +97,67 @@ describe("mergeFollowUps", () => {
     const newer = q(0, "2026-12-18T10:07:00.000Z");
     expect(mergeFollowUps([newer], [older])).toEqual([newer]);
     expect(mergeFollowUps([older], [newer])).toEqual([newer]);
+  });
+
+  const grading = (status: FollowUpGrading["status"], startedAt: string, extra: Partial<FollowUpGrading> = {}) => ({
+    status,
+    answer: "New answer",
+    startedAt,
+    ...extra,
+  });
+
+  it("keeps an answer being graded that a read from before it was submitted does not show", () => {
+    const submitted: FollowUp = { ...q(1), grading: grading("running", "2026-12-18T10:06:00.000Z") };
+    expect(mergeFollowUps([q(0), submitted], [q(0), q(1)])).toEqual([q(0), submitted]);
+  });
+
+  it("takes the grade, or the failure, that ended a grading", () => {
+    const running: FollowUp = { ...q(1), grading: grading("running", "2026-12-18T10:06:00.000Z") };
+    const graded = q(1, "2026-12-18T10:06:20.000Z");
+    expect(mergeFollowUps([running], [graded])).toEqual([graded]);
+    const failed: FollowUp = {
+      ...q(1),
+      grading: grading("error", "2026-12-18T10:06:00.000Z", { finishedAt: "2026-12-18T10:06:20.000Z", error: "boom" }),
+    };
+    expect(mergeFollowUps([running], [failed])).toEqual([failed]);
+  });
+
+  it("takes a grading the server read as failed (same start, no end) over the running one shown", () => {
+    const running: FollowUp = { ...q(1), grading: grading("running", "2026-12-18T10:06:00.000Z") };
+    const dead: FollowUp = { ...q(1), grading: grading("error", "2026-12-18T10:06:00.000Z", { error: "restarted" }) };
+    expect(mergeFollowUps([running], [dead])).toEqual([dead]);
+  });
+
+  it("takes a new grading of an answered question over its grade", () => {
+    const graded = q(1, "2026-12-18T10:05:00.000Z");
+    const regrading: FollowUp = { ...graded, grading: grading("running", "2026-12-18T10:07:00.000Z") };
+    expect(mergeFollowUps([graded], [regrading])).toEqual([regrading]);
+    expect(mergeFollowUps([regrading], [graded])).toEqual([regrading]);
+  });
+});
+
+describe("isGrading", () => {
+  it("is true only while an answer is being graded", () => {
+    const base: FollowUp = { index: 0, question: "Q" };
+    expect(isGrading(base)).toBe(false);
+    expect(isGrading({ ...base, grading: { status: "running", answer: "A", startedAt: "s" } })).toBe(true);
+    expect(isGrading({ ...base, grading: { status: "error", answer: "A", startedAt: "s", error: "e" } })).toBe(false);
+  });
+});
+
+describe("submitConflictOutcome", () => {
+  const running: FollowUp = { index: 0, question: "Q", grading: { status: "running", answer: "A", startedAt: "s" } };
+
+  it("follows a grading started elsewhere (another tab) instead of reporting the conflict", () => {
+    expect(submitConflictOutcome([running], 0, "This answer is already being graded")).toBeNull();
+  });
+
+  it("reports the conflict when that follow-up is not being graded, or the latest state is unknown", () => {
+    expect(submitConflictOutcome([{ index: 0, question: "Q" }], 0, "An evaluation is running")).toBe(
+      "An evaluation is running",
+    );
+    expect(submitConflictOutcome([running], 1, "conflict")).toBe("conflict");
+    expect(submitConflictOutcome(null, 0, "conflict")).toBe("conflict");
   });
 });
 

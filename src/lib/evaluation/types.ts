@@ -118,8 +118,9 @@ export interface EvaluationResult {
    */
   shortcomingsOnCoveredKeyPoints?: { dimension: DimensionId; what: string; basis: string }[];
   /**
-   * Reference depth not expected in the interview's time at this level: for learning, never counted
-   * against the candidate. Absent in evaluations saved before it was asked for.
+   * Reference depth not expected in the interview's time at this level: for learning. The model is told
+   * not to count it against the candidate; code only drops "held back by" lines that nothing backs
+   * (`backShortcomings`), never a score. Absent in evaluations saved before it was asked for.
    */
   beyondTheBar?: { title: string; detail: string }[];
   validAlternatives: { title: string; detail: string }[];
@@ -141,12 +142,30 @@ export interface FollowUpGrade {
   idealAnswer: string;
 }
 
+/**
+ * An answer being graded in the background, or whose grading failed: kept in followups.json, so a
+ * reloaded page shows it (and the answer is not lost), until the grade replaces it or the answer is
+ * submitted again.
+ */
+export interface FollowUpGrading {
+  status: "running" | "error";
+  /** The answer being graded; a graded one, if any, stays in `FollowUp.answer` until this one is graded. */
+  answer: string;
+  startedAt: string;
+  /** The server process that started it (see run-context.ts): a grading of another one died with it. */
+  bootId?: string;
+  finishedAt?: string;
+  error?: string;
+}
+
 export interface FollowUp {
   index: number;
   question: string;
+  /** The graded answer, with its grade. */
   answer?: string;
   grade?: FollowUpGrade;
   answeredAt?: string;
+  grading?: FollowUpGrading;
 }
 
 /**

@@ -72,7 +72,7 @@ describe("EvaluationReport", () => {
       />,
     );
     expect(html).toMatch(/You wrote:[\s\S]*“\(user_id, device_id\) -&gt; last_delivered_seq”/);
-    expect(html).toContain("Not found in your notes or diagram.");
+    expect(html).toContain("The interviewer found nothing on this in your notes or diagram.");
   });
 
   it("shows a quote that is not word for word in the candidate's text as a paraphrase, without quote marks", () => {
@@ -89,7 +89,7 @@ describe("EvaluationReport", () => {
     expect(html).not.toContain("“the counter has an owner”");
   });
 
-  it("lists depth beyond the bar apart from the gaps, saying it did not lower the score", () => {
+  it("lists depth beyond the bar apart from the gaps, saying the interviewer is told not to count it", () => {
     const html = renderToStaticMarkup(
       <EvaluationReport
         result={evaluationResult({ beyondTheBar: [{ title: "joined_seq column", detail: "Reference-only detail." }] })}
@@ -98,7 +98,9 @@ describe("EvaluationReport", () => {
     expect(html).toContain("Beyond the bar");
     expect(html).toContain("joined_seq column");
     expect(html).toContain("Reference-only detail.");
-    expect(html).toMatch(/not counted against your score/);
+    expect(html).toContain("the interviewer is told not to count these against your score");
+    // Only the "Held back by" lines are filtered in code; the scores are the model's.
+    expect(html).not.toMatch(/not counted against your score/);
     expect(html.indexOf("Gaps")).toBeLessThan(html.indexOf("Beyond the bar"));
   });
 
@@ -132,7 +134,7 @@ describe("EvaluationReport", () => {
     const html = renderToStaticMarkup(<EvaluationReport result={evaluationResult()} />);
     expect(html).toContain("No replication");
     expect(html).not.toContain("You wrote");
-    expect(html).not.toContain("Not found in your notes or diagram.");
+    expect(html).not.toContain("The interviewer found nothing on this in your notes or diagram.");
     expect(html).not.toContain("Beyond the bar");
     expect(html).not.toContain("Held back by");
   });

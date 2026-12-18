@@ -293,6 +293,16 @@ const followUpSchema = z.object({
   answer: z.string().optional(),
   grade: followUpGradeSchema.optional(),
   answeredAt: z.string().optional(),
+  grading: z
+    .object({
+      status: z.enum(["running", "error"]),
+      answer: z.string(),
+      startedAt: nonEmpty,
+      bootId: z.string().optional(),
+      finishedAt: z.string().optional(),
+      error: z.string().optional(),
+    })
+    .optional(),
 });
 
 /** Shape of a saved `followups.json`: the follow-ups of the evaluation session they belong to. */

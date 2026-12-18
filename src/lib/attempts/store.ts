@@ -1,4 +1,5 @@
 import "server-only";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomInt } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -35,8 +36,21 @@ const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const ID_RE = /^\d{8}-\d{6}-[a-z0-9]{4}$/;
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
+// The data folder of the background job whose code is running, if any (see `withDataDir`).
+const jobDataDir = new AsyncLocalStorage<string>();
+
+/** `DATA_DIR`, else `./data`; inside `withDataDir`, the folder given there. */
 export function getDataDir(): string {
-  return process.env.DATA_DIR ?? path.join(process.cwd(), "data");
+  return jobDataDir.getStore() ?? process.env.DATA_DIR ?? path.join(process.cwd(), "data");
+}
+
+/**
+ * Runs `fn` with `getDataDir()` fixed to `dir`, for everything `fn` does and starts (awaits, timers,
+ * promises): a background job resolves its folder once, when it starts, and a later change to
+ * `DATA_DIR` (a test's teardown) never sends its reads or writes anywhere else.
+ */
+export function withDataDir<T>(dir: string, fn: () => T): T {
+  return jobDataDir.run(dir, fn);
 }
 
 export function isValidAttemptId(id: string): boolean {

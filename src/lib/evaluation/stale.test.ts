@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
 import {
+  DEAD_GRADING_ERROR,
   DEAD_RUN_ERROR,
+  STALE_GRADING_ERROR,
   STALE_RUN_ERROR,
   STALE_RUN_GRACE_MS,
   deadRunError,
   lastOutcome,
+  settledGrading,
   settledSummary,
   type RunContext,
 } from "./stale";
+import type { FollowUp, FollowUpGrading } from "./types";
 
 const START = Date.parse("2026-12-18T10:00:00.000Z");
 const ctx: RunContext = { bootId: "boot-b", now: START + 60_000, timeoutMs: 300_000 };
@@ -80,5 +84,34 @@ describe("lastOutcome", () => {
 
   it("keeps what a hand-edited done summary has", () => {
     expect(lastOutcome({ status: "done", startedAt: "s", score: 8 })).toEqual({ score: 8, finishedAt: "s" });
+  });
+});
+
+describe("settledGrading", () => {
+  const grading: FollowUpGrading = { status: "running", answer: "A", startedAt: "2026-12-18T10:00:00.000Z", bootId: "boot-b" };
+  const followUp: FollowUp = { index: 0, question: "Q", grading };
+
+  it("leaves a grading alone while this server process has its job", () => {
+    expect(settledGrading(followUp, { hasJob: true, bootId: "boot-b" })).toBe(followUp);
+  });
+
+  it("reads a grading without a job as failed: the server restarted, or this one could not record its end", () => {
+    expect(settledGrading({ ...followUp, grading: { ...grading, bootId: "boot-a" } }, { hasJob: false, bootId: "boot-b" }))
+      .toEqual({ ...followUp, grading: { ...grading, bootId: "boot-a", status: "error", error: DEAD_GRADING_ERROR } });
+    expect(settledGrading(followUp, { hasJob: false, bootId: "boot-b" })).toEqual({
+      ...followUp,
+      grading: { ...grading, status: "error", error: STALE_GRADING_ERROR },
+    });
+    const unstamped: FollowUpGrading = { status: "running", answer: "A", startedAt: grading.startedAt };
+    expect(settledGrading({ ...followUp, grading: unstamped }, { hasJob: false, bootId: "boot-b" }).grading?.error).toBe(
+      DEAD_GRADING_ERROR,
+    );
+  });
+
+  it("leaves a failed grading and a follow-up without one alone", () => {
+    const failed: FollowUp = { ...followUp, grading: { ...grading, status: "error", error: "boom" } };
+    expect(settledGrading(failed, { hasJob: false, bootId: "boot-b" })).toBe(failed);
+    const plain: FollowUp = { index: 1, question: "Q" };
+    expect(settledGrading(plain, { hasJob: false, bootId: "boot-b" })).toBe(plain);
   });
 });

@@ -13,20 +13,22 @@ import {
 } from "@/lib/attempts/store";
 import type { Attempt, EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
 import { saveSettings } from "@/lib/settings";
+import { restoreSafeEnv } from "@/test/safe-env";
 import {
   AttemptNotFinishedError,
   EvaluationConflictError,
   EvaluationRunningError,
+  FollowUpGradingError,
   FollowUpNotFoundError,
   NoEvaluationError,
-  answerFollowUp,
   getEvaluation,
   getEvaluationState,
   getFollowUps,
   startEvaluation,
+  startFollowUpGrading,
 } from "./runner";
 import { runContext } from "./run-context";
-import { DEAD_RUN_ERROR } from "./stale";
+import { DEAD_GRADING_ERROR, DEAD_RUN_ERROR, STALE_GRADING_ERROR } from "./stale";
 import type { EvaluationResult, FollowUp } from "./types";
 
 const SLUG = "url-shortener";
@@ -44,7 +46,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const k of ["DATA_DIR", "CONTENT_DIR", "CLAUDE_BIN", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "CLAUDE_TIMEOUT_MS"]) {
+  restoreSafeEnv();
+  for (const k of ["CONTENT_DIR", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "CLAUDE_TIMEOUT_MS"]) {
     delete process.env[k];
   }
   await fs.rm(dir, { recursive: true, force: true });
@@ -95,6 +98,24 @@ async function calls(): Promise<{ args: string[]; cwd: string; prompt: string }[
 }
 
 const readJson = async <T>(file: string): Promise<T> => JSON.parse(await fs.readFile(file, "utf8"));
+
+/** The follow-up once its grading has ended (graded or failed), read back as the page polls for it. */
+async function gradingEnded(id: string, index: number): Promise<FollowUp> {
+  return vi.waitFor(
+    async () => {
+      const followUp = (await getFollowUps(SLUG, id)).find((f) => f.index === index);
+      if (!followUp || followUp.grading?.status === "running") throw new Error("still grading");
+      return followUp;
+    },
+    { timeout: 10_000, interval: 25 },
+  );
+}
+
+/** Submits an answer and waits for its grading to end. */
+async function answered(id: string, index: number, answer: string): Promise<FollowUp> {
+  await startFollowUpGrading(SLUG, id, index, answer);
+  return gradingEnded(id, index);
+}
 
 /** Warnings from this module, not the content loader (which skips the fixture's broken question). */
 const evaluatorWarnings = (warn: { mock: { calls: unknown[][] } }) =>
@@ -235,9 +256,9 @@ describe("startEvaluation", () => {
   it("is refused while a follow-up answer is being graded", async () => {
     const a = await evaluatedAttempt();
     process.env.FAKE_CLAUDE_DELAY_MS = "400";
-    const grading = answerFollowUp(SLUG, a.id, 0, "An answer.");
+    await startFollowUpGrading(SLUG, a.id, 0, "An answer.");
     await expect(startEvaluation(SLUG, a.id)).rejects.toBeInstanceOf(EvaluationConflictError);
-    await grading;
+    expect((await gradingEnded(a.id, 0)).grade).toBeDefined();
     delete process.env.FAKE_CLAUDE_DELAY_MS;
     await startEvaluation(SLUG, a.id);
     expect((await settled(a.id)).status).toBe("done");
@@ -318,7 +339,7 @@ describe("startEvaluation", () => {
       error: DEAD_RUN_ERROR,
     });
     // Follow-ups of the last result can be answered, and the evaluation can run again.
-    expect((await answerFollowUp(SLUG, a.id, 0, "An answer.")).grade).toBeDefined();
+    expect((await answered(a.id, 0, "An answer.")).grade).toBeDefined();
     await startEvaluation(SLUG, a.id);
     expect((await settled(a.id)).status).toBe("done");
   });
@@ -358,13 +379,24 @@ describe("startEvaluation", () => {
   });
 });
 
-describe("answerFollowUp", () => {
-  it("grades the answer in the evaluation's session and saves it; answering again overwrites", async () => {
-    const a = await finishedAttempt();
-    await startEvaluation(SLUG, a.id);
-    await settled(a.id);
+describe("startFollowUpGrading", () => {
+  it("grades the answer in the background, in the evaluation's session, and saves it; answering again overwrites", async () => {
+    const a = await evaluatedAttempt();
 
-    const graded = await answerFollowUp(SLUG, a.id, 1, "Serve stale entries and fall back to the database.");
+    const started = await startFollowUpGrading(SLUG, a.id, 1, "Serve stale entries and fall back to the database.");
+    expect(started).toMatchObject({
+      index: 1,
+      question: "What happens when the cache fails?",
+      grading: {
+        status: "running",
+        answer: "Serve stale entries and fall back to the database.",
+        startedAt: expect.any(String),
+        bootId: runContext().bootId,
+      },
+    });
+    expect(started.grade).toBeUndefined();
+
+    const graded = await gradingEnded(a.id, 1);
     expect(graded).toMatchObject({
       index: 1,
       question: "What happens when the cache fails?",
@@ -372,6 +404,7 @@ describe("answerFollowUp", () => {
       grade: { score: 3, idealAnswer: "Shard the hot key and cache it." },
     });
     expect(graded.answeredAt).toBeDefined();
+    expect(graded.grading).toBeUndefined();
 
     const call = (await calls())[1];
     expect(call.args[call.args.indexOf("--resume") + 1]).toBe("fake-session-1");
@@ -379,29 +412,133 @@ describe("answerFollowUp", () => {
     expect(call.prompt).toContain("What happens when the cache fails?");
     expect(call.prompt).toContain("Serve stale entries");
 
-    await answerFollowUp(SLUG, a.id, 1, "Second try.");
+    await answered(a.id, 1, "Second try.");
     const followUps = await getFollowUps(SLUG, a.id);
     expect(followUps).toHaveLength(3);
     expect(followUps[1].answer).toBe("Second try.");
     expect(followUps[0].answer).toBeUndefined();
   });
 
+  it("records the grading in followups.json, so a reloaded page reads it back", async () => {
+    const a = await evaluatedAttempt();
+    process.env.FAKE_CLAUDE_DELAY_MS = "400";
+    const started = await startFollowUpGrading(SLUG, a.id, 0, "Consistent hashing.");
+    const file = path.join(attemptDir(SLUG, a.id), "followups.json");
+    const stored = await readJson<{ followUps: FollowUp[] }>(file);
+    expect(stored.followUps[0].grading).toEqual(started.grading);
+    expect((await getFollowUps(SLUG, a.id))[0].grading).toMatchObject({ status: "running", answer: "Consistent hashing." });
+    await gradingEnded(a.id, 0);
+  });
+
+  it("refuses a second submit of the same follow-up while it is graded, without another CLI call", async () => {
+    const a = await evaluatedAttempt();
+    process.env.FAKE_CLAUDE_DELAY_MS = "400";
+    await startFollowUpGrading(SLUG, a.id, 0, "First.");
+    await expect(startFollowUpGrading(SLUG, a.id, 0, "First.")).rejects.toBeInstanceOf(FollowUpGradingError);
+    await expect(startFollowUpGrading(SLUG, a.id, 0, "Other.")).rejects.toBeInstanceOf(EvaluationConflictError);
+    expect((await gradingEnded(a.id, 0)).answer).toBe("First.");
+    // The evaluation and one grading.
+    expect(await calls()).toHaveLength(2);
+  });
+
+  it("refuses one of two submits of the same follow-up sent at once", async () => {
+    const a = await evaluatedAttempt();
+    const results = await Promise.allSettled([
+      startFollowUpGrading(SLUG, a.id, 2, "TTL."),
+      startFollowUpGrading(SLUG, a.id, 2, "TTL."),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    await gradingEnded(a.id, 2);
+    expect(await calls()).toHaveLength(2);
+  });
+
+  it("grades answers to different follow-ups submitted together, one after the other", async () => {
+    const a = await evaluatedAttempt();
+    process.env.FAKE_CLAUDE_DELAY_MS = "200";
+    await startFollowUpGrading(SLUG, a.id, 0, "Zero.");
+    await startFollowUpGrading(SLUG, a.id, 2, "Two.");
+    expect((await gradingEnded(a.id, 0)).answer).toBe("Zero.");
+    expect((await gradingEnded(a.id, 2)).answer).toBe("Two.");
+    expect((await getFollowUps(SLUG, a.id)).filter((f) => f.grade)).toHaveLength(2);
+  });
+
   it("rejects an unknown index and an attempt without an evaluation", async () => {
     const a = await finishedAttempt();
-    await expect(answerFollowUp(SLUG, a.id, 0, "x")).rejects.toBeInstanceOf(NoEvaluationError);
+    await expect(startFollowUpGrading(SLUG, a.id, 0, "x")).rejects.toBeInstanceOf(NoEvaluationError);
     expect(await getFollowUps(SLUG, a.id)).toEqual([]);
     await startEvaluation(SLUG, a.id);
     await settled(a.id);
-    await expect(answerFollowUp(SLUG, a.id, 7, "x")).rejects.toBeInstanceOf(FollowUpNotFoundError);
+    await expect(startFollowUpGrading(SLUG, a.id, 7, "x")).rejects.toBeInstanceOf(FollowUpNotFoundError);
   });
 
-  it("leaves the follow-up unanswered when grading fails", async () => {
-    const a = await finishedAttempt();
+  it("is refused while the evaluation runs again", async () => {
+    const a = await evaluatedAttempt();
+    process.env.FAKE_CLAUDE_DELAY_MS = "300";
     await startEvaluation(SLUG, a.id);
+    await expect(startFollowUpGrading(SLUG, a.id, 0, "x")).rejects.toBeInstanceOf(EvaluationRunningError);
     await settled(a.id);
+  });
+
+  it("records a failed grading with the CLI's reason and keeps the answer, unanswered, to try again", async () => {
+    const a = await evaluatedAttempt();
     process.env.FAKE_CLAUDE_MODE = "error";
-    await expect(answerFollowUp(SLUG, a.id, 0, "x")).rejects.toThrow(/login/);
-    expect((await getFollowUps(SLUG, a.id))[0].answer).toBeUndefined();
+    const failed = await answered(a.id, 0, "My answer.");
+    expect(failed.answer).toBeUndefined();
+    expect(failed.grade).toBeUndefined();
+    expect(failed.grading).toMatchObject({ status: "error", answer: "My answer.", error: expect.stringMatching(/login/) });
+    expect(failed.grading?.finishedAt).toBeDefined();
+
+    delete process.env.FAKE_CLAUDE_MODE;
+    const graded = await answered(a.id, 0, "My answer.");
+    expect(graded.grade).toBeDefined();
+    expect(graded.grading).toBeUndefined();
+  });
+
+  it("records a timeout as a failed grading", async () => {
+    const a = await evaluatedAttempt();
+    process.env.CLAUDE_BIN = path.join(fixtures, "fake-claude-slow.mjs");
+    process.env.CLAUDE_TIMEOUT_MS = "200";
+    const failed = await answered(a.id, 1, "Retry with backoff.");
+    expect(failed.grading).toMatchObject({ status: "error", error: expect.stringMatching(/timed out/) });
+  });
+
+  it("keeps the previous grade while a new answer is graded, and after that grading fails", async () => {
+    const a = await evaluatedAttempt();
+    const first = await answered(a.id, 1, "First answer.");
+    process.env.FAKE_CLAUDE_MODE = "error";
+    const started = await startFollowUpGrading(SLUG, a.id, 1, "Better answer.");
+    expect(started).toMatchObject({ answer: "First answer.", grade: first.grade, grading: { status: "running" } });
+    const failed = await gradingEnded(a.id, 1);
+    expect(failed).toMatchObject({
+      answer: "First answer.",
+      grade: first.grade,
+      answeredAt: first.answeredAt,
+      grading: { status: "error", answer: "Better answer." },
+    });
+  });
+
+  it("reads a grading started by an earlier server as failed at once, and lets it be retried", async () => {
+    const a = await evaluatedAttempt();
+    const file = path.join(attemptDir(SLUG, a.id), "followups.json");
+    const stored = await readJson<{ sessionId: string; followUps: FollowUp[] }>(file);
+    const grading = { status: "running", answer: "Lost.", startedAt: new Date().toISOString(), bootId: "an-earlier-server" };
+    stored.followUps[0] = { ...stored.followUps[0], grading } as FollowUp;
+    await fs.writeFile(file, JSON.stringify(stored));
+
+    expect((await getFollowUps(SLUG, a.id))[0].grading).toEqual({ ...grading, status: "error", error: DEAD_GRADING_ERROR });
+    expect((await answered(a.id, 0, "Lost.")).grade).toBeDefined();
+  });
+
+  it("reads a grading of this server with no job left as failed (it could not record its end)", async () => {
+    const a = await evaluatedAttempt();
+    const file = path.join(attemptDir(SLUG, a.id), "followups.json");
+    const stored = await readJson<{ sessionId: string; followUps: FollowUp[] }>(file);
+    const grading = { status: "running", answer: "Stuck.", startedAt: new Date().toISOString(), bootId: runContext().bootId };
+    stored.followUps[2] = { ...stored.followUps[2], grading } as FollowUp;
+    await fs.writeFile(file, JSON.stringify(stored));
+
+    expect((await getFollowUps(SLUG, a.id))[2].grading).toEqual({ ...grading, status: "error", error: STALE_GRADING_ERROR });
+    expect((await answered(a.id, 2, "Stuck.")).grade).toBeDefined();
   });
 });
 
@@ -410,7 +547,7 @@ describe("followups.json", () => {
 
   it("is rebuilt from the evaluation when it belongs to another session (a crash between writes)", async () => {
     const a = await evaluatedAttempt();
-    await answerFollowUp(SLUG, a.id, 0, "An answer.");
+    await answered(a.id, 0, "An answer.");
     const file = path.join(attemptDir(SLUG, a.id), "followups.json");
     const stored = await readJson<{ sessionId: string; followUps: FollowUp[] }>(file);
     await fs.writeFile(file, JSON.stringify({ ...stored, sessionId: "an-older-session" }));
@@ -429,6 +566,6 @@ describe("followups.json", () => {
       expect((await getFollowUps(SLUG, a.id)).map((f) => f.question)).toEqual(fresh);
     }
     expect(evaluatorWarnings(warn)).toHaveLength(3);
-    expect((await answerFollowUp(SLUG, a.id, 2, "TTL.")).answer).toBe("TTL.");
+    expect((await answered(a.id, 2, "TTL.")).answer).toBe("TTL.");
   });
 });

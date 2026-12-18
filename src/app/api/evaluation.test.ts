@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attemptDir, createAttempt, finishAttempt } from "@/lib/attempts/store";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import type { EvaluationResult, FollowUp } from "@/lib/evaluation/types";
+import { restoreSafeEnv } from "@/test/safe-env";
 import * as evaluation from "./questions/[slug]/attempts/[attemptId]/evaluation/route";
 import * as followups from "./questions/[slug]/attempts/[attemptId]/followups/route";
 import * as status from "./evaluator/status/route";
@@ -24,7 +25,10 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const k of ["DATA_DIR", "CONTENT_DIR", "CLAUDE_BIN", "FAKE_CLAUDE_MODE"]) delete process.env[k];
+  restoreSafeEnv();
+  for (const k of ["CONTENT_DIR", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "FAKE_CLAUDE_LOG"]) {
+    delete process.env[k];
+  }
   await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -95,16 +99,48 @@ describe("evaluation API with hand-edited files", () => {
   });
 });
 
+/** Follow-up `index` once GET no longer shows it being graded. */
+async function gradingEnded(id: string, index: number): Promise<FollowUp> {
+  return vi.waitFor(
+    async () => {
+      const list: FollowUp[] = await (await followups.GET(req("GET"), ctx(SLUG, id))).json();
+      const followUp = list.find((f) => f.index === index)!;
+      expect(followUp.grading?.status).not.toBe("running");
+      return followUp;
+    },
+    { timeout: 10_000, interval: 25 },
+  );
+}
+
 describe("follow-ups API", () => {
-  it("lists the follow-ups and grades an answer", async () => {
+  it("lists the follow-ups; POST starts grading an answer (202) and GET shows it graded", async () => {
     const id = await evaluated();
     const list: FollowUp[] = await (await followups.GET(req("GET"), ctx(SLUG, id))).json();
     expect(list.map((f) => f.index)).toEqual([0, 1, 2]);
 
     const res = await followups.POST(req("POST", { index: 2, answer: "A TTL per link." }), ctx(SLUG, id));
-    expect(res.status).toBe(200);
-    const graded: FollowUp = await res.json();
-    expect(graded).toMatchObject({ index: 2, answer: "A TTL per link.", grade: { score: 3 } });
+    expect(res.status).toBe(202);
+    const started: FollowUp = await res.json();
+    expect(started).toMatchObject({ index: 2, grading: { status: "running", answer: "A TTL per link." } });
+
+    expect(await gradingEnded(id, 2)).toMatchObject({ index: 2, answer: "A TTL per link.", grade: { score: 3 } });
+  });
+
+  it("GET shows an answer being graded, and a second POST for it is 409 without another CLI call", async () => {
+    const id = await evaluated();
+    const log = path.join(dir, "calls.jsonl");
+    process.env.FAKE_CLAUDE_LOG = log;
+    process.env.FAKE_CLAUDE_DELAY_MS = "400";
+    expect((await followups.POST(req("POST", { index: 0, answer: "Shard by user." }), ctx(SLUG, id))).status).toBe(202);
+
+    const list: FollowUp[] = await (await followups.GET(req("GET"), ctx(SLUG, id))).json();
+    expect(list[0].grading).toMatchObject({ status: "running", answer: "Shard by user." });
+    const again = await followups.POST(req("POST", { index: 0, answer: "Shard by user." }), ctx(SLUG, id));
+    expect(again.status).toBe(409);
+    expect((await again.json()).error).toMatch(/already being graded/);
+
+    expect((await gradingEnded(id, 0)).grade).toBeDefined();
+    expect((await fs.readFile(log, "utf8")).trim().split("\n")).toHaveLength(1);
   });
 
   it("validates the body, the index and that an evaluation exists", async () => {
@@ -119,12 +155,17 @@ describe("follow-ups API", () => {
     expect((await followups.POST(req("POST", { index: 9, answer: "x" }), ctx(SLUG, id))).status).toBe(400);
   });
 
-  it("returns 502 with the CLI's message when grading fails", async () => {
+  it("GET shows a failed grading with the CLI's message and the answer, to try again", async () => {
     const id = await evaluated();
     process.env.FAKE_CLAUDE_MODE = "error";
-    const res = await followups.POST(req("POST", { index: 0, answer: "x" }), ctx(SLUG, id));
-    expect(res.status).toBe(502);
-    expect((await res.json()).error).toMatch(/login/);
+    expect((await followups.POST(req("POST", { index: 0, answer: "x" }), ctx(SLUG, id))).status).toBe(202);
+    const failed = await gradingEnded(id, 0);
+    expect(failed.grade).toBeUndefined();
+    expect(failed.grading).toMatchObject({ status: "error", answer: "x", error: expect.stringMatching(/login/) });
+
+    delete process.env.FAKE_CLAUDE_MODE;
+    expect((await followups.POST(req("POST", { index: 0, answer: "x" }), ctx(SLUG, id))).status).toBe(202);
+    expect((await gradingEnded(id, 0)).grade).toBeDefined();
   });
 });
 

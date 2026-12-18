@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFileAtomic } from "@/lib/fs/atomic";
+import { restoreSafeEnv } from "@/test/safe-env";
 import {
   AttemptFinishedError,
   CorruptFileError,
@@ -32,7 +33,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  delete process.env.DATA_DIR;
+  restoreSafeEnv();
   vi.restoreAllMocks();
   await fs.rm(dir, { recursive: true, force: true });
 });

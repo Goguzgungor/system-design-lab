@@ -88,20 +88,37 @@ export function startConflictOutcome(
   return { state: latest, startError: latest?.summary?.status === "running" ? null : message };
 }
 
-const answeredAtMs = (f: FollowUp) => (f.answeredAt ? Date.parse(f.answeredAt) : Number.NaN);
+/** Whether the follow-up's answer is being graded (not yet graded, and not failed). */
+export const isGrading = (f: FollowUp): boolean => f.grading?.status === "running";
+
+/** When the follow-up last changed: its answer graded, a grading started or a grading ended (all server times). */
+function changedAt(f: FollowUp): number {
+  const times = [f.answeredAt, f.grading?.startedAt, f.grading?.finishedAt].map((t) => (t ? Date.parse(t) : NaN));
+  return Math.max(-Infinity, ...times.filter((t) => !Number.isNaN(t)));
+}
 
 /**
- * The server's follow-ups (they may have been answered elsewhere), with the answers graded on this page
- * kept where the server data is older: the newer answer wins.
+ * The follow-ups shown (`current`) updated with newer data (`incoming`: from the server, or a submit's
+ * answer): per question, the one that changed last wins, and `incoming` on a tie (a grading the server
+ * read as failed has the same start as the running one shown). So a read from before a submit, or an
+ * older page render, never takes back an answer submitted or graded since.
  */
-export function mergeFollowUps(server: readonly FollowUp[], gradedHere: readonly FollowUp[]): FollowUp[] {
-  const local = new Map(gradedHere.map((f) => [f.index, f]));
-  return server.map((s) => {
-    const l = local.get(s.index);
-    if (!l?.grade) return s;
-    if (!s.grade) return l;
-    return answeredAtMs(l) > answeredAtMs(s) ? l : s;
+export function mergeFollowUps(current: readonly FollowUp[], incoming: readonly FollowUp[]): FollowUp[] {
+  const byIndex = new Map(incoming.map((f) => [f.index, f]));
+  return current.map((c) => {
+    const i = byIndex.get(c.index);
+    return i && changedAt(i) >= changedAt(c) ? i : c;
   });
+}
+
+/**
+ * Submitting an answer was refused with a conflict (409), and `latest` is what the server has now: null
+ * (follow it, no error) when that follow-up is being graded (submitted meanwhile, e.g. in another tab),
+ * otherwise the reason it was refused.
+ */
+export function submitConflictOutcome(latest: readonly FollowUp[] | null, index: number, message: string): string | null {
+  const followUp = latest?.find((f) => f.index === index);
+  return followUp && isGrading(followUp) ? null : message;
 }
 
 export type CliErrorHint = "login" | "install" | "timeout";

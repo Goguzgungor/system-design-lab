@@ -24,14 +24,26 @@ export async function startEvaluationRequest(slug: string, attemptId: string): P
   return (await res.json()) as EvaluationSummary;
 }
 
-/** Grades an answer (takes a while: the CLI runs) and resolves with the graded follow-up. */
+const followUpsUrl = (slug: string, attemptId: string) => `/api/questions/${slug}/attempts/${attemptId}/followups`;
+
+/** The follow-ups, each with its grade and any grading running or failed. */
+export async function getFollowUpsRequest(slug: string, attemptId: string, signal?: AbortSignal): Promise<FollowUp[]> {
+  const res = await fetch(followUpsUrl(slug, attemptId), { cache: "no-store", signal });
+  await ensureOk(res);
+  return (await res.json()) as FollowUp[];
+}
+
+/**
+ * Starts grading an answer in the background; resolves with the follow-up and its running `grading`
+ * (poll `getFollowUpsRequest` for the grade). 409 while that answer is being graded already.
+ */
 export async function answerFollowUpRequest(
   slug: string,
   attemptId: string,
   index: number,
   answer: string,
 ): Promise<FollowUp> {
-  const res = await fetch(`/api/questions/${slug}/attempts/${attemptId}/followups`, {
+  const res = await fetch(followUpsUrl(slug, attemptId), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ index, answer }),

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { restoreSafeEnv } from "@/test/safe-env";
 import { DEFAULT_SETTINGS, getSettings, saveSettings } from "./settings";
 
 let dir: string;
@@ -12,7 +13,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  delete process.env.DATA_DIR;
+  restoreSafeEnv();
   vi.restoreAllMocks();
   await fs.rm(dir, { recursive: true, force: true });
 });

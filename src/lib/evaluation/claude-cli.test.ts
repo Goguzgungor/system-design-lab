@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeCliError, DEFAULT_TIMEOUT_MS, checkClaude, claudeTimeoutMs, runClaude } from "./claude-cli";
 import { deadRunError } from "./stale";
+import { restoreSafeEnv } from "@/test/safe-env";
 
 const fixtures = path.resolve(import.meta.dirname, "__fixtures__");
 const OK = path.join(fixtures, "fake-claude-ok.mjs");
@@ -20,7 +21,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const k of ["FAKE_CLAUDE_MODE", "CLAUDE_BIN", "CLAUDE_TIMEOUT_MS", "FAKE_CLAUDE_PIDFILE", "FAKE_CLAUDE_ORPHAN_EXIT"]) {
+  restoreSafeEnv();
+  for (const k of ["FAKE_CLAUDE_MODE", "CLAUDE_TIMEOUT_MS", "FAKE_CLAUDE_PIDFILE", "FAKE_CLAUDE_ORPHAN_EXIT"]) {
     delete process.env[k];
   }
   await fs.rm(scratch, { recursive: true, force: true });

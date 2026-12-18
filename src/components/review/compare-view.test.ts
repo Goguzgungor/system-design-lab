@@ -14,6 +14,7 @@ import {
   paneBox,
   referenceGeometry,
   referenceView,
+  restoredFocus,
   sameView,
   startView,
   STRIP_SIZE,
@@ -387,6 +388,20 @@ describe("sameView", () => {
     expect(sameView(view, { ...view, scrollX: 120.25 + 1e-9 })).toBe(true);
     expect(sameView(view, { ...view, scrollX: 121 })).toBe(false);
     expect(sameView(view, { ...view, zoom: 0.7 })).toBe(false);
+  });
+});
+
+describe("restoredFocus", () => {
+  it("restores the remembered focus on an attempt with a drawing", () => {
+    expect(restoredFocus("design", true)).toBe("design");
+    expect(restoredFocus("reference", true)).toBe("reference");
+    expect(restoredFocus(null, true)).toBeNull();
+  });
+
+  it("ignores a remembered focus on the design when nothing was drawn, so the reference isn't a strip", () => {
+    expect(restoredFocus("design", false)).toBeNull();
+    expect(restoredFocus("reference", false)).toBe("reference");
+    expect(restoredFocus(null, false)).toBeNull();
   });
 });
 

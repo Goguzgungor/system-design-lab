@@ -1,15 +1,17 @@
 "use client";
 
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
-import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CliErrorFix } from "@/components/evaluator-status";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelText } from "./model-text";
 import { useNow } from "@/hooks/use-now";
-import { answerFollowUpRequest } from "@/lib/api/evaluation-client";
-import type { FollowUp, FollowUpGrade, RubricScore } from "@/lib/evaluation/types";
-import { mergeFollowUps } from "@/lib/evaluation/view";
+import { ApiError } from "@/lib/api/attempts-client";
+import { answerFollowUpRequest, getFollowUpsRequest } from "@/lib/api/evaluation-client";
+import { startPolling } from "@/lib/evaluation/poller";
+import type { FollowUp, FollowUpGrade, FollowUpGrading, RubricScore } from "@/lib/evaluation/types";
+import { POLL_INTERVAL_MS, elapsedSeconds, isGrading, mergeFollowUps, submitConflictOutcome } from "@/lib/evaluation/view";
 import { formatElapsedSeconds } from "@/lib/format";
 import { followUpGradeLabel } from "@/lib/labels";
 import { followUpDraftKey, readFollowUpDraft, writeFollowUpDraft } from "@/lib/review/follow-up-draft";
@@ -24,6 +26,8 @@ const GRADE_TONE: Record<RubricScore, string> = {
   3: "bg-emerald-500/8 text-emerald-700 dark:text-emerald-400",
   4: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
 };
+
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function sessionStore(): Storage | null {
   try {
@@ -45,16 +49,52 @@ interface Target {
 
 /**
  * The interviewer's follow-up questions for the current evaluation: answer each in a few sentences and
- * it is graded in the evaluation's CLI session (5–20 s). Answered ones collapse to the question and grade.
+ * it is graded in the evaluation's CLI session, in the background (5–20 s). Answered ones collapse to
+ * the question and grade.
  *
- * `followUps` comes from the server and is refreshed when the page is shown again (answers given in
- * another tab appear); answers graded here are kept until the server data has them. Each question keeps
- * its own state, so a refresh neither clears a draft nor drops a grading in progress.
+ * `followUps` comes from the server, each with any grading running or failed (so a reload shows an
+ * answer still being graded), and is refreshed when the page is shown again (answers given in another
+ * tab appear). While an answer is being graded the list polls the server, as the evaluation does while
+ * it runs, and shows the grade when it lands. Newer data wins per question (see `mergeFollowUps`), and
+ * each question keeps its own state, so a refresh neither clears a draft nor drops a grading.
  */
-export function FollowUps({ followUps, ...target }: Target & { followUps: FollowUp[] }) {
+export function FollowUps({ followUps: serverFollowUps, ...target }: Target & { followUps: FollowUp[] }) {
+  const { slug, attemptId } = target;
   const headingId = useId();
-  const [gradedHere, setGradedHere] = useState<FollowUp[]>([]);
-  const items = mergeFollowUps(followUps, gradedHere);
+  const [items, setItems] = useState(serverFollowUps);
+  const [shownServerFollowUps, setShownServerFollowUps] = useState(serverFollowUps);
+  if (serverFollowUps !== shownServerFollowUps) {
+    setShownServerFollowUps(serverFollowUps);
+    setItems(mergeFollowUps(items, serverFollowUps));
+  }
+  const update = (incoming: readonly FollowUp[]) => setItems((current) => mergeFollowUps(current, incoming));
+  const grading = items.some(isGrading);
+
+  // Follow the gradings while the page is shown: effects clean up when Next hides the page, which stops
+  // polling, and once nothing is being graded; showing it again starts over with a poll at once.
+  useEffect(() => {
+    if (!grading) return;
+    const poller = startPolling({
+      intervalMs: POLL_INTERVAL_MS,
+      isHidden: () => document.visibilityState === "hidden",
+      poll: async (signal) => {
+        const latest = await getFollowUpsRequest(slug, attemptId, signal);
+        if (signal.aborted) return false;
+        setItems((current) => mergeFollowUps(current, latest));
+        // Stopped by this effect's cleanup once nothing shown is being graded.
+        return true;
+      },
+    });
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") poller.wake();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      poller.stop();
+    };
+  }, [grading, slug, attemptId]);
+
   if (items.length === 0) return null;
   const answered = items.filter((f) => f.grade).length;
 
@@ -75,13 +115,7 @@ export function FollowUps({ followUps, ...target }: Target & { followUps: Follow
       </div>
       <ol className="divide-y overflow-hidden rounded-xl border">
         {items.map((f, i) => (
-          <FollowUpItem
-            key={f.index}
-            number={i + 1}
-            followUp={f}
-            target={target}
-            onGraded={(graded) => setGradedHere((all) => [...all.filter((x) => x.index !== graded.index), graded])}
-          />
+          <FollowUpItem key={f.index} number={i + 1} followUp={f} target={target} onUpdate={update} />
         ))}
       </ol>
     </section>
@@ -92,20 +126,33 @@ function FollowUpItem({
   number,
   followUp,
   target,
-  onGraded,
+  onUpdate,
 }: {
   number: number;
   followUp: FollowUp;
   target: Target;
-  onGraded: (graded: FollowUp) => void;
+  onUpdate: (incoming: readonly FollowUp[]) => void;
 }) {
   const panelId = useId();
   // Answered before this page loaded: collapsed. Just graded: open, to read the feedback.
   const [expanded, setExpanded] = useState(false);
   const [answeringAgain, setAnsweringAgain] = useState(false);
-  const { grade } = followUp;
+  const { grade, grading } = followUp;
+  const running = grading?.status === "running";
+  // A grading seen ending with a grade: open it, and leave the answer box.
+  const [wasRunning, setWasRunning] = useState(running);
+  if (running !== wasRunning) {
+    setWasRunning(running);
+    if (!running && grade && !grading) {
+      setExpanded(true);
+      setAnsweringAgain(false);
+    }
+  }
+  // A failed new answer to a graded question stays in its answer box, with the reason, until cancelled.
+  const [closedFailure, setClosedFailure] = useState<string | null>(null);
+  const failed = grading?.status === "error" && closedFailure !== grading.startedAt;
 
-  if (!grade || answeringAgain) {
+  if (!grade || answeringAgain || running || failed) {
     return (
       <li className="px-4 py-4">
         <Question number={number}>{followUp.question}</Question>
@@ -113,12 +160,17 @@ function FollowUpItem({
           target={target}
           index={followUp.index}
           previous={grade ? followUp.answer : undefined}
-          onCancel={grade ? () => setAnsweringAgain(false) : undefined}
-          onGraded={(graded) => {
-            setExpanded(true);
-            setAnsweringAgain(false);
-            onGraded(graded);
-          }}
+          // A failure closed before is not shown again on answering again.
+          grading={running || failed ? grading : undefined}
+          onCancel={
+            grade
+              ? () => {
+                  setAnsweringAgain(false);
+                  if (grading?.status === "error") setClosedFailure(grading.startedAt);
+                }
+              : undefined
+          }
+          onUpdate={onUpdate}
         />
       </li>
     );
@@ -212,48 +264,66 @@ function AnswerPart({ title, children }: { title: string; children: ReactNode })
 }
 
 /**
- * The answer box. What is typed is kept in the tab's sessionStorage until graded, so a reload keeps it;
- * a failed grading keeps it too, with the server's reason. Answering a graded question again starts
- * from the previous answer and can be cancelled; the new grade replaces the old one.
+ * The answer box. What is typed is kept in the tab's sessionStorage until it is submitted; from then on
+ * the server keeps it with its grading, so a reload shows it being graded (read-only, nothing to submit)
+ * and a failed grading shows it again with the reason, to submit again. Answering a graded question
+ * again starts from the previous answer and can be cancelled; the new grade replaces the old one.
  */
 function AnswerForm({
   target: { slug, attemptId, sessionId },
   index,
   previous,
+  grading,
   onCancel,
-  onGraded,
+  onUpdate,
 }: {
   target: Target;
   index: number;
   previous?: string;
+  /** The answer's grading on the server: running, or failed (with the answer that was submitted). */
+  grading?: FollowUpGrading;
   onCancel?: () => void;
-  onGraded: (graded: FollowUp) => void;
+  onUpdate: (incoming: readonly FollowUp[]) => void;
 }) {
   const textareaId = useId();
   const draftKey = followUpDraftKey(slug, attemptId, sessionId, index);
   // The stored draft is read after hydration (the server has none); typing takes over from it.
   const stored = useSyncExternalStore(neverChanges, () => readFollowUpDraft(sessionStore(), draftKey), () => "");
   const [typed, setTyped] = useState<string | null>(null);
-  const answer = typed ?? (stored || previous || "");
-  const [gradingSince, setGradingSince] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const now = useNow(gradingSince !== null);
-  const grading = gradingSince !== null;
+  const running = grading?.status === "running";
+  const failed = grading?.status === "error" ? grading : undefined;
+  const answer = running ? grading.answer : (typed ?? (stored || failed?.answer || previous || ""));
+  // Sending the answer (until the server has recorded its grading), since this time.
+  const [submittingSince, setSubmittingSince] = useState<number | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const busy = running || submittingSince !== null;
+  const now = useNow(busy);
+  const since = running ? grading.startedAt : submittingSince !== null ? new Date(submittingSince).toISOString() : null;
+  const error = busy ? null : (submitError ?? (failed ? (failed.error ?? "No reason was recorded.") : null));
 
   async function submit(event?: { preventDefault(): void }) {
     event?.preventDefault();
     const text = answer.trim();
-    if (!text || grading) return;
-    setGradingSince(Date.now());
-    setError(null);
+    if (!text || busy) return;
+    setSubmittingSince(Date.now());
+    setSubmitError(null);
     try {
-      const graded = await answerFollowUpRequest(slug, attemptId, index, text);
+      const started = await answerFollowUpRequest(slug, attemptId, index, text);
+      // The server keeps the answer with its grading now.
       writeFollowUpDraft(sessionStore(), draftKey, "");
-      onGraded(graded);
+      setTyped(null);
+      onUpdate([started]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (err instanceof ApiError && err.status === 409) {
+        // Submitted meanwhile (another tab)? Show what the server has, and follow its grading.
+        const latest = await getFollowUpsRequest(slug, attemptId).catch(() => null);
+        if (latest) onUpdate(latest);
+        setSubmitError(submitConflictOutcome(latest, index, errorMessage(err)));
+      } else {
+        setSubmitError(errorMessage(err));
+      }
     } finally {
-      setGradingSince(null);
+      setSubmittingSince(null);
     }
   }
 
@@ -272,33 +342,35 @@ function AnswerForm({
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void submit(event);
         }}
-        readOnly={grading}
+        readOnly={busy}
         maxLength={ANSWER_MAX_LENGTH}
         rows={3}
         placeholder="Your answer"
         className="min-h-20 resize-y"
       />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Button type="submit" size="sm" disabled={grading || answer.trim() === ""}>
-          {grading && <LoaderCircleIcon className="animate-spin" />}
+        <Button type="submit" size="sm" disabled={busy || answer.trim() === ""}>
+          {busy && <LoaderCircleIcon className="animate-spin" />}
           {previous === undefined ? "Submit answer" : "Submit new answer"}
         </Button>
-        {onCancel && !grading && (
+        {onCancel && !busy && (
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => {
               writeFollowUpDraft(sessionStore(), draftKey, "");
+              setTyped(null);
+              setSubmitError(null);
               onCancel();
             }}
           >
             Cancel
           </Button>
         )}
-        {grading ? (
+        {busy ? (
           <span role="status" className="text-xs text-muted-foreground tabular-nums">
-            Grading your answer…{now !== null && ` ${formatElapsedSeconds(Math.max(0, Math.floor((now - gradingSince) / 1000)))}`}
+            Grading your answer…{now !== null && since !== null && ` ${formatElapsedSeconds(elapsedSeconds(since, now))}`}
           </span>
         ) : (
           <span className="text-xs text-muted-foreground">Ctrl/⌘ Enter to submit</span>
