@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
 import { questionHref } from "@/lib/routes";
-import { StatusMessage } from "../../../../status-message";
+import { StatusMessage } from "../../../../../status-message";
 
 /**
  * An attempt id that isn't saved (deleted, or never existed), for the workspace and the review.
