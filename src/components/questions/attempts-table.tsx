@@ -33,7 +33,7 @@ import { attemptHref, reviewHref } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 /** What the table needs from an attempt; map on the server so notes never reach the client. */
-export type AttemptRow = Pick<Attempt, "id" | "status" | "createdAt" | "elapsedSeconds" | "evaluation">;
+export type AttemptRow = Pick<Attempt, "id" | "status" | "createdAt" | "elapsedSeconds" | "evaluation" | "finishedEmpty">;
 
 interface NumberedAttempt {
   attempt: AttemptRow;
@@ -145,10 +145,21 @@ export function AttemptsTable({
                     {formatDuration(attempt.elapsedSeconds)}
                   </TableCell>
                   <TableCell>
-                    <span className="inline-flex items-center gap-1.5">
-                      <StatusIcon status={finished ? "solved" : "in-progress"} />
-                      {finished ? "Finished" : "In progress"}
-                    </span>
+                    {finished && attempt.finishedEmpty ? (
+                      // Doesn't make the question solved (see computeProgress).
+                      <span
+                        className="inline-flex items-center gap-1.5"
+                        title="Nothing drawn and no notes: doesn't count towards Solved"
+                      >
+                        <StatusIcon status="in-progress" />
+                        Finished <span className="text-muted-foreground">· empty</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5">
+                        <StatusIcon status={finished ? "solved" : "in-progress"} />
+                        {finished ? "Finished" : "In progress"}
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell className="truncate">
                     <EvaluationResult evaluation={attempt.evaluation} />

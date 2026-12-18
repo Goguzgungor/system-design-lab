@@ -17,6 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { computeProgress } from "@/lib/attempts/progress";
 import { listAttempts } from "@/lib/attempts/store";
 import { getAllQuestions, getQuestion, toSummary } from "@/lib/content/load";
+import { runContext } from "@/lib/evaluation/run-context";
+import { settledSummary } from "@/lib/evaluation/stale";
 import { categoryLabel } from "@/lib/labels";
 import { attemptHref } from "@/lib/routes";
 
@@ -35,7 +37,8 @@ async function loadQuestion(slug: string) {
 const loadAttempts = cache(async (slug: string) => {
   await connection();
   const attempts = await listAttempts(slug);
-  return { attempts, progress: computeProgress(attempts)[slug], now: Date.now() };
+  const ctx = runContext();
+  return { attempts, progress: computeProgress(attempts)[slug], now: ctx.now, ctx };
 });
 
 export async function generateMetadata({ params }: PageProps<"/questions/[slug]">): Promise<Metadata> {
@@ -215,15 +218,17 @@ async function ProgressProperties({ slug }: { slug: string }) {
 }
 
 async function Attempts({ slug, timeLimitMinutes }: { slug: string; timeLimitMinutes: number }) {
-  const { attempts, now } = await loadAttempts(slug);
-  // Only what the table shows goes to the client, not every attempt's notes.
+  const { attempts, now, ctx } = await loadAttempts(slug);
+  // Only what the table shows goes to the client, not every attempt's notes. A run that can no longer
+  // finish (it died with an earlier server) reads as failed, as on the review page.
   const rows = attempts.map(
-    ({ id, status, createdAt, elapsedSeconds, evaluation }): AttemptRow => ({
+    ({ id, status, createdAt, elapsedSeconds, evaluation, finishedEmpty }): AttemptRow => ({
       id,
       status,
       createdAt,
       elapsedSeconds,
-      ...(evaluation && { evaluation }),
+      ...(evaluation && { evaluation: settledSummary(evaluation, ctx) }),
+      ...(finishedEmpty && { finishedEmpty }),
     }),
   );
   return (

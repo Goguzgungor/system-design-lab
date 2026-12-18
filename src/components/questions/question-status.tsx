@@ -9,7 +9,7 @@ export const STATUS_FILL: Record<QuestionStatus, string> = {
   solved: "bg-emerald-500",
 };
 
-/** Dashed ring (not started), half-filled ring (in progress), filled check (solved). */
+/** Dashed ring (not started), half-filled ring (attempted), filled check (solved). */
 export function StatusIcon({ status, className }: { status: QuestionStatus; className?: string }) {
   const base = cn("size-3.5 shrink-0", className);
   if (status === "solved") {

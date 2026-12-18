@@ -10,7 +10,7 @@ import {
   getScene,
   setEvaluationSummary,
 } from "@/lib/attempts/store";
-import type { Attempt, EvaluationSummary } from "@/lib/attempts/types";
+import type { Attempt, EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
 import { extractGraph, graphToText, type ExtractedGraph } from "@/lib/canvas/extract";
 import { getQuestion } from "@/lib/content/load";
 import type { Question } from "@/lib/content/parse";
@@ -28,8 +28,9 @@ import {
   storedFollowUpsSchema,
 } from "./schema";
 import { computeScore } from "./score";
+import { runContext } from "./run-context";
+import { DEAD_RUN_ERROR, STALE_RUN_ERROR, failedRun, lastOutcome } from "./stale";
 import type { EvaluationResult, EvaluationState, FollowUp } from "./types";
-import { STALE_RUN_ERROR, isStaleRun } from "./stale";
 
 /** The request conflicts with the attempt's state (HTTP 409). */
 export class EvaluationConflictError extends Error {
@@ -60,7 +61,8 @@ export class FollowUpNotFoundError extends Error {
   }
 }
 
-// Jobs of this process, on globalThis so every route bundle and dev hot reload share them.
+// Jobs of this process, on globalThis so every route bundle and dev hot reload share them. The authority
+// on whether an evaluation runs: a "running" summary without a job here died with an earlier server.
 type RunnerState = { running: Set<string>; followUpQueue: Map<string, Promise<void>> };
 const g = globalThis as typeof globalThis & { __sdlEvaluationRunner?: RunnerState };
 const state = (g.__sdlEvaluationRunner ??= { running: new Set(), followUpQueue: new Map() });
@@ -69,11 +71,6 @@ const jobKey = (slug: string, id: string) => `${slug}/${id}`;
 const evaluationFile = (slug: string, id: string) => path.join(attemptDir(slug, id), "evaluation.json");
 const markdownFile = (slug: string, id: string) => path.join(attemptDir(slug, id), "evaluation.md");
 const followUpsFile = (slug: string, id: string) => path.join(attemptDir(slug, id), "followups.json");
-
-/** Running and not stale: a "running" summary older than 10 minutes belongs to a run that died. */
-function isRunning(summary: EvaluationSummary | undefined): boolean {
-  return summary?.status === "running" && !isStaleRun(summary, Date.now());
-}
 
 async function requireAttempt(slug: string, id: string): Promise<Attempt> {
   const attempt = await getAttempt(slug, id);
@@ -139,24 +136,37 @@ export async function startEvaluation(slug: string, id: string): Promise<Evaluat
   if (attempt.status !== "finished") throw new AttemptNotFinishedError();
   // Check and claim without an await in between, so concurrent starts (or a follow-up being graded,
   // which writes followups.json for the current session) cannot interleave with this run.
-  if (state.running.has(key) || isRunning(attempt.evaluation)) throw new EvaluationRunningError();
+  if (state.running.has(key)) throw new EvaluationRunningError();
   if (state.followUpQueue.has(key)) {
     throw new EvaluationConflictError("A follow-up answer is being graded; try again when it is done");
   }
   state.running.add(key);
 
-  const summary: EvaluationSummary = { status: "running", startedAt: new Date().toISOString() };
+  // The score so far stays visible (lists, progress) until this run succeeds.
+  const last = lastOutcome(attempt.evaluation);
+  const summary: EvaluationSummary = {
+    status: "running",
+    startedAt: new Date().toISOString(),
+    bootId: runContext().bootId,
+    ...(last && { last }),
+  };
   try {
     await setEvaluationSummary(slug, id, summary);
   } catch (err) {
     state.running.delete(key);
     throw err;
   }
-  void runEvaluation(slug, id, question, summary.startedAt).finally(() => state.running.delete(key));
+  void runEvaluation(slug, id, question, summary.startedAt, last).finally(() => state.running.delete(key));
   return summary;
 }
 
-async function runEvaluation(slug: string, id: string, question: Question, startedAt: string): Promise<void> {
+async function runEvaluation(
+  slug: string,
+  id: string,
+  question: Question,
+  startedAt: string,
+  last: EvaluationOutcome | undefined,
+): Promise<void> {
   try {
     const attempt = await requireAttempt(slug, id);
     const elements = (await getScene(slug, id))?.elements ?? [];
@@ -205,8 +215,15 @@ async function runEvaluation(slug: string, id: string, question: Question, start
     });
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    await setEvaluationSummary(slug, id, { status: "error", startedAt, finishedAt: new Date().toISOString(), error }).catch(
-      (e: unknown) => console.error(`evaluation: could not record the failure of ${slug}/${id}:`, e),
+    const failed: EvaluationSummary = {
+      status: "error",
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      error,
+      ...(last && { last }),
+    };
+    await setEvaluationSummary(slug, id, failed).catch((e: unknown) =>
+      console.error(`evaluation: could not record the failure of ${slug}/${id}:`, e),
     );
   }
 }
@@ -215,12 +232,15 @@ export async function getEvaluation(slug: string, id: string): Promise<Evaluatio
   return readValidated<EvaluationResult>(evaluationFile(slug, id), storedEvaluationSchema);
 }
 
-/** The attempt's evaluation summary (a stale "running" one reads as an error) and the latest result, if any. */
+/**
+ * The attempt's evaluation summary and the latest result, if any. A "running" summary without a job in
+ * this process reads as failed: its run died with an earlier server (or could not record its end).
+ */
 export async function getEvaluationState(slug: string, id: string): Promise<EvaluationState> {
   const attempt = await requireAttempt(slug, id);
   let summary = attempt.evaluation ?? null;
-  if (summary?.status === "running" && !isRunning(summary) && !state.running.has(jobKey(slug, id))) {
-    summary = { ...summary, status: "error", error: STALE_RUN_ERROR };
+  if (summary?.status === "running" && !state.running.has(jobKey(slug, id))) {
+    summary = failedRun(summary, summary.bootId === runContext().bootId ? STALE_RUN_ERROR : DEAD_RUN_ERROR);
   }
   const result = await getEvaluation(slug, id);
   return result ? { summary, result } : { summary };
@@ -260,8 +280,8 @@ export async function answerFollowUp(slug: string, id: string, index: number, an
   const key = jobKey(slug, id);
   // Queued synchronously, so `startEvaluation` sees the grading from this call on.
   return queued(key, async () => {
-    const attempt = await requireAttempt(slug, id);
-    if (state.running.has(key) || isRunning(attempt.evaluation)) throw new EvaluationRunningError();
+    await requireAttempt(slug, id);
+    if (state.running.has(key)) throw new EvaluationRunningError();
     const evaluation = await getEvaluation(slug, id);
     if (!evaluation) throw new NoEvaluationError();
     const current = (await getFollowUps(slug, id)).find((f) => f.index === index);

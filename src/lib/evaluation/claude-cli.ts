@@ -42,7 +42,8 @@ export interface RunClaudeResult {
 export const resolveBin = (bin?: string) => bin ?? process.env.CLAUDE_BIN ?? "claude";
 const snippet = (s: string) => s.trim().slice(0, SNIPPET_CHARS);
 
-function defaultTimeoutMs(): number {
+/** How long one CLI run may take: `CLAUDE_TIMEOUT_MS` from the environment, else 5 minutes. */
+export function claudeTimeoutMs(): number {
   const fromEnv = Number(process.env.CLAUDE_TIMEOUT_MS);
   return Number.isInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_TIMEOUT_MS;
 }
@@ -215,7 +216,7 @@ export function buildClaudeArgs(opts: RunClaudeOptions): string[] {
  * resumed turns, so the persona and feedback language always apply). Any failure is a `ClaudeCliError`.
  */
 export async function runClaude(opts: RunClaudeOptions): Promise<RunClaudeResult> {
-  const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs();
+  const timeoutMs = opts.timeoutMs ?? claudeTimeoutMs();
   const started = Date.now();
   const exit = await exec(resolveBin(opts.bin), buildClaudeArgs(opts), { input: opts.prompt, cwd: opts.cwd, timeoutMs });
   if (exit.aborted === "timeout") throw new ClaudeCliError(`timed out after ${describeDuration(timeoutMs)}`);

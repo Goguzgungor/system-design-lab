@@ -29,10 +29,10 @@ describe("computeProgress", () => {
       attempt("one", {
         status: "finished",
         updatedAt: "2026-12-18T09:00:00.000Z",
-        evaluation: { status: "done", startedAt: "t", score: 74 },
+        evaluation: { status: "done", startedAt: "t", score: 74, verdict: "hire" },
       }),
       attempt("one", { updatedAt: "2026-12-18T12:00:00.000Z" }),
-      attempt("one", { status: "finished", evaluation: { status: "done", startedAt: "t", score: 61 } }),
+      attempt("one", { status: "finished", evaluation: { status: "done", startedAt: "t", score: 61, verdict: "no-hire" } }),
       attempt("two", { updatedAt: "2026-12-18T08:00:00.000Z" }),
       attempt("two", { updatedAt: "2026-12-18T07:00:00.000Z" }),
     ]);
@@ -51,6 +51,29 @@ describe("computeProgress", () => {
       openAttempts: 2,
       lastActivity: "2026-12-18T08:00:00.000Z",
     });
+  });
+
+  it("keeps the best score of a re-run that is running or failed (its last successful outcome)", () => {
+    const last = { score: 72, verdict: "hire" as const, model: "opus", finishedAt: "2026-12-18T09:00:00.000Z" };
+    const p = computeProgress([
+      attempt("one", { status: "finished", evaluation: { status: "error", startedAt: "t", error: "timed out", last } }),
+      attempt("one", { status: "finished", evaluation: { status: "done", startedAt: "t", score: 61, verdict: "no-hire" } }),
+      attempt("two", { status: "finished", evaluation: { status: "running", startedAt: "t", last } }),
+      attempt("three", { status: "finished", evaluation: { status: "error", startedAt: "t", error: "timed out" } }),
+    ]);
+    expect(p.one.bestScore).toBe(72);
+    expect(p.two.bestScore).toBe(72);
+    expect(p.three.bestScore).toBeUndefined();
+  });
+
+  it("counts a question solved only with a finished attempt that isn't empty; an empty one is attempted", () => {
+    const p = computeProgress([
+      attempt("empty", { status: "finished", finishedEmpty: true }),
+      attempt("both", { status: "finished", finishedEmpty: true }),
+      attempt("both", { status: "finished", finishedEmpty: false }),
+    ]);
+    expect(p.empty).toMatchObject({ status: "in-progress", attempts: 1, openAttempts: 0 });
+    expect(p.both.status).toBe("solved");
   });
 
   it("counts no open attempts once every attempt is finished", () => {

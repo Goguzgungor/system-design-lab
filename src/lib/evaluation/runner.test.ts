@@ -11,7 +11,7 @@ import {
   setEvaluationSummary,
   updateAttempt,
 } from "@/lib/attempts/store";
-import type { Attempt, EvaluationSummary } from "@/lib/attempts/types";
+import type { Attempt, EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
 import { saveSettings } from "@/lib/settings";
 import {
   AttemptNotFinishedError,
@@ -25,6 +25,8 @@ import {
   getFollowUps,
   startEvaluation,
 } from "./runner";
+import { runContext } from "./run-context";
+import { DEAD_RUN_ERROR } from "./stale";
 import type { EvaluationResult, FollowUp } from "./types";
 
 const SLUG = "url-shortener";
@@ -252,13 +254,53 @@ describe("startEvaluation", () => {
     expect(await calls()).toHaveLength(1);
   });
 
-  it("treats a running summary older than 10 minutes as stale", async () => {
-    const a = await finishedAttempt();
-    const startedAt = new Date(Date.now() - 11 * 60_000).toISOString();
-    await setEvaluationSummary(SLUG, a.id, { status: "running", startedAt });
-    expect((await getEvaluationState(SLUG, a.id)).summary).toMatchObject({ status: "error", startedAt });
+  it("treats a running summary without a job in this process as dead at once (the server restarted)", async () => {
+    const a = await evaluatedAttempt();
+    const previous = await getAttempt(SLUG, a.id);
+    const startedAt = new Date().toISOString();
+    const last: EvaluationOutcome = { score: 46, verdict: "hire", model: "opus", finishedAt: previous!.evaluation!.finishedAt! };
+    await setEvaluationSummary(SLUG, a.id, { status: "running", startedAt, bootId: "an-earlier-server", last });
+
+    expect((await getEvaluationState(SLUG, a.id)).summary).toEqual({
+      status: "error",
+      startedAt,
+      bootId: "an-earlier-server",
+      last,
+      error: DEAD_RUN_ERROR,
+    });
+    // Follow-ups of the last result can be answered, and the evaluation can run again.
+    expect((await answerFollowUp(SLUG, a.id, 0, "An answer.")).grade).toBeDefined();
     await startEvaluation(SLUG, a.id);
     expect((await settled(a.id)).status).toBe("done");
+  });
+
+  it("stamps this server process on a running summary", async () => {
+    process.env.FAKE_CLAUDE_DELAY_MS = "200";
+    const a = await finishedAttempt();
+    const started = await startEvaluation(SLUG, a.id);
+    expect(started.bootId).toBe(runContext().bootId);
+    expect((await getEvaluationState(SLUG, a.id)).summary).toMatchObject({ status: "running", bootId: started.bootId });
+    await settled(a.id);
+  });
+
+  it("keeps the last successful outcome on a re-run while it runs and after it fails", async () => {
+    const a = await evaluatedAttempt();
+    const first = (await getAttempt(SLUG, a.id))!.evaluation!;
+    const last = { score: first.score, verdict: first.verdict, model: first.model, finishedAt: first.finishedAt };
+
+    process.env.CLAUDE_BIN = path.join(fixtures, "fake-claude-bad.mjs");
+    expect(await startEvaluation(SLUG, a.id)).toMatchObject({ status: "running", last });
+    const failed = await settled(a.id);
+    expect(failed).toMatchObject({ status: "error", last });
+
+    // A second failure still carries the same outcome; a success replaces it.
+    await startEvaluation(SLUG, a.id);
+    expect(await settled(a.id)).toMatchObject({ status: "error", last });
+    process.env.CLAUDE_BIN = path.join(fixtures, "fake-claude-ok.mjs");
+    await startEvaluation(SLUG, a.id);
+    const done = await settled(a.id);
+    expect(done.status).toBe("done");
+    expect(done.last).toBeUndefined();
   });
 
   it("only evaluates finished attempts", async () => {

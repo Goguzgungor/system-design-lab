@@ -1,7 +1,8 @@
 import { computeProgress } from "@/lib/attempts/progress";
-import type { Attempt } from "@/lib/attempts/types";
+import type { Attempt, EvaluationOutcome } from "@/lib/attempts/types";
 import { DIFFICULTIES, QUESTION_CATEGORIES, type Difficulty, type QuestionCategory } from "@/lib/content/constants";
 import type { QuestionSummary } from "@/lib/content/load";
+import { lastOutcome } from "@/lib/evaluation/stale";
 import type { QuestionStatus } from "@/lib/labels";
 
 export interface QuestionStatusItem {
@@ -24,6 +25,11 @@ export interface AttemptWithQuestion {
   question: QuestionSummary;
 }
 
+/** An attempt with its latest successful evaluation (see `lastOutcome`). */
+export interface EvaluatedAttempt extends AttemptWithQuestion {
+  outcome: EvaluationOutcome;
+}
+
 export interface DashboardStats {
   total: number;
   solved: number;
@@ -31,7 +37,10 @@ export interface DashboardStats {
   openQuestions: number;
   attempts: number;
   finishedAttempts: number;
-  /** Mean evaluation score over finished evaluations; null when there are none. */
+  /**
+   * Mean score over each attempt's latest successful evaluation (a re-run that is running or failed
+   * keeps the earlier score); null when there are none.
+   */
   averageScore: number | null;
   evaluated: number;
   byDifficulty: ProgressGroup<Difficulty>[];
@@ -42,8 +51,8 @@ export interface DashboardStats {
   openAttempts: number;
   /** First question in catalog order that has never been attempted. */
   upNext: QuestionSummary | null;
-  /** Latest five finished evaluations, newest first. */
-  recentEvaluations: AttemptWithQuestion[];
+  /** Latest five successful evaluations, newest first. */
+  recentEvaluations: EvaluatedAttempt[];
 }
 
 const RECENT_EVALUATIONS = 5;
@@ -86,11 +95,12 @@ export function computeDashboardStats(questions: QuestionSummary[], allAttempts:
   });
   const withQuestion = (attempt: Attempt): AttemptWithQuestion => ({ attempt, question: bySlug.get(attempt.slug)! });
 
-  const evaluated = attempts.filter(
-    (a) => a.evaluation?.status === "done" && typeof a.evaluation.score === "number",
-  );
-  const scores = evaluated.map((a) => a.evaluation!.score!);
-  const evaluatedAt = (a: Attempt) => a.evaluation?.finishedAt ?? a.finishedAt ?? a.updatedAt;
+  // Each attempt's latest successful evaluation, also while a re-run runs or after it failed.
+  const evaluated = attempts.flatMap((attempt): EvaluatedAttempt[] => {
+    const outcome = lastOutcome(attempt.evaluation);
+    return outcome ? [{ ...withQuestion(attempt), outcome }] : [];
+  });
+  const scores = evaluated.map((e) => e.outcome.score);
 
   const open = attempts
     .filter((a) => a.status === "in-progress")
@@ -110,8 +120,7 @@ export function computeDashboardStats(questions: QuestionSummary[], allAttempts:
     openAttempts: open.length,
     upNext: questions.find((q) => statusOf(q.slug) === "not-started") ?? null,
     recentEvaluations: evaluated
-      .sort((a, b) => evaluatedAt(b).localeCompare(evaluatedAt(a)))
-      .slice(0, RECENT_EVALUATIONS)
-      .map(withQuestion),
+      .sort((a, b) => b.outcome.finishedAt.localeCompare(a.outcome.finishedAt))
+      .slice(0, RECENT_EVALUATIONS),
   };
 }

@@ -33,7 +33,8 @@ describe("labels", () => {
   it("labels difficulties, statuses and verdicts in sentence case", () => {
     expect(difficultyLabel("medium")).toBe("Medium");
     expect(statusLabel("not-started")).toBe("Not started");
-    expect(statusLabel("in-progress")).toBe("In progress");
+    // Attempts, but no finished attempt with something in it (an empty finished attempt counts here too).
+    expect(statusLabel("in-progress")).toBe("Attempted");
     expect(statusLabel("solved")).toBe("Solved");
     expect(verdictLabel("strong-no-hire")).toBe("Strong no hire");
     expect(verdictLabel("hire")).toBe("Hire");
@@ -41,14 +42,16 @@ describe("labels", () => {
 
   it("labels the status filter, including the open-attempt option", () => {
     expect(statusFilterLabel("solved")).toBe("Solved");
+    expect(statusFilterLabel("in-progress")).toBe("Attempted");
     expect(statusFilterLabel("open")).toBe("Has open attempt");
   });
 
-  it("notes open attempts only where the status alone doesn't say so", () => {
+  it("notes a question's open attempts beside its status", () => {
     expect(openAttemptsNote("solved", 1)).toBe("1 open");
     expect(openAttemptsNote("solved", 0)).toBeNull();
-    expect(openAttemptsNote("in-progress", 1)).toBeNull();
-    expect(openAttemptsNote("in-progress", 2)).toBe("2 open");
+    // "Attempted" doesn't say whether an attempt is still open (it may be an empty finished one).
+    expect(openAttemptsNote("in-progress", 1)).toBe("1 open");
+    expect(openAttemptsNote("in-progress", 0)).toBeNull();
     expect(openAttemptsNote("not-started", 0)).toBeNull();
   });
 

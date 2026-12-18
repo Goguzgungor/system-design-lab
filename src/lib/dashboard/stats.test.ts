@@ -137,6 +137,39 @@ describe("computeDashboardStats", () => {
     expect(s.finishedAttempts).toBe(4);
   });
 
+  it("keeps a re-run's previous score while it runs and after it failed", () => {
+    const first = done(72, "2026-12-18T09:00:00.000Z", { model: "opus" });
+    const last = { score: 72, verdict: "hire" as const, model: "opus", finishedAt: "2026-12-18T09:00:00.000Z" };
+    const failedRerun = attempt("url-shortener", {
+      status: "finished",
+      evaluation: { status: "error", startedAt: "2026-12-18T12:00:00.000Z", error: "timed out after 5 minutes", last },
+    });
+    const runningRerun = attempt("pastebin", {
+      status: "finished",
+      evaluation: { status: "running", startedAt: "2026-12-18T13:00:00.000Z", last: { ...last, score: 60 } },
+    });
+    const before = computeDashboardStats(questions, [attempt("url-shortener", { status: "finished", evaluation: first })]);
+    const after = computeDashboardStats(questions, [failedRerun, runningRerun]);
+
+    expect(before).toMatchObject({ averageScore: 72, evaluated: 1 });
+    expect(after).toMatchObject({ averageScore: 66, evaluated: 2 });
+    expect(after.recentEvaluations.map((r) => [r.question.slug, r.outcome.score])).toEqual([
+      ["url-shortener", 72],
+      ["pastebin", 60],
+    ]);
+  });
+
+  it("does not count a question as solved by an empty finished attempt", () => {
+    const s = computeDashboardStats(questions, [finished("url-shortener", { finishedEmpty: true }), finished("pastebin")]);
+    expect(s.solved).toBe(1);
+    expect(s.byDifficulty[0].questions.map((q) => [q.slug, q.status])).toEqual([
+      ["url-shortener", "in-progress"],
+      ["pastebin", "solved"],
+    ]);
+    // Attempted, so it isn't the next question to try either.
+    expect(s.upNext?.slug).toBe("chat-system");
+  });
+
   it("continues the most recently updated in-progress attempt", () => {
     const older = attempt("chat-system", { updatedAt: "2026-12-18T08:00:00.000Z" });
     const newer = attempt("payment-system", { updatedAt: "2026-12-18T12:00:00.000Z" });
