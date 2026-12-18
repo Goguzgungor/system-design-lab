@@ -3,8 +3,10 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { QuestionTable, QuestionTableSkeleton } from "@/components/questions/question-table";
 import { RefreshOnReturn } from "@/components/refresh-on-return";
-import { getProgress } from "@/lib/attempts/store";
+import { computeProgress } from "@/lib/attempts/progress";
+import { listAttempts } from "@/lib/attempts/store";
 import { getAllQuestions, toSummary } from "@/lib/content/load";
+import { computeQuality } from "@/lib/dashboard/quality";
 import { sortCatalog, toQuestionRows } from "@/lib/questions/filters";
 
 export const metadata: Metadata = { title: "Questions" };
@@ -28,16 +30,20 @@ export default function QuestionsPage() {
 /** Per request: statuses change while the app runs. `now` anchors the relative dates. */
 async function loadRows() {
   await connection();
-  const [questions, progress] = await Promise.all([getAllQuestions(), getProgress()]);
-  return { now: Date.now(), rows: toQuestionRows(sortCatalog(questions.map(toSummary)), progress) };
+  const [questions, attempts] = await Promise.all([getAllQuestions(), listAttempts()]);
+  return {
+    now: Date.now(),
+    rows: toQuestionRows(sortCatalog(questions.map(toSummary)), computeProgress(attempts)),
+    quality: computeQuality(attempts),
+  };
 }
 
 async function Questions() {
-  const { now, rows } = await loadRows();
+  const { now, rows, quality } = await loadRows();
   return (
     <>
       <RefreshOnReturn />
-      <QuestionTable rows={rows} now={now} />
+      <QuestionTable rows={rows} quality={quality} now={now} />
     </>
   );
 }

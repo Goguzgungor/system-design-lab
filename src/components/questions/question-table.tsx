@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DIFFICULTIES, QUESTION_CATEGORIES, type QuestionCategory } from "@/lib/content/constants";
+import type { QuestionQuality } from "@/lib/dashboard/quality";
 import { categoryLabel, difficultyLabel, statusFilterLabel, statusLabel } from "@/lib/labels";
 import {
   EMPTY_FILTERS,
@@ -45,7 +46,18 @@ function isTypingTarget(el: EventTarget | null): boolean {
  * back/forward without adding history entries). Keyboard: `/` focuses search, ↓ moves into the rows,
  * ↑ ↓ (or j k) move between rows, Enter opens one.
  */
-export function QuestionTable({ rows, now, className }: { rows: QuestionRow[]; now: number; className?: string }) {
+export function QuestionTable({
+  rows,
+  quality = {},
+  now,
+  className,
+}: {
+  rows: QuestionRow[];
+  /** Best evaluation per question (see `computeQuality`); questions without one are absent. */
+  quality?: Record<string, QuestionQuality>;
+  now: number;
+  className?: string;
+}) {
   const searchParams = useSearchParams();
   const urlFilters = useMemo(() => parseFilters(searchParams), [searchParams]);
 
@@ -264,7 +276,7 @@ export function QuestionTable({ rows, now, className }: { rows: QuestionRow[]; n
               />
               <SortableHead label="Difficulty" sortKey="difficulty" sort={filters.sort} onSort={onSort} className="w-28" />
               <SortableHead label="Time" sortKey="time" sort={filters.sort} onSort={onSort} className="w-20" />
-              <SortableHead label="Status" sortKey="status" sort={filters.sort} onSort={onSort} className="w-40" />
+              <SortableHead label="Status" sortKey="status" sort={filters.sort} onSort={onSort} className="w-44" />
               <SortableHead
                 label="Activity"
                 sortKey="activity"
@@ -306,7 +318,7 @@ export function QuestionTable({ rows, now, className }: { rows: QuestionRow[]; n
                   {row.timeLimitMinutes} min
                 </TableCell>
                 <TableCell>
-                  <QuestionStatusLabel status={row.status} bestScore={row.bestScore} openAttempts={row.openAttempts} />
+                  <QuestionStatusLabel status={row.status} quality={quality[row.slug]} openAttempts={row.openAttempts} />
                 </TableCell>
                 <TableCell className="hidden pr-4 text-[13px] text-muted-foreground xl:table-cell">
                   {row.lastActivity ? <RelativeTime iso={row.lastActivity} now={now} /> : <span aria-label="None">—</span>}

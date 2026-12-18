@@ -93,7 +93,7 @@ describe("computeDashboardStats", () => {
     expect(s.openQuestions).toBe(2);
     expect(s.openAttempts).toBe(3);
     expect(s.continueAttempt?.attempt.id).toBe(reopened.id);
-    expect(s.byDifficulty[0].questions[0]).toEqual({
+    expect(s.byDifficulty[0].questions[0]).toMatchObject({
       slug: "url-shortener",
       title: "Design url-shortener",
       status: "solved",
@@ -206,6 +206,20 @@ describe("computeDashboardStats", () => {
       averageScore: null,
       continueAttempt: null,
       recentEvaluations: [],
+    });
+  });
+
+  it("carries each question's best evaluation, and keeps Solved meaning a finished attempt", () => {
+    const slug = questions[0].slug;
+    const attempts = [
+      attempt(slug, { status: "finished", notes: { requirements: "x", estimation: "", api: "", dataModel: "", deepDives: "" }, evaluation: done(52, "2026-12-11T10:00:00.000Z", { verdict: "no-hire" }) }),
+    ];
+    const s = computeDashboardStats(questions, attempts);
+    expect(s.quality[slug]).toEqual({ bestScore: 52, bestVerdict: "no-hire" });
+    expect(s.solved).toBe(1);
+    expect(s.byDifficulty.flatMap((g) => g.questions).find((q) => q.slug === slug)).toMatchObject({
+      status: "solved",
+      quality: { bestScore: 52, bestVerdict: "no-hire" },
     });
   });
 });

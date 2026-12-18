@@ -1,11 +1,19 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { DifficultyGlyph } from "@/components/questions/difficulty-badge";
-import { STATUS_FILL } from "@/components/questions/question-status";
+import { REVISIT_FILL, STATUS_FILL } from "@/components/questions/question-status";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Difficulty, QuestionCategory } from "@/lib/content/constants";
+import { needsRevisit } from "@/lib/dashboard/quality";
 import type { ProgressGroup, QuestionStatusItem } from "@/lib/dashboard/stats";
-import { categoryLabel, difficultyLabel, openAttemptsNote, statusLabel, type QuestionStatus } from "@/lib/labels";
+import {
+  categoryLabel,
+  difficultyLabel,
+  openAttemptsNote,
+  statusLabel,
+  verdictLabel,
+  type QuestionStatus,
+} from "@/lib/labels";
 import { questionHref } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
@@ -84,28 +92,39 @@ function SolvedCount({ group }: { group: ProgressGroup<string> }) {
 function Squares({ questions }: { questions: QuestionStatusItem[] }) {
   return (
     <div className="flex flex-wrap gap-[3px]" aria-hidden>
-      {questions.map((q) => (
-        <Tooltip key={q.slug}>
-          <TooltipTrigger
-            render={
-              <Link
-                href={questionHref(q.slug)}
-                tabIndex={-1}
-                className={cn(
-                  "block size-2.5 rounded-[2px] transition-transform hover:scale-125 motion-reduce:transition-none",
-                  STATUS_FILL[q.status],
-                )}
-              />
-            }
-          />
-          <TooltipContent side="top" className="flex-col items-start gap-0.5">
-            <span className="font-medium">{q.title}</span>
-            <span className="opacity-70">
-              {[statusLabel(q.status), openAttemptsNote(q.status, q.openAttempts)].filter(Boolean).join(" · ")}
-            </span>
-          </TooltipContent>
-        </Tooltip>
-      ))}
+      {questions.map((q) => {
+        const revisit = q.status === "solved" && needsRevisit(q.quality);
+        return (
+          <Tooltip key={q.slug}>
+            <TooltipTrigger
+              render={
+                <Link
+                  href={questionHref(q.slug)}
+                  tabIndex={-1}
+                  className={cn(
+                    "block size-2.5 rounded-[2px] transition-transform hover:scale-125 motion-reduce:transition-none",
+                    revisit ? REVISIT_FILL : STATUS_FILL[q.status],
+                  )}
+                />
+              }
+            />
+            <TooltipContent side="top" className="flex-col items-start gap-0.5">
+              <span className="font-medium">{q.title}</span>
+              <span className="opacity-70">
+                {[
+                  statusLabel(q.status),
+                  q.quality &&
+                    `${q.quality.bestVerdict ? verdictLabel(q.quality.bestVerdict) + " " : ""}${Math.round(q.quality.bestScore)}`,
+                  revisit && "Revisit",
+                  openAttemptsNote(q.status, q.openAttempts),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </TooltipContent>
+          </Tooltip>
+        );
+      })}
     </div>
   );
 }
@@ -121,6 +140,10 @@ function Legend() {
           {statusLabel(s)}
         </li>
       ))}
+      <li className="inline-flex items-center gap-1.5" title="Solved, best evaluation below Hire or under 60">
+        <span className={cn("size-2.5 rounded-[2px]", REVISIT_FILL)} aria-hidden />
+        Revisit
+      </li>
     </ul>
   );
 }

@@ -2,6 +2,7 @@ import { computeProgress } from "@/lib/attempts/progress";
 import type { Attempt, EvaluationOutcome } from "@/lib/attempts/types";
 import { DIFFICULTIES, QUESTION_CATEGORIES, type Difficulty, type QuestionCategory } from "@/lib/content/constants";
 import type { QuestionSummary } from "@/lib/content/load";
+import { computeQuality, type QuestionQuality } from "@/lib/dashboard/quality";
 import { lastOutcome } from "@/lib/evaluation/stale";
 import type { QuestionStatus } from "@/lib/labels";
 
@@ -10,6 +11,8 @@ export interface QuestionStatusItem {
   title: string;
   status: QuestionStatus;
   openAttempts: number;
+  /** Best evaluation; absent without one. */
+  quality?: QuestionQuality;
 }
 
 export interface ProgressGroup<K extends string> {
@@ -51,6 +54,8 @@ export interface DashboardStats {
   openAttempts: number;
   /** First question in catalog order that has never been attempted. */
   upNext: QuestionSummary | null;
+  /** Best evaluation of every question that has one. */
+  quality: Record<string, QuestionQuality>;
   /** Latest five successful evaluations, newest first. */
   recentEvaluations: EvaluatedAttempt[];
 }
@@ -85,6 +90,7 @@ export function computeDashboardStats(questions: QuestionSummary[], allAttempts:
   const bySlug = new Map(questions.map((q) => [q.slug, q]));
   const attempts = allAttempts.filter((a) => bySlug.has(a.slug));
   const progress = computeProgress(attempts);
+  const quality = computeQuality(attempts);
   const statusOf = (slug: string): QuestionStatus => progress[slug]?.status ?? "not-started";
   const openOf = (slug: string): number => progress[slug]?.openAttempts ?? 0;
   const itemOf = (q: QuestionSummary): QuestionStatusItem => ({
@@ -92,6 +98,7 @@ export function computeDashboardStats(questions: QuestionSummary[], allAttempts:
     title: q.title,
     status: statusOf(q.slug),
     openAttempts: openOf(q.slug),
+    ...(quality[q.slug] && { quality: quality[q.slug] }),
   });
   const withQuestion = (attempt: Attempt): AttemptWithQuestion => ({ attempt, question: bySlug.get(attempt.slug)! });
 
@@ -119,6 +126,7 @@ export function computeDashboardStats(questions: QuestionSummary[], allAttempts:
     continueAttempt: open[0] ? withQuestion(open[0]) : null,
     openAttempts: open.length,
     upNext: questions.find((q) => statusOf(q.slug) === "not-started") ?? null,
+    quality,
     recentEvaluations: evaluated
       .sort((a, b) => b.outcome.finishedAt.localeCompare(a.outcome.finishedAt))
       .slice(0, RECENT_EVALUATIONS),
