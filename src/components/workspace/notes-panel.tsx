@@ -21,7 +21,7 @@ function warnIfPasteIsCut(event: ClipboardEvent<HTMLTextAreaElement>, section: N
 
 /**
  * Tab names short enough for the five tabs to fit on one line, from the panel's default width down to
- * its minimum; the full label names the text area (and shows on hover).
+ * its minimum. The full label is each tab's accessible name, names the text area and shows on hover.
  */
 const TAB_LABELS: Record<NoteSection, string> = {
   requirements: "Reqs",
@@ -96,6 +96,7 @@ export function NotesPanel({
             <TabsTrigger
               key={section}
               value={section}
+              aria-label={NOTE_LABELS[section]}
               title={NOTE_LABELS[section]}
               className="h-7 flex-auto px-1 text-[12px] @max-[18.5rem]/notes:px-0.5 @max-[18.5rem]/notes:text-[11px]"
             >
