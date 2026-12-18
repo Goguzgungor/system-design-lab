@@ -2,7 +2,7 @@ import type { Question } from "@/lib/content/parse";
 import { formatDateTime } from "@/lib/format";
 import { verdictLabel } from "@/lib/labels";
 import { shownEvidence, type ShownEvidence } from "./evidence";
-import { DIMENSIONS, type EvaluationResult, type KeyPointStatus } from "./types";
+import { DIMENSIONS, type EvaluationResult, type KeyPointStatus, type Shortcoming } from "./types";
 
 const STATUS_LABEL: Record<KeyPointStatus, string> = { covered: "Covered", partial: "Partial", missing: "Missing" };
 
@@ -26,6 +26,9 @@ function gapEvidenceLine(shown: ShownEvidence): string {
   return `\n  - ${shown.kind === "quote" ? `You wrote: “${shown.text}”` : `${PARAPHRASE} ${shown.text}`}`;
 }
 
+/** A backed shortcoming and what backs it. */
+const shortcomingText = (s: Shortcoming) => `${s.what} (${s.basisLabel ?? s.basis})`;
+
 /** The evaluation as a standalone Markdown document, saved as `evaluation.md` next to the attempt. */
 export function renderEvaluationMarkdown(r: EvaluationResult, question: Question): string {
   const lines: string[] = [
@@ -38,12 +41,21 @@ export function renderEvaluationMarkdown(r: EvaluationResult, question: Question
     "",
     "## Dimensions",
     "",
-    "| Dimension | Score | Justification |",
-    "| --- | --- | --- |",
   ];
+  // Evaluations saved before shortcomings were asked for have none: no column for them then.
+  const withShortcomings = r.dimensions.some((d) => d.shortcomings !== undefined);
+  lines.push(
+    withShortcomings ? "| Dimension | Score | Justification | Shortcomings |" : "| Dimension | Score | Justification |",
+    withShortcomings ? "| --- | --- | --- | --- |" : "| --- | --- | --- |",
+  );
   for (const d of DIMENSIONS) {
     const scored = r.dimensions.find((x) => x.id === d.id);
-    lines.push(`| ${d.label} | ${scored ? `${scored.score}/4` : "–"} | ${cell(scored?.justification ?? "")} |`);
+    const shortcomings = withShortcomings
+      ? ` ${scored?.shortcomings?.length ? cell(scored.shortcomings.map(shortcomingText).join("; ")) : "–"} |`
+      : "";
+    lines.push(
+      `| ${d.label} | ${scored ? `${scored.score}/4` : "–"} | ${cell(scored?.justification ?? "")} |${shortcomings}`,
+    );
   }
 
   // Evaluations saved before evidence was asked for have none: no column for it then.

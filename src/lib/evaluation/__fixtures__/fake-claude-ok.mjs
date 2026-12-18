@@ -42,8 +42,18 @@ function evaluation() {
   return {
     summary: "A reasonable design with gaps in reliability.",
     verdict: "hire",
+    // The first dimension's shortcomings rest on a key point id, a gap title (in other case) and, last,
+    // on nothing the evaluation has (a beyond-the-bar title).
     dimensions: schema.properties.dimensions.items.properties.id.enum.map((id, i) => ({
       id,
+      shortcomings:
+        i === 0
+          ? [
+              { what: "No read replicas", basis: keyPointIds[1] },
+              { what: "Single database", basis: "no replication" },
+              { what: "No shard sizing", basis: "Shard sizing" },
+            ]
+          : [],
       score: (i % 4) + 1,
       justification: `Justification for ${id}.`,
     })),
@@ -57,6 +67,7 @@ function evaluation() {
     strengths: ["Clear separation of the read and write paths."],
     gaps: [
       {
+        keyPoint: keyPointIds[1],
         title: "No replication",
         evidence: "shorten urls and redirect",
         detail: "The database is a single point of failure.",

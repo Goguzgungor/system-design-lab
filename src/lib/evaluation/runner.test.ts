@@ -126,8 +126,17 @@ describe("startEvaluation", () => {
       ["Notes on point-5", false],
       ["", undefined],
     ]);
-    expect(result.gaps[0]).toMatchObject({ evidence: "shorten urls and redirect", verbatim: true });
+    expect(result.gaps[0]).toMatchObject({ keyPoint: "point-2", evidence: "shorten urls and redirect", verbatim: true });
     expect(result.beyondTheBar).toEqual([{ title: "Shard sizing", detail: "Reference-only arithmetic." }]);
+    // The fake backs two of the first dimension's shortcomings (a key point id, a gap title) and not the
+    // third (a beyond-the-bar title): that one is dropped and recorded.
+    expect(result.dimensions[0].shortcomings).toEqual([
+      { what: "No read replicas", basis: "point-2", basisLabel: "Key point: Point 2" },
+      { what: "Single database", basis: "No replication", basisLabel: "Gap: No replication" },
+    ]);
+    expect(result.unbackedShortcomings).toEqual([
+      { dimension: "requirements", what: "No shard sizing", basis: "Shard sizing" },
+    ]);
     expect(await getEvaluation(SLUG, a.id)).toEqual(result);
 
     const md = await fs.readFile(path.join(dirOf, "evaluation.md"), "utf8");
@@ -136,6 +145,8 @@ describe("startEvaluation", () => {
     expect(md).toContain("You wrote: “shorten urls and redirect”");
     expect(md).toContain("Interviewer's paraphrase: Notes on point-2");
     expect(md).toContain("## Beyond the bar");
+    expect(md).toContain("No read replicas (Key point: Point 2); Single database (Gap: No replication)");
+    expect(md).not.toContain("No shard sizing");
 
     const followUps = await readJson<{ sessionId: string; followUps: FollowUp[] }>(path.join(dirOf, "followups.json"));
     expect(followUps).toEqual({

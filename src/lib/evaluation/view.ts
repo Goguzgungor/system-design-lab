@@ -11,6 +11,7 @@ import {
   type GapSeverity,
   type KeyPointStatus,
   type RubricScore,
+  type Shortcoming,
 } from "./types";
 
 /** How the review page shows an attempt's evaluation (browser-safe helpers). */
@@ -136,13 +137,17 @@ export interface DimensionRow {
   label: string;
   score: RubricScore;
   justification: string;
+  /** Backed shortcomings only (unbacked ones were dropped before saving); empty for older evaluations. */
+  shortcomings: Shortcoming[];
 }
 
 /** The scored dimensions in rubric order, with their labels. */
 export function dimensionRows({ dimensions }: Pick<EvaluationResult, "dimensions">): DimensionRow[] {
   return DIMENSIONS.flatMap(({ id, label }) => {
     const scored = dimensions.find((d) => d.id === id);
-    return scored ? [{ id, label, score: scored.score, justification: scored.justification }] : [];
+    return scored
+      ? [{ id, label, score: scored.score, justification: scored.justification, shortcomings: scored.shortcomings ?? [] }]
+      : [];
   });
 }
 

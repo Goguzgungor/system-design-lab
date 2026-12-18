@@ -50,6 +50,36 @@ describe("renderEvaluationMarkdown", () => {
     expect(md).toContain("| Key point | Weight | Status | Reason |");
     expect(md).not.toContain("Evidence");
     expect(md).not.toContain("Beyond the bar");
+    expect(md).toContain("| Dimension | Score | Justification |\n");
+  });
+});
+
+describe("renderEvaluationMarkdown with shortcomings", () => {
+  const md = renderEvaluationMarkdown(
+    {
+      ...result,
+      dimensions: DIMENSIONS.map((d) => ({
+        id: d.id,
+        score: 2,
+        justification: `Weak ${d.id}.`,
+        shortcomings:
+          d.id === "reliability"
+            ? [
+                { what: "No replicas | single node", basis: "point-2", basisLabel: "Key point: Point 2" },
+                { what: "No failover", basis: "Single database", basisLabel: "Gap: Single database" },
+              ]
+            : [],
+      })),
+    },
+    question,
+  );
+
+  it("lists each dimension's backed shortcomings with what backs them, in one cell", () => {
+    expect(md).toContain("| Dimension | Score | Justification | Shortcomings |");
+    expect(md).toContain(
+      "| Weak reliability. | No replicas \\| single node (Key point: Point 2); No failover (Gap: Single database) |",
+    );
+    expect(md).toMatch(/\| Weak requirements\. \| – \|/);
   });
 });
 

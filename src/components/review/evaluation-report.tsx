@@ -90,8 +90,9 @@ function ComponentLinks({ text }: { text: string }) {
 }
 
 /**
- * One evaluation result: score, verdict and summary, the rubric dimensions, strengths, gaps (with the
- * candidate's words they rest on), depth beyond the bar and alternatives.
+ * One evaluation result: score, verdict and summary, the rubric dimensions (with what held each back and
+ * the key point or gap that backs it), strengths, gaps (with the candidate's words they rest on), depth
+ * beyond the bar and alternatives.
  */
 export function EvaluationReport({ result }: { result: EvaluationResult }) {
   const gaps = sortGapsBySeverity(result.gaps);
@@ -139,6 +140,22 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                   ))}
                 </div>
                 <ModelText text={d.justification} className="mt-2 text-muted-foreground" />
+                {/* Only shortcomings a key point or a gap backs are saved; older evaluations have none. */}
+                {d.shortcomings.length > 0 && (
+                  <div className="mt-1.5 text-xs leading-5">
+                    <p className="font-medium text-foreground/80">Held back by</p>
+                    <ul className="mt-0.5 flex flex-col gap-0.5">
+                      {d.shortcomings.map((s, i) => (
+                        <li key={i} className="flex gap-1.5 text-muted-foreground">
+                          <span aria-hidden>·</span>
+                          <span>
+                            {s.what} <span className="text-muted-foreground/80">({s.basisLabel ?? s.basis})</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

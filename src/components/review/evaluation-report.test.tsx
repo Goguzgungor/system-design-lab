@@ -102,13 +102,39 @@ describe("EvaluationReport", () => {
     expect(html.indexOf("Gaps")).toBeLessThan(html.indexOf("Beyond the bar"));
   });
 
-  it("renders an evaluation saved before evidence and the beyond-the-bar list existed", () => {
-    // evaluationResult() has neither: no evidence on gaps, no beyondTheBar.
+  it("lists what held a dimension back, each with the key point or gap that backs it", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          dimensions: evaluationResult().dimensions.map((d) =>
+            d.id === "reliability"
+              ? {
+                  ...d,
+                  shortcomings: [
+                    { what: "No fencing of the seq owner", basis: "kp-a", basisLabel: "Key point: Ordered sends" },
+                    { what: "No failover", basis: "No replication", basisLabel: "Gap: No replication" },
+                  ],
+                }
+              : { ...d, shortcomings: [] },
+          ),
+        })}
+      />,
+    );
+    expect(html.split("Held back by").length - 1).toBe(1);
+    expect(html).toContain("No fencing of the seq owner");
+    expect(html).toContain("Key point: Ordered sends");
+    expect(html).toContain("Gap: No replication");
+    expect(html.indexOf("Why reliability.")).toBeLessThan(html.indexOf("No fencing of the seq owner"));
+  });
+
+  it("renders an evaluation saved before evidence, the beyond-the-bar list and shortcomings existed", () => {
+    // evaluationResult() has none of them: no evidence on gaps, no beyondTheBar, no shortcomings.
     const html = renderToStaticMarkup(<EvaluationReport result={evaluationResult()} />);
     expect(html).toContain("No replication");
     expect(html).not.toContain("You wrote");
     expect(html).not.toContain("Not found in your notes or diagram.");
     expect(html).not.toContain("Beyond the bar");
+    expect(html).not.toContain("Held back by");
   });
 
   it("leaves the beyond-the-bar section out when it is empty", () => {

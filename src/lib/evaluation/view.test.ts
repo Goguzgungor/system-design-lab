@@ -178,7 +178,22 @@ describe("dimensionRows", () => {
     const r = result();
     const rows = dimensionRows({ dimensions: [...r.dimensions].reverse() });
     expect(rows.map((d) => d.label)).toEqual(DIMENSIONS.map((d) => d.label));
-    expect(rows[0]).toEqual({ id: "requirements", label: "Requirements & scope", score: 1, justification: "Why requirements." });
+    // Saved before shortcomings were asked for: none to list.
+    expect(rows[0]).toEqual({
+      id: "requirements",
+      label: "Requirements & scope",
+      score: 1,
+      justification: "Why requirements.",
+      shortcomings: [],
+    });
+  });
+
+  it("carries each dimension's backed shortcomings", () => {
+    const s = { what: "No fencing", basis: "kp-a", basisLabel: "Key point: A" };
+    const rows = dimensionRows({
+      dimensions: result().dimensions.map((d) => ({ ...d, shortcomings: d.id === "reliability" ? [s] : [] })),
+    });
+    expect(rows.find((d) => d.id === "reliability")?.shortcomings).toEqual([s]);
   });
 });
 

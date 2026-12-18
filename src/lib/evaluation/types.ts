@@ -1,14 +1,46 @@
 import type { EvaluationSummary, Verdict } from "@/lib/attempts/types";
 
-/** The rubric's seven dimensions, each scored 1 (missing) to 4 (excellent). */
+/**
+ * The rubric's seven dimensions, each scored 1 (missing) to 4 (excellent). `bar` is what the dimension
+ * asks of any design, apart from the question's key points: the bar for interview craft. A shortcoming
+ * neither it nor a key point asks for is depth beyond the bar.
+ */
 export const DIMENSIONS = [
-  { id: "requirements", label: "Requirements & scope" },
-  { id: "estimation", label: "Capacity estimation" },
-  { id: "api-data-model", label: "API & data model" },
-  { id: "architecture", label: "High-level architecture" },
-  { id: "scalability", label: "Scalability & performance" },
-  { id: "reliability", label: "Reliability & fault tolerance" },
-  { id: "tradeoffs", label: "Trade-off reasoning" },
+  {
+    id: "requirements",
+    label: "Requirements & scope",
+    bar: "States the functional requirements and the non-functional ones that shape the design (scale, latency, consistency, availability), scopes out what is not covered, and asks clarifying questions where the answer changes the design.",
+  },
+  {
+    id: "estimation",
+    label: "Capacity estimation",
+    bar: "Rough numbers for the load that drives the design (requests per second, storage, connections, or bandwidth where it dominates), used to make or justify a choice. Order of magnitude is enough; sizing individual components (cache or cluster sizes, shard or node counts) or a full bandwidth breakdown is beyond the bar unless a key point asks for it.",
+  },
+  {
+    id: "api-data-model",
+    label: "API & data model",
+    bar: "The main API operations and the core data model, with keys that serve the main access patterns. Any API style or naming that serves the same purpose is as good as the reference's.",
+  },
+  {
+    id: "architecture",
+    label: "High-level architecture",
+    bar: "Components and data flow that meet the functional requirements end to end, each component's role clear.",
+  },
+  {
+    id: "scalability",
+    label: "Scalability & performance",
+    bar: "How the parts that carry the load scale out (partitioning, caching, replication, asynchronous work) and how hot spots are avoided.",
+  },
+  {
+    id: "reliability",
+    label: "Reliability & fault tolerance",
+    bar: "What happens when a component fails or a request is retried: acknowledged data is not lost, failures are recovered from, and retries are safe where it matters.",
+  },
+  {
+    id: "tradeoffs",
+    label: "Trade-off reasoning",
+    bar: "The main choices explained against at least one alternative, with what each costs.",
+  },
 ] as const;
 export type DimensionId = (typeof DIMENSIONS)[number]["id"];
 
@@ -36,14 +68,45 @@ export type Evidence = string;
  */
 export type Verbatim = boolean;
 
+/** What a gap is tied to when no key point asks for it: interview craft a rubric dimension's `bar` names. */
+export const GENERAL_GAP = "general";
+
+/**
+ * Something that held a dimension's score down, and what backs it: a key point id or the title of one of
+ * the evaluation's gaps. Shortcomings with no such backing are dropped in code (`backShortcomings`).
+ */
+export interface Shortcoming {
+  what: string;
+  /** A key point id or a gap title, as matched in code. */
+  basis: string;
+  /** "Key point: <title>" or "Gap: <title>", computed in code when the backing is checked. */
+  basisLabel?: string;
+}
+
 export interface EvaluationResult {
   summary: string;
   verdict: Verdict;
-  dimensions: { id: DimensionId; score: RubricScore; justification: string }[];
+  /** `shortcomings` is absent in evaluations saved before it was asked for. */
+  dimensions: { id: DimensionId; score: RubricScore; justification: string; shortcomings?: Shortcoming[] }[];
   keyPoints: { id: string; status: KeyPointStatus; reason: string; evidence?: Evidence; verbatim?: Verbatim }[];
   strengths: string[];
-  /** What this interview expects at the question's level that is missing or wrong. */
-  gaps: { title: string; detail: string; severity: GapSeverity; evidence?: Evidence; verbatim?: Verbatim }[];
+  /**
+   * What this interview expects at the question's level that is missing or wrong. `keyPoint` ties it to the
+   * key point that asks for it, or to `GENERAL_GAP`; absent in evaluations saved before it was asked for.
+   */
+  gaps: {
+    keyPoint?: string;
+    title: string;
+    detail: string;
+    severity: GapSeverity;
+    evidence?: Evidence;
+    verbatim?: Verbatim;
+  }[];
+  /**
+   * Shortcomings the model listed without a key point or gap to back them: kept out of the report, recorded
+   * for debugging the grader. Absent in evaluations saved before shortcomings were checked.
+   */
+  unbackedShortcomings?: { dimension: DimensionId; what: string; basis: string }[];
   /**
    * Reference depth not expected in the interview's time at this level: for learning, never counted
    * against the candidate. Absent in evaluations saved before it was asked for.
