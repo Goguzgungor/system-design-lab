@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GENERAL_GAP } from "@/lib/evaluation/types";
 import {
   COMPONENT_CATEGORIES,
   COMPONENT_IDS,
@@ -99,6 +100,10 @@ export const keyPointsSchema = z
   .superRefine((points, ctx) => {
     const ids = new Set<string>();
     for (const p of points) {
+      // Gaps tied to no key point are tagged with this id, so a key point of the same id would be confused with them.
+      if (p.id === GENERAL_GAP) {
+        ctx.addIssue({ code: "custom", message: `key point id "${GENERAL_GAP}" is reserved (it tags interview-craft gaps)` });
+      }
       if (ids.has(p.id)) ctx.addIssue({ code: "custom", message: `duplicate key point id "${p.id}"` });
       ids.add(p.id);
     }
