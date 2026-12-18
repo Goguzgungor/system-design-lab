@@ -69,10 +69,13 @@ async function writeAttempt(attempt: Attempt): Promise<void> {
   await writeFileAtomic(attemptFile(attempt.slug, attempt.id), JSON.stringify(attempt, null, 2));
 }
 
-const locks = new Map<string, Promise<void>>();
+// On globalThis, not module scope: route handlers may be bundled with their own copy of this module, and
+// dev hot reloads re-run it, but there must be one lock per attempt for the whole process.
+const lockHolder = globalThis as typeof globalThis & { __sdlAttemptLocks?: Map<string, Promise<void>> };
+const locks = (lockHolder.__sdlAttemptLocks ??= new Map<string, Promise<void>>());
 
 /** Serialises read-modify-write cycles per attempt (in-process; the app is a single local server). */
-async function withAttemptLock<T>(slug: string, id: string, fn: () => Promise<T>): Promise<T> {
+export async function withAttemptLock<T>(slug: string, id: string, fn: () => Promise<T>): Promise<T> {
   const key = `${slug}/${id}`;
   const prev = locks.get(key) ?? Promise.resolve();
   const run = prev.then(fn, fn);

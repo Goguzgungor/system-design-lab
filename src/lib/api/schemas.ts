@@ -27,3 +27,8 @@ export const sceneSchema = z.object({
 });
 
 export const finishSchema = z.object({ elapsedSeconds: elapsedSecondsSchema });
+
+export const followUpAnswerSchema = z.strictObject({
+  index: z.number().int().min(0),
+  answer: z.string().trim().min(1).max(20_000),
+});
