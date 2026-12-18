@@ -24,13 +24,14 @@ describe("EvaluatorStatusLine", () => {
     );
   });
 
-  it("says why it can't run and how to fix it, once", () => {
+  it("says why it can't run and how to fix it, once, with a way to check again", () => {
     const html = line({ state: "checked", status: { available: false, error: 'claude CLI not found (tried "claude")' } });
     const t = text(html);
     expect(html).toContain('role="alert"');
     expect(t).toContain("The evaluator can't run: claude CLI not found (tried &quot;claude&quot;)");
     expect(count(t, "Install Claude Code")).toBe(1);
     expect(t).toContain("run claude once in a terminal to log in");
+    expect(html).toMatch(/<button[^>]*>Check again<\/button>/);
   });
 
   it("asks to log in when that is the problem", () => {
@@ -47,8 +48,16 @@ describe("CliErrorFix", () => {
     expect(html).toContain("<code");
   });
 
+  it("suggests a faster model (with a link to Settings) or a longer limit after a timeout", () => {
+    const html = renderToStaticMarkup(<CliErrorFix error="timed out after 5 minutes" />);
+    expect(html).toMatch(/<a[^>]*href="\/settings"[^>]*>Settings<\/a>/);
+    expect(text(html)).toMatch(/sonnet[\s\S]*CLAUDE_TIMEOUT_MS/);
+  });
+
   it("adds nothing to other errors, or to kinds it was not asked for", () => {
-    expect(renderToStaticMarkup(<CliErrorFix error="timed out after 5 minutes" />)).toBe("");
-    expect(renderToStaticMarkup(<CliErrorFix error='claude CLI not found (tried "x")' only="login" />)).toBe("");
+    expect(renderToStaticMarkup(<CliErrorFix error="claude returned non-JSON output: hi" />)).toBe("");
+    expect(renderToStaticMarkup(<CliErrorFix error='claude CLI not found (tried "x")' only={["login"]} />)).toBe("");
+    // An API "not found" (a deleted attempt) is no reason to reinstall the CLI.
+    expect(renderToStaticMarkup(<CliErrorFix error="Attempt not found" />)).toBe("");
   });
 });

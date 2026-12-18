@@ -104,13 +104,22 @@ describe("cliErrorHint", () => {
     expect(cliErrorHint("OAuth token has expired")).toBe("login");
   });
 
-  it("asks to install it when it can't be found", () => {
+  it("asks to install it only when the CLI itself can't be found", () => {
     expect(cliErrorHint('claude CLI not found (tried "claude")')).toBe("install");
+    expect(cliErrorHint("spawn claude ENOENT")).toBe("install");
+    // A missing attempt (an API 404) is not a missing CLI.
+    expect(cliErrorHint("Attempt not found")).toBeNull();
+    expect(cliErrorHint("There is no follow-up question 7")).toBeNull();
+  });
+
+  it("suggests a faster model or a longer limit after a timeout", () => {
+    expect(cliErrorHint("timed out after 5 minutes")).toBe("timeout");
+    expect(cliErrorHint("timed out after 90 seconds")).toBe("timeout");
   });
 
   it("has nothing to add otherwise", () => {
-    expect(cliErrorHint("timed out after 5 minutes")).toBeNull();
     expect(cliErrorHint("claude's answer does not match the expected format: author missing")).toBeNull();
+    expect(cliErrorHint("claude returned non-JSON output: Welcome")).toBeNull();
   });
 });
 
@@ -157,9 +166,9 @@ describe("elapsedSeconds", () => {
     expect(elapsedSeconds("not a date", start)).toBe(0);
   });
 
-  it("calls a run long after five minutes", () => {
-    expect(isTakingLong(299)).toBe(false);
-    expect(isTakingLong(300)).toBe(true);
+  it("calls a run long after three minutes, before the CLI's default 5-minute timeout", () => {
+    expect(isTakingLong(179)).toBe(false);
+    expect(isTakingLong(180)).toBe(true);
   });
 });
 

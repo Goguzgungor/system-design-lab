@@ -21,8 +21,11 @@ import { extractGraph } from "@/lib/canvas/extract";
 import { keyPointHints } from "@/lib/canvas/signals";
 import { getQuestion } from "@/lib/content/load";
 import { getEvaluationState, getFollowUps } from "@/lib/evaluation/runner";
+import { runContext } from "@/lib/evaluation/run-context";
+import { lastOutcome } from "@/lib/evaluation/stale";
 import { evaluationView } from "@/lib/evaluation/view";
 import { formatDateTime, formatDuration, isOverTimeLimit } from "@/lib/format";
+import { isEmptyAttempt } from "@/lib/review/empty-attempt";
 import { attemptHref, questionHref } from "@/lib/routes";
 import { getSettings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
@@ -115,9 +118,10 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
                 <span className="text-muted-foreground"> of {question.timeLimitMinutes} min</span>
               </span>
             </Meta>
-            {attempt.evaluation?.status === "done" && (
+            {/* The score, also while a re-run runs or after it failed ("Evaluation failed · previous 72"). */}
+            {evaluation.summary && lastOutcome(evaluation.summary) && (
               <Meta label="Evaluation">
-                <EvaluationResult evaluation={attempt.evaluation} />
+                <EvaluationResult evaluation={evaluation.summary} />
               </Meta>
             )}
           </dl>
@@ -135,7 +139,14 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
       </header>
 
       <div className="mt-8">
-        <EvaluationPanel slug={slug} attemptId={attempt.id} state={evaluation} settings={settings}>
+        <EvaluationPanel
+          slug={slug}
+          attemptId={attempt.id}
+          state={evaluation}
+          settings={settings}
+          timeoutMs={runContext().timeoutMs}
+          empty={isEmptyAttempt(scene?.elements, attempt.notes)}
+        >
           {current && (
             <FollowUps
               key={current.sessionId}
