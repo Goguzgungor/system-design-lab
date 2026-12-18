@@ -18,7 +18,8 @@ const item = (s: string, indent = "  ") =>
     .join(`\n${indent}`)
     .trim();
 
-const NOT_FOUND = "Not found in the notes or diagram";
+/** The model's claim, not checked in code (unlike a quote), so it is attributed to the interviewer. */
+const NOT_FOUND = "The interviewer found nothing on this in the notes or diagram";
 const PARAPHRASE = "Interviewer's paraphrase:";
 
 /** A key point's evidence cell: the candidate's words in quotes, the evaluator's paraphrase, or a dash. */

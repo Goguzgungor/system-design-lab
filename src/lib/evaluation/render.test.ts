@@ -112,12 +112,12 @@ describe("renderEvaluationMarkdown with evidence", () => {
   it("quotes the candidate's words for each key point and gap, or says nothing was found", () => {
     expect(md).toContain("| Key point | Weight | Status | Evidence | Reason |");
     expect(md).toMatch(/Point 1 \| \d \| Partial \| “GET \/v1\/links\/\{code\} \\\| 302” \| Mentioned but not sized\. \|/);
-    expect(md).toMatch(/Point 3 \| \d \| Missing \| Not found in the notes or diagram \| Nothing on expiry\. \|/);
+    expect(md).toMatch(/Point 3 \| \d \| Missing \| The interviewer found nothing on this in the notes or diagram \| Nothing on expiry\. \|/);
     // Not assessed at all: no evidence either.
     expect(md).toMatch(/Point 2 \| \d \| Missing \| – \|/);
     // A quote that ran over lines stays on the list item's line.
     expect(md).toContain("- **Single database** (critical): No replicas.\n  - You wrote: “one Postgres”\n");
-    expect(md).toContain("- **No rate limit** (minor): Creation is open.\n  - Not found in the notes or diagram.");
+    expect(md).toContain("- **No rate limit** (minor): Creation is open.\n  - The interviewer found nothing on this in the notes or diagram.");
   });
 
   it("shows a quote that is not in the candidate's text as the interviewer's paraphrase", () => {

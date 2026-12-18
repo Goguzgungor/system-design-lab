@@ -213,7 +213,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                 <ReportHeading>Beyond the bar</ReportHeading>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   Depth from the reference that this interview doesn&rsquo;t expect at this level. Worth learning;
-                  not counted against your score.
+                  the interviewer is told not to count these against your score.
                 </p>
               </div>
               <ul className="flex flex-col gap-3">

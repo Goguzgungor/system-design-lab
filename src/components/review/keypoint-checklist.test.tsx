@@ -49,7 +49,7 @@ describe("KeypointChecklist", () => {
       ],
     });
     expect(html).toMatch(/You wrote:[\s\S]*“\[Cache\] Redis &lt;hot links&gt;”/);
-    expect(html.split("Not found in your notes or diagram.").length - 1).toBe(1);
+    expect(html.split("The interviewer found nothing on this in your notes or diagram.").length - 1).toBe(1);
     expect(html.split("You wrote:").length - 1).toBe(1);
   });
 
@@ -61,7 +61,7 @@ describe("KeypointChecklist", () => {
         { id: "kp-c", evidence: "links expire after a TTL", verbatim: false, status: "partial", reason: "Paraphrased." },
       ],
     });
-    expect(html).not.toContain("Not found in your notes or diagram.");
+    expect(html).not.toContain("The interviewer found nothing on this in your notes or diagram.");
     expect(html).not.toContain("You wrote");
     expect(html).toContain("Interviewer&#x27;s paraphrase:");
     expect(html).toContain("links expire after a TTL");

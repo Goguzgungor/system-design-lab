@@ -121,9 +121,13 @@ The interviewer's text renders as Markdown, and follow-ups answer in the current
 feedback language. `CLAUDE_TIMEOUT_MS` bounds a run.
 
 Quotes shown as "You wrote" are checked verbatim against your notes and diagram;
-otherwise they appear as the interviewer's paraphrase. Every "Held back by" item is
-tied to a key point or a written gap; anything that neither a key point nor the
-rubric asks for is listed as "Beyond the bar" and doesn't lower the score.
+otherwise they appear as the interviewer's paraphrase. "The interviewer found nothing
+on this" is the interviewer's claim; the app cannot check an absence. Every "Held back
+by" item is checked in code against the key points and the written gaps, and one that
+neither backs is left out. Depth that neither a key point nor the rubric asks for is
+listed as "Beyond the bar": the interviewer is told not to count it against you, but
+the dimension scores (and the 0–100 score computed from them) are the model's, and the
+code does not adjust them.
 
 Recovery: the previous score stays visible (and counts) while a re-run is running or
 after it fails ("· previous N"), and the previous evaluation stays readable

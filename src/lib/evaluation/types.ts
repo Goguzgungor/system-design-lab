@@ -118,8 +118,9 @@ export interface EvaluationResult {
    */
   shortcomingsOnCoveredKeyPoints?: { dimension: DimensionId; what: string; basis: string }[];
   /**
-   * Reference depth not expected in the interview's time at this level: for learning, never counted
-   * against the candidate. Absent in evaluations saved before it was asked for.
+   * Reference depth not expected in the interview's time at this level: for learning. The model is told
+   * not to count it against the candidate; code only drops "held back by" lines that nothing backs
+   * (`backShortcomings`), never a score. Absent in evaluations saved before it was asked for.
    */
   beyondTheBar?: { title: string; detail: string }[];
   validAlternatives: { title: string; detail: string }[];
