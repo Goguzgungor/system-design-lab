@@ -1,6 +1,6 @@
 import type { Size } from "@/components/diagram/fit";
 import { LABEL_FONT_SIZE, type Direction } from "@/lib/canvas/layout";
-import { FIT_PADDING, type Bounds, type Flow, type View } from "./compare-view";
+import { FIT_PADDING, type Bounds, type Flow, type View, type ViewMode } from "./compare-view";
 
 /**
  * A drawing read as a graph, for tracing it in a read-only pane: its shapes (nodes) and the arrows
@@ -161,6 +161,19 @@ export function nodeAt(graph: SceneGraph, point: Point): SceneNode | null {
   return best;
 }
 
+/** How far a point is from an area (0 inside it). */
+const distanceTo = (b: Bounds, p: Point) =>
+  Math.hypot(Math.max(b.minX - p.x, 0, p.x - b.maxX), Math.max(b.minY - p.y, 0, p.y - b.maxY));
+
+/** The shape nearest a scene point: the one under it, else the closest; none in an empty drawing. */
+export function nearestNode(graph: SceneGraph, point: Point): SceneNode | null {
+  let best: SceneNode | null = null;
+  for (const node of graph.nodes) {
+    if (!best || distanceTo(node.bounds, point) < distanceTo(best.bounds, point)) best = node;
+  }
+  return nodeAt(graph, point) ?? best;
+}
+
 function distanceToSegment(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -204,13 +217,68 @@ export function connections(graph: SceneGraph, nodeId: string): Connection[] {
 }
 
 /**
- * The node of `graph` that is `before`'s node `id` again, once the scene is built anew (a reference
- * laid out in the other direction gets new element ids): the one with its label. None for an
- * unlabelled node.
+ * Where a view is, in terms that survive its drawing being built anew (a reference laid out in the
+ * other direction gets new ids and positions) or its pane coming back: its mode, the shape whose
+ * highlight is kept, and, for a view the owner moved, the shape nearest its middle. Shapes go by
+ * label.
  */
-export function sameNode(before: SceneGraph, id: string, graph: SceneGraph): string | null {
-  const label = before.nodes.find((n) => n.id === id)?.label;
-  return (label && graph.nodes.find((n) => n.label === label)?.id) || null;
+export interface Place {
+  mode: ViewMode;
+  pinned: string | null;
+  centre: string | null;
+}
+
+/** A view's place: see Place. */
+export function placeOf(
+  graph: SceneGraph,
+  { view, size, mode, pinned, moved }: { view: View; size: Size; mode: ViewMode; pinned: string | null; moved: boolean },
+): Place {
+  const labelOf = (node: SceneNode | null | undefined) => node?.label || null;
+  const middle = { x: size.width / 2 / view.zoom - view.scrollX, y: size.height / 2 / view.zoom - view.scrollY };
+  return {
+    mode,
+    pinned: labelOf(pinned ? graph.nodes.find((n) => n.id === pinned) : null),
+    centre: moved ? labelOf(nearestNode(graph, middle)) : null,
+  };
+}
+
+/**
+ * A place found again in a drawing: the shape to keep highlighted, and the shape to open the view
+ * on (the highlighted one, else the one that was in the middle), if they are still there.
+ */
+export function restorePlace(graph: SceneGraph, place: Place): { pinned: string | null; anchor: SceneNode | null } {
+  const find = (label: string | null) => (label ? (graph.nodes.find((n) => n.label === label) ?? null) : null);
+  const pinned = find(place.pinned);
+  return { pinned: pinned?.id ?? null, anchor: pinned ?? find(place.centre) };
+}
+
+/** An element's own look, as a highlight changes it. */
+export interface ElementStyle {
+  opacity: number;
+  strokeWidth: number;
+}
+
+/**
+ * Every element's style with `shown` highlighted: its shape, arrows and neighbours keep their own
+ * (its arrows a little thicker), everything else is dimmed to `dimmed` opacity (never made more
+ * opaque). With nothing shown, every element's own style, from `base`.
+ */
+export function highlightStyles(
+  graph: SceneGraph,
+  shown: string | null,
+  base: ReadonlyMap<string, ElementStyle>,
+  dimmed: number,
+): Map<string, ElementStyle> {
+  const kept = shown ? highlightedIds(graph, shown) : null;
+  const arrows = new Set(shown ? connections(graph, shown).map((c) => c.edge.id) : []);
+  const styles = new Map<string, ElementStyle>();
+  for (const [id, own] of base) {
+    styles.set(id, {
+      opacity: kept && !kept.has(id) ? Math.min(own.opacity, dimmed) : own.opacity,
+      strokeWidth: arrows.has(id) ? own.strokeWidth + 1 : own.strokeWidth,
+    });
+  }
+  return styles;
 }
 
 /** Elements that stay at full strength while a node is highlighted: it, its edges and its neighbours. */
@@ -233,19 +301,23 @@ export function farEnd(graph: SceneGraph, edge: SceneEdge, point: Point): SceneN
   return distance(to) >= distance(from) ? to : from;
 }
 
+/** A card cut shorter than this (its title and a connection) is not worth showing cut. */
+const MIN_CUT_CARD = 72;
+
 /**
  * Where a card about a shape goes (its top left corner; screen px, as all its arguments): beside the
  * shape (right, then left) or else below or above it, `gap` away, at the first of those places that
- * stays inside `area` and covers none of `avoid` (the shape's neighbours); failing that, the first
- * inside `area`; failing that, below the shape, moved inside `area`.
+ * stays inside `area`, clear of every `blocked` area (an open list), and covers none of `avoid` (the
+ * shape's neighbours); failing that, the first inside and clear; failing that, below or above the
+ * shape (where there is more room), clear, with its `height` cut to that room; failing that, the
+ * first inside; failing that, below the shape, moved inside `area`.
  */
 export function placeCard(
   shape: Bounds,
   card: Size,
   area: Bounds,
-  avoid: readonly Bounds[],
-  gap: number,
-): { left: number; top: number } {
+  { avoid = [], blocked = [], gap }: { avoid?: readonly Bounds[]; blocked?: readonly Bounds[]; gap: number },
+): { left: number; top: number; height?: number } {
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
   const level = clamp(shape.minY, area.minY, area.maxY - card.height);
   const aligned = clamp(shape.minX, area.minX, area.maxX - card.width);
@@ -255,16 +327,54 @@ export function placeCard(
     { left: aligned, top: shape.maxY + gap },
     { left: aligned, top: shape.minY - gap - card.height },
   ];
-  const inside = ({ left, top }: { left: number; top: number }) =>
-    left >= area.minX && top >= area.minY && left + card.width <= area.maxX && top + card.height <= area.maxY;
-  const covers = ({ left, top }: { left: number; top: number }, b: Bounds) =>
-    left < b.maxX && b.minX < left + card.width && top < b.maxY && b.minY < top + card.height;
-  const fitting = places.filter(inside);
+  const inside = ({ left, top }: { left: number; top: number }, height = card.height) =>
+    left >= area.minX && top >= area.minY && left + card.width <= area.maxX && top + height <= area.maxY;
+  const covers = ({ left, top }: { left: number; top: number }, b: Bounds, height = card.height) =>
+    left < b.maxX && b.minX < left + card.width && top < b.maxY && b.minY < top + height;
+  const fitting = places.filter((place) => inside(place));
+  const clear = fitting.filter((place) => !blocked.some((b) => covers(place, b)));
+  const whole = clear.find((place) => !avoid.some((b) => covers(place, b))) ?? clear[0];
+  if (whole) return whole;
+
+  const below = area.maxY - (shape.maxY + gap);
+  const above = shape.minY - gap - area.minY;
+  const height = Math.min(card.height, Math.max(below, above));
+  if (height >= MIN_CUT_CARD) {
+    const top = below >= above ? shape.maxY + gap : shape.minY - gap - height;
+    // Aligned with the shape, else just beside a blocked area.
+    const cut = [aligned, ...blocked.flatMap((b) => [b.minX - card.width, b.maxX])]
+      .map((left) => ({ left, top }))
+      .find((place) => inside(place, height) && !blocked.some((b) => covers(place, b, height)));
+    if (cut) return { ...cut, height };
+  }
   return (
-    fitting.find((place) => !avoid.some((b) => covers(place, b))) ??
     fitting[0] ?? { left: aligned, top: Math.max(area.minY, clamp(shape.maxY + gap, area.minY, area.maxY - card.height)) }
   );
 }
+
+/** Where a scene area shows in a view, in screen px from the pane's top-left corner. */
+export function screenBox(bounds: Bounds, view: View): Bounds {
+  return {
+    minX: (bounds.minX + view.scrollX) * view.zoom,
+    minY: (bounds.minY + view.scrollY) * view.zoom,
+    maxX: (bounds.maxX + view.scrollX) * view.zoom,
+    maxY: (bounds.maxY + view.scrollY) * view.zoom,
+  };
+}
+
+/** The area covering every one of `areas`. */
+export function union(areas: readonly Bounds[]): Bounds {
+  return {
+    minX: Math.min(...areas.map((b) => b.minX)),
+    minY: Math.min(...areas.map((b) => b.minY)),
+    maxX: Math.max(...areas.map((b) => b.maxX)),
+    maxY: Math.max(...areas.map((b) => b.maxY)),
+  };
+}
+
+/** The area covering points. */
+export const pointBounds = (points: readonly Point[]): Bounds =>
+  union(points.map((p) => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y })));
 
 /** Whether an area shows completely in a view. */
 export function inView(bounds: Bounds, view: View, viewport: Size): boolean {
@@ -288,4 +398,20 @@ export function revealView(bounds: Bounds, view: View, viewport: Size, minZoom: 
   const zoom = Math.max(minZoom, Math.min(Math.max(view.zoom, minZoom), fit));
   const middle = centre(bounds);
   return { zoom, scrollX: viewport.width / 2 / zoom - middle.x, scrollY: viewport.height / 2 / zoom - middle.y };
+}
+
+/**
+ * A view opened again on a shape (one kept highlighted, or the middle of where the owner had moved
+ * to): `opening`, the view its mode opens, if that shows the whole drawing; else that view's zoom
+ * centred on the shape.
+ */
+export function openOn(opening: View, shape: Bounds, drawing: Bounds, viewport: Size): View {
+  return inView(drawing, opening, viewport) ? opening : revealView(shape, opening, viewport, opening.zoom);
+}
+
+/** The boxes of a drawing's shapes and free text (its notes): what a view tries to show whole. */
+export function contentBoxes(elements: readonly SceneElement[]): Bounds[] {
+  return elements
+    .filter((e) => !e.isDeleted && (SHAPES.has(e.type) || (e.type === "text" && !e.containerId)))
+    .map((e) => ({ minX: e.x, minY: e.y, maxX: e.x + e.width, maxY: e.y + e.height }));
 }

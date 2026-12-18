@@ -6,7 +6,6 @@ import type {
   ExcalidrawImperativeAPI,
   ExcalidrawInitialDataState,
   ExcalidrawProps,
-  NormalizedZoomValue,
 } from "@excalidraw/excalidraw/types";
 import {
   ArrowLeftIcon,
@@ -20,13 +19,22 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { MIN_LABEL_PX, type Size } from "@/components/diagram/fit";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResolvedTheme } from "@/hooks/use-theme";
-import { loadExcalidraw, type ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
-import { viewportCenter } from "@/lib/workspace/scene";
+import type { ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
+import { loadExcalidraw } from "@/lib/canvas/load-excalidraw";
 import {
   fitView,
   keepCenter,
@@ -40,41 +48,39 @@ import {
 } from "./compare-view";
 import {
   connections,
-  edgeNear,
-  farEnd,
+  highlightStyles,
   inView,
   labelSize,
-  nodeAt,
+  openOn,
   placeCard,
+  placeOf,
+  pointBounds,
+  restorePlace,
   revealView,
-  sameNode,
   sceneGraph,
-  type Point,
+  screenBox,
+  union,
+  type Connection,
+  type ElementStyle,
+  type Place,
   type SceneEdge,
   type SceneElement,
   type SceneGraph,
   type SceneNode,
 } from "./scene-graph";
-
-const ZOOM_STEP = 1.25;
-const MIN_ZOOM = 0.1;
-const MAX_ZOOM = 4;
+import { useCanvasView } from "./use-canvas-view";
+import { useTracePointer } from "./use-trace-pointer";
 
 /** Opacity of everything a highlighted shape is not connected to. */
 const DIMMED_OPACITY = 15;
-/** A pointer this close to an arrow (screen px) is on it. */
-const EDGE_HIT_PX = 8;
 /** How long a highlight stays once the pointer leaves its shape: time to reach its card or an arrow. */
 const HOVER_GRACE_MS = 450;
-/** A press that moves less than this (screen px) and is this short (ms) is a click, not a pan. */
-const CLICK_SLOP_PX = 5;
-const CLICK_MAX_MS = 700;
-/** Pans to a shape take this long (none with reduced motion). */
-const PAN_MS = 240;
 /** The connections card: its width, its gap to the shape, and its distance from the pane's edges. */
 const CARD_WIDTH = 224;
 const CARD_GAP = 8;
 const CARD_INSET = 8;
+/** The Components list's width (Tailwind w-56), above the view buttons at the pane's right. */
+const LIST_WIDTH = 224;
 
 /** Nothing in a read-only view should change or export the scene; the theme follows the app. */
 const UI_OPTIONS: ExcalidrawProps["UIOptions"] = {
@@ -98,10 +104,14 @@ export type SceneSource = (lib: ExcalidrawModule) => Promise<ExcalidrawInitialDa
  */
 export type LegibleViewFor = (viewport: Size, bounds: Bounds, elements: readonly SceneElement[]) => View | null;
 
+export type { Place };
+
+type LoadedElements = NonNullable<ExcalidrawInitialDataState["elements"]>;
+
 type ViewerProps = Pick<ExcalidrawProps, "theme" | "onChange"> & {
   source: SceneSource;
-  /** Called each time a scene from `source` is loaded, before Excalidraw shows it. */
-  onLoaded: () => void;
+  /** Called each time a scene from `source` is loaded, with its elements, before Excalidraw shows it. */
+  onLoaded: (elements: LoadedElements) => void;
   onApi: (api: ExcalidrawImperativeAPI, lib: ExcalidrawModule) => void;
 };
 
@@ -118,7 +128,7 @@ const Viewer = dynamic(
           // unmounts the editor's scene and initialises it again from here when shown.
           initialData={async () => {
             const data = await source(lib);
-            onLoaded();
+            onLoaded(data.elements ?? []);
             return data;
           }}
           excalidrawAPI={(api) => onApi(api, lib)}
@@ -139,61 +149,26 @@ export function CanvasMessage({ children }: { children: ReactNode }) {
 
 type SceneElements = Parameters<ExcalidrawModule["getCommonBounds"]>[0];
 
-/** Union of areas, in scene coordinates. */
-function union(areas: Bounds[]): Bounds {
-  return {
-    minX: Math.min(...areas.map((b) => b.minX)),
-    minY: Math.min(...areas.map((b) => b.minY)),
-    maxX: Math.max(...areas.map((b) => b.maxX)),
-    maxY: Math.max(...areas.map((b) => b.maxY)),
-  };
-}
-
-const pointBounds = (points: Point[]): Bounds =>
-  union(points.map((p) => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y })));
-
 /**
- * Dims everything but the highlighted node, its arrows and its neighbours (or restores every
- * element's own style with none), and thickens its arrows. A view-only restyle: the scene's own
- * styles are kept in `base` and nothing is recorded for undo.
+ * Lays the highlight on the scene (see highlightStyles): a view-only restyle, recorded for nothing
+ * (no undo), from the scene's own styles in `base`.
  */
 function restyle(
   api: ExcalidrawImperativeAPI,
   lib: ExcalidrawModule,
   graph: SceneGraph,
   shown: string | null,
-  base: Map<string, { opacity: number; strokeWidth: number }>,
+  base: ReadonlyMap<string, ElementStyle>,
 ) {
-  const kept = new Set<string>();
-  const arrows = new Set<string>();
-  if (shown) {
-    graph.nodes.find((n) => n.id === shown)?.elementIds.forEach((id) => kept.add(id));
-    for (const { edge, other } of connections(graph, shown)) {
-      edge.elementIds.forEach((id) => kept.add(id));
-      other.elementIds.forEach((id) => kept.add(id));
-      arrows.add(edge.id);
-    }
-  }
+  const styles = highlightStyles(graph, shown, base, DIMMED_OPACITY);
   let changed = false;
   const elements = api.getSceneElementsIncludingDeleted().map((element) => {
-    const own = base.get(element.id) ?? { opacity: element.opacity, strokeWidth: element.strokeWidth };
-    const opacity = shown && !kept.has(element.id) ? Math.min(own.opacity, DIMMED_OPACITY) : own.opacity;
-    const strokeWidth = arrows.has(element.id) ? own.strokeWidth + 1 : own.strokeWidth;
-    if (element.opacity === opacity && element.strokeWidth === strokeWidth) return element;
+    const style = styles.get(element.id);
+    if (!style || (element.opacity === style.opacity && element.strokeWidth === style.strokeWidth)) return element;
     changed = true;
-    return lib.newElementWith(element, { opacity, strokeWidth });
+    return lib.newElementWith(element, style);
   });
   if (changed) api.updateScene({ elements, captureUpdate: lib.CaptureUpdateAction.NEVER });
-}
-
-/** Where a shape shows in the pane, in screen px from its top-left corner. */
-function screenBox(bounds: Bounds, view: View): Bounds {
-  return {
-    minX: (bounds.minX + view.scrollX) * view.zoom,
-    minY: (bounds.minY + view.scrollY) * view.zoom,
-    maxX: (bounds.maxX + view.scrollX) * view.zoom,
-    maxY: (bounds.maxY + view.scrollY) * view.zoom,
-  };
 }
 
 /**
@@ -201,7 +176,10 @@ function screenBox(bounds: Bounds, view: View): Bounds {
  * labels at a readable size, at the drawing's start) or "Fit whole drawing" (the whole drawing
  * filling the pane). It opens in the current mode, and opens again in it whenever its scene, its size
  * or `viewKey` changes, except that a view the owner moved (panned or zoomed) keeps its middle and
- * zoom on a resize (see viewChange).
+ * zoom on a resize (see viewChange). A highlighted shape is the place it opens on again in the legible
+ * view; a drawing built anew (the reference turned) opens on the highlighted shape, else on the shape
+ * that was in the middle of a moved view. The pane hands its place (mode, highlight, middle) to
+ * `onPlaceChange` when it goes, and takes `place` back when it comes again.
  *
  * Its drawing can be traced: hovering (or picking from "Components") a shape highlights it, its
  * arrows and its neighbours and dims the rest; a card beside it lists its connections, and picking
@@ -217,6 +195,8 @@ export function ReadOnlyCanvas({
   viewKey,
   wheelScrollsPage,
   name,
+  place,
+  onPlaceChange,
   onResize,
 }: {
   /** Null while the scene cannot be built yet. */
@@ -233,33 +213,38 @@ export function ReadOnlyCanvas({
   wheelScrollsPage: boolean;
   /** What the pane shows, for labels ("the reference"). */
   name: string;
+  /** Where the pane was when it last went (read when it mounts). */
+  place?: Place | null;
+  onPlaceChange?: (place: Place) => void;
   onResize?: (size: Size) => void;
 }) {
   const theme = useResolvedTheme();
   const frameRef = useRef<HTMLDivElement>(null);
-  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
-  const libRef = useRef<ExcalidrawModule | null>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const { apiRef, libRef, appliedRef, seenRef, movedRef, onApi, current, applyView, stopAnimation, goTo, zoomBy } =
+    useCanvasView();
   const openedRef = useRef<OpenedView | null>(null);
+  const [initialPlace] = useState(place ?? null);
+  const modeRef = useRef<ViewMode>(place?.mode ?? "legible");
   const onResizeRef = useRef(onResize);
+  const onPlaceChangeRef = useRef(onPlaceChange);
   useEffect(() => {
     onResizeRef.current = onResize;
-  }, [onResize]);
+    onPlaceChangeRef.current = onPlaceChange;
+  });
 
-  // A new object each time a scene is loaded into the editor: the scene a view was opened for.
+  // A new object each time a scene is loaded into the editor (the scene a view was opened for), with
+  // that scene's own element styles (what a highlight dims and restores).
   const sceneRef = useRef<object>({});
-  const onLoaded = useCallback(() => {
+  const baseRef = useRef(new Map<string, ElementStyle>());
+  const onLoaded = useCallback((elements: LoadedElements) => {
     sceneRef.current = {};
+    baseRef.current = new Map(
+      elements.map((e) => [e.id, { opacity: e.opacity ?? 100, strokeWidth: e.strokeWidth ?? 2 }] as const),
+    );
   }, []);
-
-  // The view last set here, the view last seen at the opened size, and whether the owner has moved it
-  // (panned or zoomed) since it was opened: a moved view keeps its middle and zoom on a resize.
-  const modeRef = useRef<ViewMode>("legible");
-  const appliedRef = useRef<View | null>(null);
-  const seenRef = useRef<View | null>(null);
-  const movedRef = useRef(false);
-  const animationRef = useRef<number | null>(null);
-  // The loaded scene's own element styles, and the zoom at which its labels read at 11px.
-  const baseRef = useRef(new Map<string, { opacity: number; strokeWidth: number }>());
+  // The zoom at which the loaded scene's labels read at 11px.
   const legibleZoomRef = useRef(1);
 
   const [graph, setGraph] = useState<SceneGraph | null>(null);
@@ -267,14 +252,13 @@ export function ReadOnlyCanvas({
   const [hovered, setHovered] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
-  const toolbarRef = useRef<HTMLDivElement>(null);
   const known = (id: string | null) => (id && graph?.nodes.some((n) => n.id === id) ? id : null);
   const shown = known(hovered) ?? known(pinned);
 
-  // What the pointer handlers (attached once) read.
-  const traceRef = useRef({ graph, hovered, pinned, shown });
+  // What callbacks from the editor (and the pane going) read.
+  const traceRef = useRef({ graph, pinned });
   useEffect(() => {
-    traceRef.current = { graph, hovered, pinned, shown };
+    traceRef.current = { graph, pinned };
   });
 
   const sizeMatches = useCallback((state: Pick<AppState, "width" | "height">) => {
@@ -282,72 +266,48 @@ export function ReadOnlyCanvas({
     return !!frame && Math.abs(frame.width - state.width) < 1 && Math.abs(frame.height - state.height) < 1;
   }, []);
 
-  const applyView = useCallback((api: ExcalidrawImperativeAPI, next: View) => {
-    appliedRef.current = next;
-    seenRef.current = next;
-    api.updateScene({
-      appState: { zoom: { value: next.zoom as NormalizedZoomValue }, scrollX: next.scrollX, scrollY: next.scrollY },
-    });
-  }, []);
-
-  const stopAnimation = useCallback(() => {
-    if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
-    animationRef.current = null;
-  }, []);
-
   /**
-   * Moves the view to `target` (briefly animated, keeping the zoom's anchor steady), then records
-   * whether the owner has `moved` it: a pan to a shape has, a mode's view has not.
+   * The view the current mode opens the scene in at `size`, on `anchor` if given (see openOn), or
+   * null while there is none.
    */
-  const goTo = useCallback(
-    (target: View, moved: boolean) => {
-      const api = apiRef.current;
-      if (!api) return;
-      stopAnimation();
-      const state = api.getAppState();
-      const size = { width: state.width, height: state.height };
-      const from: View = { zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY };
-      const finish = () => {
-        applyView(api, target);
-        movedRef.current = moved;
-      };
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return finish();
-      // Interpolates the zoom and the scene point in the middle of the pane.
-      const middle = (v: View) => ({ x: size.width / 2 / v.zoom - v.scrollX, y: size.height / 2 / v.zoom - v.scrollY });
-      const [a, b] = [middle(from), middle(target)];
-      const start = performance.now();
-      const step = (now: number) => {
-        const t = Math.min(1, (now - start) / PAN_MS);
-        if (t >= 1) {
-          animationRef.current = null;
-          return finish();
-        }
-        const e = 1 - (1 - t) ** 3;
-        const zoom = from.zoom + (target.zoom - from.zoom) * e;
-        const x = a.x + (b.x - a.x) * e;
-        const y = a.y + (b.y - a.y) * e;
-        applyView(api, { zoom, scrollX: size.width / 2 / zoom - x, scrollY: size.height / 2 / zoom - y });
-        animationRef.current = requestAnimationFrame(step);
-      };
-      animationRef.current = requestAnimationFrame(step);
-    },
-    [applyView, stopAnimation],
-  );
-  useEffect(() => stopAnimation, [stopAnimation]);
-
-  /** The view the current mode opens the scene in at `size`, or null while there is none. */
   const openingView = useCallback(
-    (elements: SceneElements, size: Size): View | null => {
+    (elements: SceneElements, size: Size, anchor?: SceneNode | null): View | null => {
       const lib = libRef.current;
       const visible = elements.filter((element) => !element.isDeleted);
       if (!lib || visible.length === 0) return null;
       const [minX, minY, maxX, maxY] = lib.getCommonBounds(visible);
       const bounds = { minX, minY, maxX, maxY };
-      return modeRef.current === "fit"
-        ? fitView(bounds, size)
-        : legibleViewFor(size, bounds, visible as unknown as SceneElement[]);
+      const opening =
+        modeRef.current === "fit"
+          ? fitView(bounds, size)
+          : legibleViewFor(size, bounds, visible as unknown as SceneElement[]);
+      return opening && anchor ? openOn(opening, anchor.bounds, bounds, size) : opening;
     },
-    [legibleViewFor],
+    [legibleViewFor, libRef],
+  );
+
+  /** Where the view is now (see Place), or null before a scene is open. */
+  const currentPlace = useCallback((): Place | null => {
+    const { graph: shownGraph, pinned: kept } = traceRef.current;
+    const opened = openedRef.current;
+    const seen = seenRef.current;
+    if (!shownGraph || !opened || !seen) return null;
+    return placeOf(shownGraph, {
+      view: seen,
+      size: { width: opened.width, height: opened.height },
+      mode: modeRef.current,
+      pinned: kept,
+      moved: movedRef.current,
+    });
+  }, [seenRef, movedRef]);
+
+  // The pane hands its place on when it goes (another pane focused, or the page left).
+  useEffect(
+    () => () => {
+      const now = currentPlace();
+      if (now) onPlaceChangeRef.current?.(now);
+    },
+    [currentPlace],
   );
 
   // Keyed on the loaded scene rather than a one-off flag: a remount (React's development double
@@ -356,59 +316,61 @@ export function ReadOnlyCanvas({
   // alone. A new `viewKey` re-renders Excalidraw, which calls this again.
   const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>(
     (elements, appState) => {
-      const api = apiRef.current;
-      if (!api || !sizeMatches(appState)) return;
+      if (!apiRef.current || !sizeMatches(appState)) return;
       const size = { width: appState.width, height: appState.height };
-      const current: View = { zoom: appState.zoom.value, scrollX: appState.scrollX, scrollY: appState.scrollY };
+      const now: View = { zoom: appState.zoom.value, scrollX: appState.scrollX, scrollY: appState.scrollY };
       setView((shownView) =>
-        shownView && sameView(shownView, current) && shownView.width === size.width && shownView.height === size.height
+        shownView && sameView(shownView, now) && shownView.width === size.width && shownView.height === size.height
           ? shownView
-          : { ...current, ...size },
+          : { ...now, ...size },
       );
       const opened = openedRef.current;
       const next = { scene: sceneRef.current, ...size, key: viewKey };
       const change = viewChange(opened, next, movedRef.current);
       if (!change) {
-        if (appliedRef.current && !sameView(current, appliedRef.current)) movedRef.current = true;
-        seenRef.current = current;
+        if (appliedRef.current && !sameView(now, appliedRef.current)) movedRef.current = true;
+        seenRef.current = now;
         return;
+      }
+      // The shape to open on again, if any: the highlighted one, or (in a drawing built anew) the
+      // one in the middle of a moved view.
+      let anchor: SceneNode | null = null;
+      if (!opened || opened.scene !== next.scene) {
+        // A freshly loaded scene: its graph and its labels' legible zoom, and the place it takes
+        // over from the drawing it replaces (or from the pane as it last went).
+        const visible = elements.filter((element) => !element.isDeleted) as unknown as SceneElement[];
+        legibleZoomRef.current = MIN_LABEL_PX / labelSize(visible);
+        const fresh = sceneGraph(visible);
+        const was = opened ? currentPlace() : initialPlace;
+        const found = was ? restorePlace(fresh, was) : { pinned: null, anchor: null };
+        anchor = found.anchor;
+        setPinned(found.pinned);
+        setHovered(null);
+        setGraph(fresh);
+      } else if (change === "open") {
+        const kept = traceRef.current.pinned;
+        anchor = (kept && traceRef.current.graph?.nodes.find((n) => n.id === kept)) || null;
       }
       const opening =
         change === "keep" && opened && seenRef.current
           ? keepCenter(seenRef.current, opened, size)
-          : openingView(elements, size);
+          : openingView(elements, size, anchor);
       if (!opening) return;
-      if (!opened || opened.scene !== next.scene) {
-        // A freshly loaded scene: its own styles, its graph and its labels' legible zoom.
-        const visible = elements.filter((element) => !element.isDeleted) as unknown as SceneElement[];
-        baseRef.current = new Map(elements.map((e) => [e.id, { opacity: e.opacity, strokeWidth: e.strokeWidth }]));
-        legibleZoomRef.current = MIN_LABEL_PX / labelSize(visible);
-        const fresh = sceneGraph(visible);
-        // A kept highlight stays on its shape in the scene built anew (Focus may turn the reference).
-        const { graph: before, pinned: kept } = traceRef.current;
-        if (before && kept) setPinned(sameNode(before, kept, fresh));
-        setHovered(null);
-        setGraph(fresh);
-      }
-      if (change === "open") movedRef.current = false;
+      // Opened on a shape away from the mode's own view: as if the owner had moved there.
+      if (change === "open") movedRef.current = !!anchor && !sameView(opening, openingView(elements, size) ?? opening);
       openedRef.current = next;
       stopAnimation();
-      applyView(api, opening);
+      applyView(opening);
     },
-    [sizeMatches, viewKey, openingView, applyView, stopAnimation],
+    [apiRef, appliedRef, seenRef, movedRef, sizeMatches, viewKey, currentPlace, initialPlace, openingView, applyView, stopAnimation],
   );
-
-  const onApi = useCallback((api: ExcalidrawImperativeAPI, lib: ExcalidrawModule) => {
-    apiRef.current = api;
-    libRef.current = lib;
-  }, []);
 
   // The highlight follows the shown node, and is laid on every newly loaded scene.
   useEffect(() => {
     const api = apiRef.current;
     const lib = libRef.current;
     if (api && lib && graph) restyle(api, lib, graph, shown, baseRef.current);
-  }, [graph, shown]);
+  }, [apiRef, libRef, graph, shown]);
 
   /** Opens the view in `mode` again: "Legible view" or "Fit whole drawing". */
   const showMode = useCallback(
@@ -420,22 +382,20 @@ export function ReadOnlyCanvas({
       const opening = openingView(api.getSceneElements(), { width: state.width, height: state.height });
       if (opening) goTo(opening, false);
     },
-    [openingView, goTo],
+    [apiRef, openingView, goTo],
   );
 
   /** Pans to show an area (a shape, or an arrow with both its ends), with labels legible. */
   const reveal = useCallback(
     (area: Bounds, fallback?: Bounds) => {
-      const api = apiRef.current;
-      if (!api) return;
-      const state = api.getAppState();
-      const size = { width: state.width, height: state.height };
-      const current: View = { zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY };
-      let target = revealView(area, current, size, legibleZoomRef.current);
-      if (fallback && !inView(area, target, size)) target = revealView(fallback, current, size, legibleZoomRef.current);
+      const now = current();
+      if (!now) return;
+      const { view: from, size } = now;
+      let target = revealView(area, from, size, legibleZoomRef.current);
+      if (fallback && !inView(area, target, size)) target = revealView(fallback, from, size, legibleZoomRef.current);
       goTo(target, true);
     },
-    [goTo],
+    [current, goTo],
   );
 
   /** Follows an edge to `target`: shows the whole arrow if it fits legibly, else the shape at its end. */
@@ -450,7 +410,7 @@ export function ReadOnlyCanvas({
     [reveal],
   );
 
-  // Hovering, clicking and following, from pointer events on the canvas.
+  // A highlight stays a moment after the pointer leaves its shape.
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelLeave = useCallback(() => {
     if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
@@ -463,106 +423,26 @@ export function ReadOnlyCanvas({
       setHovered(null);
     }, HOVER_GRACE_MS);
   }, []);
+  useEffect(() => cancelLeave, [cancelLeave]);
 
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame) return;
-    let press: { x: number; y: number; time: number } | null = null;
-    const toScene = (event: PointerEvent): { point: Point; zoom: number } | null => {
-      const api = apiRef.current;
-      if (!api) return null;
-      const rect = frame.getBoundingClientRect();
-      const { zoom, scrollX, scrollY } = api.getAppState();
-      return {
-        point: { x: (event.clientX - rect.left) / zoom.value - scrollX, y: (event.clientY - rect.top) / zoom.value - scrollY },
-        zoom: zoom.value,
-      };
-    };
-    // The shown node's arrow under the pointer, if any.
-    const arrowAt = (point: Point, zoom: number) => {
-      const { graph: g, shown: s } = traceRef.current;
-      if (!g || !s) return null;
-      return edgeNear(
-        connections(g, s).map((c) => c.edge),
-        point,
-        EDGE_HIT_PX / zoom,
-      );
-    };
-    const setPointing = (pointing: boolean) => {
-      if (pointing) frame.dataset.pointing = "";
-      else delete frame.dataset.pointing;
-    };
-
-    const onMove = (event: PointerEvent) => {
-      const g = traceRef.current.graph;
-      // Not while panning, nor over anything but the drawing.
-      if (!g || event.buttons !== 0 || !(event.target instanceof HTMLCanvasElement)) return;
-      const at = toScene(event);
-      if (!at) return;
-      const node = nodeAt(g, at.point);
-      if (node) {
-        cancelLeave();
-        setHovered(node.id);
-        setPointing(true);
-        return;
-      }
-      const onArrow = !!arrowAt(at.point, at.zoom);
-      setPointing(onArrow);
-      if (onArrow) cancelLeave();
-      else leave();
-    };
-    const onLeave = () => {
-      setPointing(false);
-      leave();
-    };
-    const onDown = (event: PointerEvent) => {
-      stopAnimation();
-      press = event.button === 0 && event.target instanceof HTMLCanvasElement
-        ? { x: event.clientX, y: event.clientY, time: performance.now() }
-        : null;
-    };
-    const onUp = (event: PointerEvent) => {
-      const start = press;
-      press = null;
-      const g = traceRef.current.graph;
-      if (!start || !g) return;
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return;
-      if (performance.now() - start.time > CLICK_MAX_MS) return;
-      const at = toScene(event);
-      if (!at) return;
-      const node = nodeAt(g, at.point);
-      if (node) {
-        const keep = traceRef.current.pinned === node.id ? null : node.id;
-        setPinned(keep);
-        const state = apiRef.current?.getAppState();
-        const current = state && { zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY };
-        if (keep && current && !inView(node.bounds, current, { width: state.width, height: state.height })) {
-          reveal(node.bounds);
-        }
-        return;
-      }
-      const arrow = arrowAt(at.point, at.zoom);
-      if (arrow) return follow(arrow, farEnd(g, arrow, at.point));
+  useTracePointer(frameRef, apiRef, { graph, pinned, shown }, {
+    hover: setHovered,
+    leave,
+    stay: cancelLeave,
+    clickNode: (node) => {
+      const keep = pinned === node.id ? null : node.id;
+      setPinned(keep);
+      const now = current();
+      if (keep && now && !inView(node.bounds, now.view, now.size)) reveal(node.bounds);
+    },
+    follow,
+    clear: () => {
       cancelLeave();
       setPinned(null);
       setHovered(null);
-    };
-    const onWheel = () => stopAnimation();
-
-    frame.addEventListener("pointermove", onMove);
-    frame.addEventListener("pointerleave", onLeave);
-    frame.addEventListener("pointerdown", onDown, { capture: true });
-    frame.addEventListener("pointerup", onUp, { capture: true });
-    frame.addEventListener("wheel", onWheel, { capture: true, passive: true });
-    return () => {
-      frame.removeEventListener("pointermove", onMove);
-      frame.removeEventListener("pointerleave", onLeave);
-      frame.removeEventListener("pointerdown", onDown, { capture: true });
-      frame.removeEventListener("pointerup", onUp, { capture: true });
-      frame.removeEventListener("wheel", onWheel, { capture: true });
-      cancelLeave();
-    };
-  }, [cancelLeave, leave, follow, reveal, stopAnimation]);
+    },
+    press: stopAnimation,
+  });
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -588,35 +468,20 @@ export function ReadOnlyCanvas({
     return () => frame.removeEventListener("wheel", onWheel, { capture: true });
   }, [wheelScrollsPage]);
 
-  function zoomBy(factor: number) {
-    const api = apiRef.current;
-    if (!api) return;
-    const state = api.getAppState();
-    const center = viewportCenter(state);
-    const value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, state.zoom.value * factor));
-    // Zooms around the middle of the view.
-    api.updateScene({
-      appState: {
-        zoom: { value: value as NormalizedZoomValue },
-        scrollX: state.width / 2 / value - center.x,
-        scrollY: state.height / 2 / value - center.y,
-      },
-    });
-  }
-
-  // Esc lets go of a kept highlight, or closes the list (before the full view's own Esc closes it).
+  // Esc closes the list (focus back on its toggle), then lets go of a kept highlight, before the
+  // full view's own Esc closes it.
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "Escape") return;
     if (listOpen) {
       setListOpen(false);
-      // Focus stays in the pane (on the list's toggle), so a next Esc reaches it too.
-      toolbarRef.current?.querySelector<HTMLElement>("[data-list-toggle]")?.focus();
+      toggleRef.current?.focus();
     } else if (pinned) setPinned(null);
     else return;
     event.preventDefault();
   }
 
   const shownNode = shown && graph ? graph.nodes.find((n) => n.id === shown) : undefined;
+  const shownConnections = shownNode && graph ? connections(graph, shownNode.id) : [];
 
   return (
     <div className="relative h-full" onKeyDown={onKeyDown}>
@@ -644,25 +509,34 @@ export function ReadOnlyCanvas({
           <CanvasMessage>Loading diagram…</CanvasMessage>
         )}
       </div>
-      <div
-        ref={toolbarRef}
-        className="absolute right-2 bottom-2 z-10 flex items-center gap-0.5 rounded-lg border bg-background/90 p-0.5 shadow-xs backdrop-blur-sm"
-      >
-        <ViewButton
-          label="Components"
-          icon={ListIcon}
-          listToggle
-          pressed={listOpen}
-          disabled={!graph?.nodes.length}
-          onClick={() => setListOpen((open) => !open)}
-        />
-        <ViewButton label="Zoom out" icon={MinusIcon} onClick={() => zoomBy(1 / ZOOM_STEP)} />
-        <ViewButton label="Zoom in" icon={PlusIcon} onClick={() => zoomBy(ZOOM_STEP)} />
+      {/* The highlighted shape, told politely to screen readers. */}
+      <p className="sr-only" aria-live="polite">
+        {shownNode ? `${shownNode.label || "Unlabelled shape"}: ${countLabel(shownConnections.length)}` : ""}
+      </p>
+      {/* In tab order: the view buttons, the Components toggle, its list, then the card. */}
+      <div className="absolute right-2 bottom-2 z-30 flex items-center gap-0.5 rounded-lg border bg-background/90 p-0.5 shadow-xs backdrop-blur-sm">
+        <ViewButton label="Zoom out" icon={MinusIcon} onClick={() => zoomBy(-1)} />
+        <ViewButton label="Zoom in" icon={PlusIcon} onClick={() => zoomBy(1)} />
         <ViewButton label="Legible view" icon={ScanTextIcon} onClick={() => showMode("legible")} />
         <ViewButton label="Fit whole drawing" icon={ScanIcon} onClick={() => showMode("fit")} />
+        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
+        <Button
+          ref={toggleRef}
+          variant="ghost"
+          size="xs"
+          aria-expanded={listOpen}
+          aria-controls={listOpen ? listId : undefined}
+          disabled={!graph?.nodes.length}
+          className="text-muted-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
+          onClick={() => setListOpen((open) => !open)}
+        >
+          <ListIcon aria-hidden />
+          Components
+        </Button>
       </div>
       {listOpen && graph && (
         <ComponentList
+          id={listId}
           name={name}
           nodes={graph.nodes}
           pinned={pinned}
@@ -679,8 +553,9 @@ export function ReadOnlyCanvas({
       {shownNode && graph && view && (
         <ConnectionsCard
           node={shownNode}
-          list={connections(graph, shownNode.id)}
+          list={shownConnections}
           view={view}
+          blocked={listOpen ? [{ minX: view.width - LIST_WIDTH - 2 * CARD_INSET, minY: 0, maxX: view.width, maxY: view.height }] : []}
           onEnter={cancelLeave}
           onLeave={leave}
           onFollow={(c) => follow(c.edge, c.other)}
@@ -690,36 +565,14 @@ export function ReadOnlyCanvas({
   );
 }
 
-function ViewButton({
-  label,
-  icon: Icon,
-  onClick,
-  pressed,
-  disabled,
-  listToggle,
-}: {
-  label: string;
-  icon: LucideIcon;
-  onClick: () => void;
-  pressed?: boolean;
-  disabled?: boolean;
-  /** Marks the Components list's toggle (focus returns to it when the list closes). */
-  listToggle?: boolean;
-}) {
+const countLabel = (count: number) => (count === 1 ? "1 connection" : `${count} connections`);
+
+function ViewButton({ label, icon: Icon, onClick }: { label: string; icon: LucideIcon; onClick: () => void }) {
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={label}
-            aria-pressed={pressed}
-            data-list-toggle={listToggle || undefined}
-            disabled={disabled}
-            className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-            onClick={onClick}
-          />
+          <Button variant="ghost" size="icon-xs" aria-label={label} className="text-muted-foreground" onClick={onClick} />
         }
       >
         <Icon />
@@ -730,41 +583,67 @@ function ViewButton({
 }
 
 /**
- * Every shape of the drawing by name: pointing at one (or focusing it) highlights it in the drawing,
- * picking it pans there and keeps its highlight.
+ * Every shape of the drawing by name, above the view buttons: pointing at one (or focusing it)
+ * highlights it in the drawing, picking it pans there and keeps its highlight. One tab stop: the
+ * arrow keys (and Home, End) move between the shapes.
  */
 function ComponentList({
+  id,
   name,
   nodes,
   pinned,
   onHover,
   onPick,
 }: {
+  id: string;
   name: string;
   nodes: SceneNode[];
   pinned: string | null;
   onHover: (id: string | null) => void;
   onPick: (node: SceneNode) => void;
 }) {
+  const [active, setActive] = useState(() => Math.max(0, nodes.findIndex((n) => n.id === pinned)));
+  const listRef = useRef<HTMLUListElement>(null);
+  const current = Math.min(active, nodes.length - 1);
+
+  function onKeyDown(event: KeyboardEvent<HTMLUListElement>) {
+    const moves: Record<string, number> = { ArrowDown: current + 1, ArrowUp: current - 1, Home: 0, End: nodes.length - 1 };
+    if (!(event.key in moves)) return;
+    event.preventDefault();
+    const next = Math.max(0, Math.min(nodes.length - 1, moves[event.key]));
+    setActive(next);
+    listRef.current?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
+  }
+
   return (
     <div
+      id={id}
       role="group"
       aria-label={`Components in ${name}`}
-      className="absolute top-2 left-2 z-20 flex max-h-[calc(100%-3.5rem)] w-52 flex-col overflow-hidden rounded-lg border bg-background/95 shadow-md backdrop-blur-sm"
+      style={{ bottom: VIEW_BUTTONS_ROOM, width: LIST_WIDTH, maxHeight: `calc(100% - ${VIEW_BUTTONS_ROOM + CARD_INSET}px)` }}
+      className="absolute right-2 z-30 flex flex-col overflow-hidden rounded-lg border bg-background/95 shadow-md backdrop-blur-sm"
     >
       <p className="shrink-0 border-b px-2.5 py-1.5 text-xs font-medium">
         Components <span className="font-normal text-muted-foreground">{nodes.length}</span>
       </p>
-      <ul className="min-h-0 overflow-y-auto p-1" onPointerLeave={() => onHover(null)}>
-        {nodes.map((node) => (
+      <ul ref={listRef} className="min-h-0 overflow-y-auto p-1" onPointerLeave={() => onHover(null)} onKeyDown={onKeyDown}>
+        {nodes.map((node, index) => (
           <li key={node.id}>
             <button
               type="button"
+              tabIndex={index === current ? 0 : -1}
               aria-pressed={pinned === node.id}
               className="w-full rounded-md px-2 py-1 text-left text-xs leading-snug outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:font-medium"
               onPointerEnter={() => onHover(node.id)}
-              onFocus={() => onHover(node.id)}
-              onBlur={() => onHover(null)}
+              onFocus={() => {
+                setActive(index);
+                onHover(node.id);
+              }}
+              // Tabbing on to the shape's card keeps its highlight (and so the card).
+              onBlur={(event) => {
+                const to = event.relatedTarget;
+                if (!(to instanceof Element && to.closest("[data-connections-card]"))) onHover(null);
+              }}
               onClick={() => onPick(node)}
             >
               {node.label || "Unlabelled shape"}
@@ -778,45 +657,71 @@ function ComponentList({
 
 /**
  * Beside a highlighted shape: its name and its connections, each pickable to pan to the shape at the
- * other end (marked when that is out of view).
+ * other end (marked when that is out of view). Placed by its rendered height, off the shapes it
+ * lists, clear of the view buttons and of any `blocked` area (an open list).
  */
 function ConnectionsCard({
   node,
   list,
   view,
+  blocked,
   onEnter,
   onLeave,
   onFollow,
 }: {
   node: SceneNode;
-  list: ReturnType<typeof connections>;
+  list: Connection[];
   view: View & Size;
+  blocked: Bounds[];
   onEnter: () => void;
   onLeave: () => void;
-  onFollow: (connection: ReturnType<typeof connections>[number]) => void;
+  onFollow: (connection: Connection) => void;
 }) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  // After following a connection from the card, focus goes on to the next shape's card.
+  const refocusRef = useRef(false);
   const box = screenBox(node.bounds, view);
   // Out of view: no card (the highlight still shows where it is).
-  if (box.maxX < 0 || box.maxY < 0 || box.minX > view.width || box.minY > view.height) return null;
-  // Rough height, to keep the card inside the pane: a title and about two lines per connection.
-  const height = 30 + Math.max(1, list.length) * 36;
-  // Inside the pane, its bottom clear of the view buttons; off the shapes it lists, where it can be.
+  const away = box.maxX < 0 || box.maxY < 0 || box.minX > view.width || box.minY > view.height;
   const floor = view.height - VIEW_BUTTONS_ROOM;
-  const { left, top } = placeCard(
+
+  // Its whole height as rendered (cut shorter, its list scrolls: what is hidden counts), measured
+  // again before it is painted whenever what it shows changes; until then, a guess (a title and
+  // about two lines per connection).
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const scrolled = card?.querySelector("ul");
+    const whole = card?.offsetHeight ? card.offsetHeight + (scrolled ? scrolled.scrollHeight - scrolled.clientHeight : 0) : null;
+    if (whole !== height) setHeight(whole);
+  }, [height, node, list, floor, away]);
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    if (!refocusRef.current || away || !card) return;
+    refocusRef.current = false;
+    if (!card.contains(document.activeElement)) card.querySelector("button")?.focus();
+  }, [node, away]);
+  const placed = placeCard(
     box,
-    { width: CARD_WIDTH, height },
+    { width: CARD_WIDTH, height: Math.min(height ?? 30 + Math.max(1, list.length) * 44, floor - CARD_INSET) },
     { minX: CARD_INSET, minY: CARD_INSET, maxX: view.width - CARD_INSET, maxY: floor },
-    list.map((c) => screenBox(c.other.bounds, view)),
-    CARD_GAP,
+    { avoid: list.map((c) => screenBox(c.other.bounds, view)), blocked, gap: CARD_GAP },
   );
 
   return (
     <div
+      ref={cardRef}
+      data-connections-card
       role="group"
       aria-label={`Connections of ${node.label || "this shape"}`}
+      hidden={away}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
-      style={{ left, top, width: CARD_WIDTH, maxHeight: floor - CARD_INSET }}
+      onFocus={onEnter}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) onLeave();
+      }}
+      style={{ left: placed.left, top: placed.top, width: CARD_WIDTH, maxHeight: placed.height ?? floor - CARD_INSET }}
       className="absolute z-20 flex flex-col overflow-hidden rounded-lg border bg-background/95 text-xs shadow-md backdrop-blur-sm"
     >
       <p className="shrink-0 border-b px-2.5 py-1.5 font-medium leading-snug">{node.label || "Unlabelled shape"}</p>
@@ -825,15 +730,18 @@ function ConnectionsCard({
       ) : (
         <ul className="min-h-0 overflow-y-auto p-1">
           {list.map((c) => {
-            const away = !inView(c.other.bounds, view, view);
+            const offScreen = !inView(c.other.bounds, view, view);
             const Icon = c.outgoing ? ArrowRightIcon : ArrowLeftIcon;
             return (
               <li key={c.edge.id}>
                 <button
                   type="button"
-                  title={away ? "Out of view: go there" : "Go there"}
+                  title={offScreen ? "Out of view: go there" : "Go there"}
                   className="flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-left leading-snug outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-                  onClick={() => onFollow(c)}
+                  onClick={() => {
+                    refocusRef.current = true;
+                    onFollow(c);
+                  }}
                 >
                   <Icon className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
                   <span className="sr-only">{c.outgoing ? "To" : "From"}</span>
@@ -841,7 +749,7 @@ function ConnectionsCard({
                     <span className="block">{c.other.label || "Unlabelled shape"}</span>
                     {c.edge.label && <span className="block text-muted-foreground">{c.edge.label}</span>}
                   </span>
-                  {away && (
+                  {offScreen && (
                     <>
                       <MoveUpRightIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="sr-only">(out of view)</span>

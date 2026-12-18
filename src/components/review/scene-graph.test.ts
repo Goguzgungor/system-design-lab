@@ -1,18 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
   connections,
+  contentBoxes,
   edgeNear,
   farEnd,
   highlightedIds,
   inView,
   labelSize,
   nodeAt,
+  highlightStyles,
+  openOn,
+  nearestNode,
   placeCard,
+  placeOf,
+  pointBounds,
+  restorePlace,
   revealView,
-  sameNode,
   sceneFlow,
   sceneGraph,
+  screenBox,
   type SceneElement,
+  union,
 } from "./scene-graph";
 
 const shape = (id: string, x: number, y: number, extra: Partial<SceneElement> = {}): SceneElement => ({
@@ -123,6 +131,16 @@ describe("labelSize", () => {
   it("falls back to free text, then to Excalidraw's small size", () => {
     expect(labelSize([shape("a", 0, 0), { ...label("n", "", "note", 28), containerId: null }])).toBe(28);
     expect(labelSize([shape("a", 0, 0)])).toBe(16);
+  });
+});
+
+describe("contentBoxes", () => {
+  it("takes the drawing's shapes and free text, not its arrows, labels or deleted shapes", () => {
+    const boxes = contentBoxes(elements);
+    expect(boxes).toHaveLength(5);
+    expect(boxes[0]).toEqual({ minX: 0, minY: 100, maxX: 140, maxY: 164 });
+    // The note (free text).
+    expect(boxes[4]).toEqual({ minX: 0, minY: 0, maxX: 10, maxY: 10 });
   });
 });
 
@@ -250,20 +268,105 @@ describe("connections", () => {
   });
 });
 
-describe("sameNode", () => {
-  it("finds a shape again in its scene built anew (new ids), by its label", () => {
-    const before = sceneGraph([shape("a", 0, 0), label("a-t", "a", "API"), shape("b", 0, 200), label("b-t", "b", "DB")]);
-    const after = sceneGraph([shape("x", 300, 0), label("x-t", "x", "DB"), shape("y", 0, 0), label("y-t", "y", "API")]);
-    expect(sameNode(before, "b", after)).toBe("x");
-    expect(sameNode(before, "a", after)).toBe("y");
+describe("places", () => {
+  // API above DB; Cache right of DB.
+  const before = sceneGraph([
+    shape("a", 0, 0),
+    label("a-t", "a", "API"),
+    shape("b", 0, 200),
+    label("b-t", "b", "DB"),
+    shape("c", 400, 200),
+    label("c-t", "c", "Cache"),
+  ]);
+  // The same drawing built anew (new ids), laid out otherwise.
+  const after = sceneGraph([
+    shape("x", 900, 0),
+    label("x-t", "x", "DB"),
+    shape("y", 0, 0),
+    label("y-t", "y", "API"),
+    shape("z", 900, 400),
+    label("z-t", "z", "Cache"),
+  ]);
+  const size = { width: 600, height: 400 };
+  // Its middle at (470, 232), on Cache.
+  const view = { zoom: 1, scrollX: -170, scrollY: -32 };
+
+  it("finds the shape nearest a point: the one it is on, else the closest", () => {
+    expect(nearestNode(before, { x: 470, y: 232 })?.id).toBe("c");
+    // 160 px from DB's right side, 100 px from Cache's left side.
+    expect(nearestNode(before, { x: 300, y: 232 })?.id).toBe("c");
+    expect(nearestNode(sceneGraph([]), { x: 0, y: 0 })).toBeNull();
   });
 
-  it("finds no unlabelled, missing or since removed shape", () => {
-    const before = sceneGraph([shape("a", 0, 0), shape("b", 0, 200), label("b-t", "b", "DB")]);
-    const after = sceneGraph([shape("x", 300, 0), shape("y", 0, 0), label("y-t", "y", "API")]);
-    expect(sameNode(before, "a", after)).toBeNull();
-    expect(sameNode(before, "gone", after)).toBeNull();
-    expect(sameNode(before, "b", after)).toBeNull();
+  it("keeps a view's mode, its highlighted shape and, once moved, the shape in its middle, by label", () => {
+    expect(placeOf(before, { view, size, mode: "legible", pinned: "b", moved: true })).toEqual({
+      mode: "legible",
+      pinned: "DB",
+      centre: "Cache",
+    });
+    expect(placeOf(before, { view, size, mode: "fit", pinned: null, moved: false })).toEqual({
+      mode: "fit",
+      pinned: null,
+      centre: null,
+    });
+  });
+
+  it("finds the place again in the drawing built anew: the highlighted shape first", () => {
+    expect(restorePlace(after, { mode: "legible", pinned: "DB", centre: "Cache" })).toEqual({
+      pinned: "x",
+      anchor: after.nodes.find((n) => n.id === "x"),
+    });
+    expect(restorePlace(after, { mode: "legible", pinned: null, centre: "Cache" })).toEqual({
+      pinned: null,
+      anchor: after.nodes.find((n) => n.id === "z"),
+    });
+    expect(restorePlace(after, { mode: "fit", pinned: "Gone", centre: null })).toEqual({ pinned: null, anchor: null });
+  });
+});
+
+describe("highlightStyles", () => {
+  const graph = sceneGraph(elements);
+  const base = new Map(elements.map((e) => [e.id, { opacity: 100, strokeWidth: 2 }]));
+  base.set("note", { opacity: 10, strokeWidth: 2 });
+
+  it("dims what the shown shape is not connected to and thickens its arrows", () => {
+    const styles = highlightStyles(graph, "api", base, 15);
+    expect(styles.get("api")).toEqual({ opacity: 100, strokeWidth: 2 });
+    expect(styles.get("db-t")).toEqual({ opacity: 100, strokeWidth: 2 });
+    expect(styles.get("a2")).toEqual({ opacity: 100, strokeWidth: 3 });
+    expect(styles.get("a3")).toEqual({ opacity: 100, strokeWidth: 3 });
+    expect(styles.get("client")).toEqual({ opacity: 15, strokeWidth: 2 });
+    expect(styles.get("a1")).toEqual({ opacity: 15, strokeWidth: 2 });
+    // Already fainter than dimmed: left as it is.
+    expect(styles.get("note")).toEqual({ opacity: 10, strokeWidth: 2 });
+  });
+
+  it("gives every element its own style back with nothing shown", () => {
+    const styles = highlightStyles(graph, null, base, 15);
+    for (const [id, style] of base) expect(styles.get(id)).toEqual(style);
+  });
+});
+
+describe("screen geometry", () => {
+  it("puts a scene area on screen and joins areas and points", () => {
+    expect(screenBox({ minX: 10, minY: 20, maxX: 30, maxY: 40 }, { zoom: 2, scrollX: 5, scrollY: -10 })).toEqual({
+      minX: 30,
+      minY: 20,
+      maxX: 70,
+      maxY: 60,
+    });
+    expect(
+      union([
+        { minX: 0, minY: 5, maxX: 10, maxY: 10 },
+        { minX: -5, minY: 8, maxX: 4, maxY: 20 },
+      ]),
+    ).toEqual({ minX: -5, minY: 5, maxX: 10, maxY: 20 });
+    expect(
+      pointBounds([
+        { x: 3, y: 9 },
+        { x: -1, y: 4 },
+      ]),
+    ).toEqual({ minX: -1, minY: 4, maxX: 3, maxY: 9 });
   });
 });
 
@@ -274,24 +377,47 @@ describe("placeCard", () => {
   const box = (minX: number, minY: number, maxX = minX + 100, maxY = minY + 50) => ({ minX, minY, maxX, maxY });
 
   it("goes right of its shape, level with it, where there is room", () => {
-    expect(placeCard(box(100, 150), card, area, [], 8)).toEqual({ left: 208, top: 150 });
+    expect(placeCard(box(100, 150), card, area, { gap: 8 })).toEqual({ left: 208, top: 150 });
   });
 
   it("goes left of a shape near the right edge, kept inside the pane", () => {
-    expect(placeCard(box(380, 340), card, area, [], 8)).toEqual({ left: 172, top: 292 });
+    expect(placeCard(box(380, 340), card, area, { gap: 8 })).toEqual({ left: 172, top: 292 });
   });
 
   it("goes where it covers none of the shape's neighbours", () => {
     // Near the right edge, with a neighbour on its left: below it instead.
     const neighbour = box(200, 150);
-    expect(placeCard(box(380, 150), card, area, [neighbour], 8)).toEqual({ left: 380, top: 208 });
+    expect(placeCard(box(380, 150), card, area, { avoid: [neighbour], gap: 8 })).toEqual({ left: 380, top: 208 });
   });
 
   it("covers a neighbour rather than leave the pane, then keeps below the shape inside it", () => {
     const everywhere = box(0, 0, 600, 400);
-    expect(placeCard(box(100, 150), card, area, [everywhere], 8)).toEqual({ left: 208, top: 150 });
+    expect(placeCard(box(100, 150), card, area, { avoid: [everywhere], gap: 8 })).toEqual({ left: 208, top: 150 });
     const wide = { minX: 0, minY: 0, maxX: 560, maxY: 380 };
-    expect(placeCard(wide, card, area, [], 8)).toEqual({ left: 8, top: 292 });
+    expect(placeCard(wide, card, area, { gap: 8 })).toEqual({ left: 8, top: 292 });
+  });
+
+  it("never goes over a blocked area (an open list), even to keep off the neighbours", () => {
+    // The list down the pane's left: the card goes right of the shape, over a neighbour.
+    const list = { minX: 0, minY: 0, maxX: 230, maxY: 400 };
+    const neighbour = box(330, 150);
+    expect(placeCard(box(220, 150), card, area, { avoid: [neighbour], blocked: [list], gap: 8 })).toEqual({
+      left: 328,
+      top: 150,
+    });
+  });
+
+  it("shortens the card to fit above or below the shape, clear of an open list, when it fits nowhere whole", () => {
+    // Cassandra in a narrow pane with the list open down its right: no room beside it, and the card
+    // is too tall for above or below. Above has more room: the card goes there, cut to fit.
+    const shape = { minX: 223, minY: 261, maxX: 342, maxY: 357 };
+    const pane = { minX: 8, minY: 8, maxX: 556, maxY: 574 };
+    const list = { minX: 324, minY: 0, maxX: 564, maxY: 618 };
+    expect(placeCard(shape, { width: 224, height: 270 }, pane, { blocked: [list], gap: 8 })).toEqual({
+      left: 100,
+      top: 8,
+      height: 245,
+    });
   });
 });
 
@@ -321,5 +447,24 @@ describe("revealView", () => {
     expect(inView(edge, whole, viewport)).toBe(true);
     const huge = { minX: 0, minY: 0, maxX: 3000, maxY: 300 };
     expect(revealView(huge, { zoom: 1, scrollX: 0, scrollY: 0 }, viewport, 0.6875).zoom).toBe(0.6875);
+  });
+});
+
+describe("openOn", () => {
+  const viewport = { width: 600, height: 400 };
+  const shape = { minX: 1000, minY: 500, maxX: 1140, maxY: 564 };
+
+  it("opens a drawing too big for the view centred on the shape, at the view's zoom", () => {
+    const drawing = { minX: 0, minY: 0, maxX: 3000, maxY: 1200 };
+    const start = { zoom: 0.6875, scrollX: 35, scrollY: 0 };
+    const view = openOn(start, shape, drawing, viewport);
+    expect(view.zoom).toBe(0.6875);
+    expect({ x: 300 / view.zoom - view.scrollX, y: 200 / view.zoom - view.scrollY }).toEqual({ x: 1070, y: 532 });
+  });
+
+  it("leaves a view showing the whole drawing as it is", () => {
+    const drawing = { minX: 900, minY: 400, maxX: 1300, maxY: 700 };
+    const whole = { zoom: 1, scrollX: -800, scrollY: -350 };
+    expect(openOn(whole, shape, drawing, viewport)).toBe(whole);
   });
 });

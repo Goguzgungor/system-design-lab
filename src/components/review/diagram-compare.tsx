@@ -30,8 +30,8 @@ import {
   type Focus,
   type Layout,
 } from "./compare-view";
-import { CanvasMessage, ReadOnlyCanvas, type LegibleViewFor, type SceneSource } from "./read-only-canvas";
-import { labelSize, sceneFlow, sceneGraph } from "./scene-graph";
+import { CanvasMessage, ReadOnlyCanvas, type LegibleViewFor, type Place, type SceneSource } from "./read-only-canvas";
+import { contentBoxes, labelSize, sceneFlow, sceneGraph } from "./scene-graph";
 
 const LAYOUTS: { value: Layout; label: string; icon: LucideIcon }[] = [
   { value: "side-by-side", label: "Side by side", icon: Columns2Icon },
@@ -99,6 +99,8 @@ function ReferenceCanvas({
   direction,
   legibleViewFor,
   wheelScrollsPage,
+  place,
+  onPlaceChange,
   onResize,
 }: {
   graph: Graph;
@@ -106,6 +108,8 @@ function ReferenceCanvas({
   direction: Direction | null;
   legibleViewFor: LegibleViewFor;
   wheelScrollsPage: boolean;
+  place: Place | null;
+  onPlaceChange: (place: Place) => void;
   onResize: (size: Size) => void;
 }) {
   const source = useMemo<SceneSource | null>(() => {
@@ -128,6 +132,8 @@ function ReferenceCanvas({
       viewKey={direction ?? ""}
       wheelScrollsPage={wheelScrollsPage}
       name="the reference"
+      place={place}
+      onPlaceChange={onPlaceChange}
       onResize={onResize}
     />
   );
@@ -231,6 +237,13 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
   const [expanded, setExpanded] = useState(false);
   // The reference's direction for its pane's size (see directionForBox).
   const [direction, setDirection] = useState<Direction | null>(null);
+  // Where each pane was when it last went (another pane focused): it opens there again.
+  const [places, setPlaces] = useState<{ design: Place | null; reference: Place | null }>({
+    design: null,
+    reference: null,
+  });
+  const keepDesignPlace = useCallback((place: Place) => setPlaces((all) => ({ ...all, design: place })), []);
+  const keepReferencePlace = useCallback((place: Place) => setPlaces((all) => ({ ...all, reference: place })), []);
   const sizes = useMemo(() => drawingSizes(graph), [graph]);
   const geometries = useMemo(
     () => ({ LR: referenceGeometry(graph, "LR"), TB: referenceGeometry(graph, "TB") }),
@@ -240,7 +253,9 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
 
   const onReferenceResize = useCallback(
     (box: Size) => {
-      if (box.width > 0 && box.height > 0) setDirection(directionForBox(graph.direction, sizes, box));
+      if (box.width > 0 && box.height > 0) {
+        setDirection((current) => directionForBox(graph.direction, sizes, box, current ?? graph.direction));
+      }
     },
     [graph.direction, sizes],
   );
@@ -250,10 +265,14 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
     [direction, geometries],
   );
   // The owner's design opens whole wherever its own labels stay legible, whatever the reference's
-  // scale; else legible at the start of its flow.
+  // scale; else legible at the start of its flow, showing as much of it as that allows.
   const designViewFor = useCallback<LegibleViewFor>(
     (viewport, bounds, elements) =>
-      designView(bounds, viewport, { labelSize: labelSize(elements), flow: sceneFlow(sceneGraph(elements)) }),
+      designView(bounds, viewport, {
+        labelSize: labelSize(elements),
+        flow: sceneFlow(sceneGraph(elements)),
+        content: contentBoxes(elements),
+      }),
     [],
   );
 
@@ -350,6 +369,8 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
             viewKey="design"
             wheelScrollsPage={!expanded}
             name="your design"
+            place={places.design}
+            onPlaceChange={keepDesignPlace}
           />
         ) : (
           <CanvasMessage>Loading diagram…</CanvasMessage>
@@ -373,6 +394,8 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
             direction={direction}
             legibleViewFor={referenceViewFor}
             wheelScrollsPage={!expanded}
+            place={places.reference}
+            onPlaceChange={keepReferencePlace}
             onResize={onReferenceResize}
           />
         ) : (
@@ -395,9 +418,8 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
             Your design and the reference
           </h2>
           <p className="text-xs text-muted-foreground">
-            {expanded
-              ? "Scroll or drag to pan, pinch or Ctrl + scroll to zoom. Esc to close."
-              : "Drag to pan, pinch or Ctrl + scroll to zoom. Focus gives one drawing the whole width."}
+            {expanded ? "Scroll or drag to pan" : "Drag to pan"}, pinch or Ctrl + scroll to zoom. Hover a box to see
+            its connections; click one to follow it. Components lists every box.{expanded && " Esc to close."}
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
