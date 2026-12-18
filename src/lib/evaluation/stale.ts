@@ -47,6 +47,7 @@ export const STALE_GRADING_ERROR = "The grading did not finish (the server may h
  */
 export function settledGrading(followUp: FollowUp, { hasJob, bootId }: { hasJob: boolean; bootId: string }): FollowUp {
   const { grading } = followUp;
+  // No time cutoff while a job exists: its CLI run always settles (SIGTERM at the timeout, SIGKILL 5 s later; see `exec`).
   if (grading?.status !== "running" || hasJob) return followUp;
   const error = grading.bootId === bootId ? STALE_GRADING_ERROR : DEAD_GRADING_ERROR;
   return { ...followUp, grading: { ...grading, status: "error", error } };
