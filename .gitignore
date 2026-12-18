@@ -45,3 +45,6 @@ next-env.d.ts
 
 # agent workspace
 /.superpowers/
+
+# acceptance screenshots (local evidence, not source)
+docs/acceptance/**/*.png
