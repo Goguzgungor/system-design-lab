@@ -85,7 +85,15 @@ const locks = (lockHolder.__sdlAttemptLocks ??= new Map<string, Promise<void>>()
 
 /** Serialises read-modify-write cycles per attempt (in-process; the app is a single local server). */
 export async function withAttemptLock<T>(slug: string, id: string, fn: () => Promise<T>): Promise<T> {
-  const key = `${slug}/${id}`;
+  return withLock(`${slug}/${id}`, fn);
+}
+
+/** Serialises making and removing a question's folder (creating an attempt, deleting the last one). */
+function withQuestionLock<T>(slug: string, fn: () => Promise<T>): Promise<T> {
+  return withLock(`question:${slug}`, fn);
+}
+
+async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = locks.get(key) ?? Promise.resolve();
   const run = prev.then(fn, fn);
   const tail = run.then(
@@ -137,7 +145,8 @@ export async function createAttempt(
     revealedClarifications: [],
     selfCheck: {},
   };
-  await writeAttempt(attempt);
+  // Once its folder exists, the question folder is no longer empty, so a delete leaves it alone.
+  await withQuestionLock(slug, () => writeAttempt(attempt));
   if (scene) await writeFileAtomic(sceneFile(slug, attempt.id), JSON.stringify(scene));
   return attempt;
 }
@@ -244,13 +253,16 @@ export async function finishAttempt(slug: string, id: string, elapsedSeconds: nu
 export async function deleteAttempt(slug: string, id: string): Promise<void> {
   const dir = attemptDir(slug, id);
   await withAttemptLock(slug, id, () => fs.rm(dir, { recursive: true, force: true }));
-  try {
-    await fs.rmdir(path.dirname(dir));
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    // Other attempts are left (or the folder is already gone).
-    if (code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "ENOENT") throw err;
-  }
+  // Not while an attempt of the question is being created: its folder may not be made yet.
+  await withQuestionLock(slug, async () => {
+    try {
+      await fs.rmdir(path.dirname(dir));
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      // Other attempts are left (or the folder is already gone).
+      if (code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "ENOENT") throw err;
+    }
+  });
 }
 
 export async function getScene(slug: string, id: string): Promise<StoredScene | null> {

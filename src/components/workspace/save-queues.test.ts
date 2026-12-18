@@ -99,7 +99,8 @@ describe("createSaveQueues: a drawing changed in another tab", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(finished).not.toHaveBeenCalled();
-    expect(queues.sceneConflict).toBe(true);
+    // The page opened without a drawing, so this one holds edits a reload would lose.
+    expect(queues.sceneConflict).toBe("unsaved-changes");
     expect(queues.unsaved()).toEqual({ scene, attempt: null });
 
     const panned = { ...scene, appState: { scrollX: 99 } };
@@ -133,9 +134,68 @@ describe("createSaveQueues: a drawing changed in another tab", () => {
     queues.onSceneConflict(listener);
     await queues.checkForChanges();
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(queues.sceneConflict).toBe(true);
+    expect(queues.sceneConflict).toBe("unchanged");
     // No drawing of this tab's to keep.
     expect(queues.unsaved()).toBeNull();
+    expect(queues.conflictDrawing()).toBeNull();
+  });
+
+  it("has nothing to lose when the conflicted drawing differs from the one this tab saved only in the view", async () => {
+    const queues = queuesFor();
+    queues.scene.push(scene);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.mocked(saveSceneRequest).mockRejectedValue(sceneChanged());
+
+    // Panning (and Excalidraw bumping versions) is no edit.
+    queues.scene.push({ elements: [{ id: "a", version: 5 }], appState: { scrollX: 300 }, files: {} });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queues.sceneConflict).toBe("unchanged");
+  });
+
+  it("compares with the drawing the page opened with until this tab saves one", async () => {
+    vi.mocked(saveSceneRequest).mockRejectedValue(sceneChanged());
+    const opened = queuesFor({ scene });
+    opened.scene.push({ ...scene, appState: { scrollX: 300 } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(opened.sceneConflict).toBe("unchanged");
+
+    const edited = queuesFor({ scene });
+    edited.scene.push({ ...scene, elements: [{ id: "a" }, { id: "b" }] });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(edited.sceneConflict).toBe("unsaved-changes");
+  });
+
+  it("tells listeners again when the conflicted drawing gains edits, and hands that drawing out", async () => {
+    vi.mocked(saveSceneRequest).mockRejectedValue(sceneChanged());
+    const queues = queuesFor({ scene });
+    const listener = vi.fn();
+    queues.onSceneConflict(listener);
+    queues.scene.push({ ...scene, appState: { scrollX: 300 } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const edited = { ...scene, elements: [{ id: "a" }, { id: "b" }] };
+    queues.scene.push(edited);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queues.sceneConflict).toBe("unsaved-changes");
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(queues.conflictDrawing()).toEqual(edited);
+  });
+
+  it("drops the conflicted drawing for good once discarded: nothing unsaved, nothing to lose", async () => {
+    vi.mocked(saveSceneRequest).mockRejectedValue(sceneChanged());
+    const queues = queuesFor();
+    queues.scene.push(scene);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queues.sceneConflict).toBe("unsaved-changes");
+
+    queues.discardConflict();
+    expect(queues.sceneConflict).toBe("unchanged");
+    expect(queues.unsaved()).toBeNull();
+    queues.scene.push({ ...scene, elements: [{ id: "a" }, { id: "b" }] });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queues.sceneConflict).toBe("unchanged");
+    expect(queues.conflictDrawing()).toBeNull();
   });
 
   it("on a check, ignores this tab's own newer drawing, an unchanged one, and one this tab is about to save", async () => {
@@ -147,7 +207,7 @@ describe("createSaveQueues: a drawing changed in another tab", () => {
     queues.scene.push(scene);
     vi.mocked(getAttemptRequest).mockResolvedValue(serverAttempt({ sceneSavedAt: LATER, sceneSavedBy: "tab-b" }));
     await queues.checkForChanges();
-    expect(queues.sceneConflict).toBe(false);
+    expect(queues.sceneConflict).toBe("none");
   });
 
   it("on a check, reports an attempt finished elsewhere", async () => {
@@ -157,12 +217,26 @@ describe("createSaveQueues: a drawing changed in another tab", () => {
     queues.onFinishedElsewhere(finished);
     await queues.checkForChanges();
     expect(finished).toHaveBeenCalledTimes(1);
-    expect(queues.sceneConflict).toBe(false);
+    expect(queues.sceneConflict).toBe("none");
+  });
+
+  it("keeps its own id once it has sent a drawing under it", async () => {
+    const saved = queuesFor();
+    saved.scene.push(scene);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(saved.continueAs("tab-before-reload")).toBe(false);
+    expect(saved.sceneOrigin().tabId).toBe("tab-a");
+
+    const beaconed = queuesFor();
+    beaconed.scene.push(scene);
+    beaconed.scene.flushWithBeacon();
+    expect(beaconed.continueAs("tab-before-reload")).toBe(false);
+    expect(beaconed.sceneOrigin().tabId).toBe("tab-a");
   });
 
   it("saves as the tab a restored draft came from, so that tab's beacon isn't taken for another tab", async () => {
     const queues = queuesFor();
-    queues.continueAs("tab-before-reload");
+    expect(queues.continueAs("tab-before-reload")).toBe(true);
     expect(queues.sceneOrigin()).toEqual({ sceneBase: SAVED_AT, tabId: "tab-before-reload" });
     queues.scene.push(scene);
     await vi.advanceTimersByTimeAsync(1000);
@@ -205,6 +279,26 @@ describe("createSaveQueues", () => {
     queues.attempt.push({ ...initial, elapsedSeconds: 30 });
     await vi.advanceTimersByTimeAsync(1000);
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("is still saving while a change waits, is sent or is retried, not once it is stored or refused", async () => {
+    const queues = createSaveQueues("url-shortener", "20261218-043415-e9vr", initial);
+    expect(queues.stillSaving).toBe(false);
+    queues.attempt.push({ ...initial, elapsedSeconds: 20 });
+    expect(queues.stillSaving).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queues.stillSaving).toBe(false);
+
+    vi.mocked(saveSceneRequest).mockRejectedValue(new TypeError("Failed to fetch"));
+    queues.scene.push(scene);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queues.scene.error?.retrying).toBe(true);
+    expect(queues.stillSaving).toBe(true);
+
+    vi.mocked(saveSceneRequest).mockRejectedValue(new ApiError("Invalid input", 400));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(queues.scene.error?.retrying).toBe(false);
+    expect(queues.stillSaving).toBe(false);
   });
 
   it("shows a rejected save with the server's message and does not retry it", async () => {

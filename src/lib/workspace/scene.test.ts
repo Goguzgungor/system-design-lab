@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  dropPosition,
+  drawingSignature,
   initialSceneData,
   insertionPoint,
   sceneSignature,
@@ -192,5 +194,76 @@ describe("insertionPoint", () => {
     }
     // A centre too far left moves right of the line.
     expect(insertionPoint({ x: 100, y: 300 }, size, [], 240)).toEqual({ x: 240, y: 264 });
+  });
+});
+
+describe("drawingSignature", () => {
+  const drawing = [
+    el("box", { x: 100, y: 40, width: 180, height: 72, strokeColor: "#1e1e1e", backgroundColor: "#a5d8ff" }),
+    el("label", { type: "text", containerId: "box", text: "API", x: 170, y: 64, width: 40, height: 25 }),
+    el("arrow", {
+      type: "arrow",
+      x: 280,
+      y: 76,
+      points: [
+        [0, 0],
+        [120, 0],
+      ],
+      endBinding: { elementId: "db" },
+    }),
+  ];
+
+  it("ignores what Excalidraw changes by itself: versions, order, and re-measured labels", () => {
+    const touched = [
+      { ...drawing[2], version: 7, versionNonce: 3 },
+      { ...drawing[1], version: 4, x: 168.5, y: 63.2, width: 43.1, height: 24.6 },
+      { ...drawing[0], version: 2, updated: 99 },
+    ];
+    expect(drawingSignature(touched)).toBe(drawingSignature(drawing));
+  });
+
+  it("changes when the user edits the drawing", () => {
+    const base = drawingSignature(drawing);
+    expect(drawingSignature([{ ...drawing[0], x: 140 }, drawing[1], drawing[2]])).not.toBe(base);
+    expect(drawingSignature([drawing[0], { ...drawing[1], text: "Gateway" }, drawing[2]])).not.toBe(base);
+    expect(drawingSignature([{ ...drawing[0], backgroundColor: "#ffc9c9" }, drawing[1], drawing[2]])).not.toBe(base);
+    expect(drawingSignature([drawing[0], drawing[1]])).not.toBe(base);
+    expect(drawingSignature([...drawing, el("cache", { x: 400 })])).not.toBe(base);
+    const bent = {
+      ...drawing[2],
+      points: [
+        [0, 0],
+        [160, 40],
+      ],
+    };
+    expect(drawingSignature([drawing[0], drawing[1], bent])).not.toBe(base);
+  });
+
+  it("skips deleted elements and anything that isn't an element", () => {
+    expect(drawingSignature([...drawing, el("gone", { isDeleted: true }), null, 3])).toBe(drawingSignature(drawing));
+  });
+});
+
+describe("dropPosition", () => {
+  const size = { width: 180, height: 72 };
+
+  it("centres the shape on the pointer when that is right of the panel", () => {
+    expect(dropPosition({ x: 500, y: 300 }, size, [], 240)).toEqual({ x: 410, y: 264 });
+  });
+
+  it("puts a shape dropped under the panel at the panel's edge when that spot is free", () => {
+    expect(dropPosition({ x: 100, y: 300 }, size, [], 240)).toEqual({ x: 240, y: 264 });
+  });
+
+  it("moves a shape dropped under the panel right of it, to a spot clear of the shapes there", () => {
+    const neighbour = { ...el("cdn", { x: 240, y: 264 }), width: 180, height: 72 };
+    const at = dropPosition({ x: 100, y: 300 }, size, [neighbour], 240);
+    expect(at.x).toBeGreaterThanOrEqual(240);
+    const overlaps =
+      at.x < neighbour.x + neighbour.width + 20 &&
+      at.x + size.width > neighbour.x - 20 &&
+      at.y < neighbour.y + neighbour.height + 20 &&
+      at.y + size.height > neighbour.y - 20;
+    expect(overlaps).toBe(false);
   });
 });

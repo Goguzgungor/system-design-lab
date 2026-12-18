@@ -184,3 +184,63 @@ export function insertionPoint(
   }
   return start;
 }
+
+/**
+ * Top-left corner for a shape dropped at `pointer`: centred on it, as dropped. Dropped under the
+ * properties panel (left of `minX`), it moves right of the panel, to the nearest spot there that is clear
+ * of other shapes (see `insertionPoint`).
+ */
+export function dropPosition(
+  pointer: Point,
+  size: { width: number; height: number },
+  elements: readonly SceneElementLike[],
+  minX: number,
+): Point {
+  const asDropped = { x: pointer.x - size.width / 2, y: pointer.y - size.height / 2 };
+  if (asDropped.x >= minX) return asDropped;
+  return insertionPoint({ x: minX + size.width / 2, y: pointer.y }, size, elements, minX);
+}
+
+/** Bookkeeping Excalidraw updates on its own (or that follows from other elements), not the user's edits. */
+const MANAGED_KEYS = new Set(["version", "versionNonce", "updated", "seed", "index", "boundElements"]);
+/** Excalidraw measures text again (when fonts load, say): its size isn't something the user set. */
+const MEASURED_TEXT_KEYS = new Set(["width", "height", "baseline"]);
+/** A label inside a shape is positioned by Excalidraw. */
+const PLACED_LABEL_KEYS = new Set(["x", "y"]);
+
+function canonical(value: unknown): unknown {
+  if (typeof value === "number") return Math.round(value * 10) / 10;
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.keys(record)
+      .sort()
+      .map((key) => [key, canonical(record[key])]);
+  }
+  return value;
+}
+
+/**
+ * What the user drew, as a string: equal for two scenes exactly when the drawing differs only in what
+ * Excalidraw changes by itself (versions, element order, re-measured text). The view (scroll, zoom) is
+ * not part of it. Used to tell whether a drawing has edits that saving it would keep.
+ */
+export function drawingSignature(elements: readonly unknown[]): string {
+  const parts: [id: string, content: string][] = [];
+  for (const element of elements) {
+    if (!element || typeof element !== "object") continue;
+    const e = element as Record<string, unknown>;
+    if (typeof e.id !== "string" || e.isDeleted === true) continue;
+    const isText = e.type === "text";
+    const isLabel = isText && typeof e.containerId === "string";
+    const keys = Object.keys(e)
+      .filter(
+        (key) =>
+          !MANAGED_KEYS.has(key) && !(isText && MEASURED_TEXT_KEYS.has(key)) && !(isLabel && PLACED_LABEL_KEYS.has(key)),
+      )
+      .sort();
+    parts.push([e.id, JSON.stringify(keys.map((key) => [key, canonical(e[key])]))]);
+  }
+  parts.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify(parts);
+}

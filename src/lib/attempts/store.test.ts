@@ -300,6 +300,38 @@ describe("attempts", () => {
     expect(await fs.readdir(path.join(dir, "attempts"))).toEqual([]);
   });
 
+  it("removing the emptied question folder doesn't break an attempt being created there at the same time", async () => {
+    const last = await createAttempt("one");
+    const questionDir = path.join(dir, "attempts", "one");
+    const realMkdir = fs.mkdir.bind(fs);
+    let madeQuestionDir!: () => void;
+    const questionDirMade = new Promise<void>((resolve) => (madeQuestionDir = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>((resolve) => (resume = resolve));
+    // `mkdir -p` makes the question folder, then (a moment later) the attempt's folder inside it.
+    vi.spyOn(fs, "mkdir").mockImplementation(async (target, options) => {
+      if (String(target).startsWith(questionDir + path.sep) && String(target) !== attemptDir("one", last.id)) {
+        await realMkdir(path.dirname(String(target)), { recursive: true });
+        madeQuestionDir();
+        await resumed;
+        await realMkdir(String(target));
+        return undefined;
+      }
+      return realMkdir(target, options);
+    });
+
+    const creating = createAttempt("one");
+    await questionDirMade;
+    const deleting = deleteAttempt("one", last.id);
+    // Give the delete time to reach the question folder while the new attempt's folder isn't made yet.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    resume();
+    const [created] = await Promise.all([creating, deleting]);
+
+    expect(await getAttempt("one", created.id)).toMatchObject({ id: created.id });
+    expect(await fs.readdir(questionDir)).toEqual([created.id]);
+  });
+
   it("returns null scene when none saved, and deletes attempts", async () => {
     const a = await createAttempt("one");
     expect(await getScene("one", a.id)).toBeNull();

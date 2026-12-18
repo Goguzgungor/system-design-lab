@@ -9,7 +9,7 @@ import { componentSkeleton } from "@/lib/canvas/skeletons";
 import { CATEGORY_STYLE, shapeFor, SIZE_FOR } from "@/lib/canvas/styles";
 import { cn } from "@/lib/utils";
 import { groupPalette, type PaletteEntry } from "@/lib/workspace/palette";
-import { insertionPoint, viewportCenter, visibleLeftEdge, type Point } from "@/lib/workspace/scene";
+import { dropPosition, insertionPoint, viewportCenter, visibleLeftEdge, type Point } from "@/lib/workspace/scene";
 import type { CanvasHandle } from "./canvas";
 
 export interface PaletteComponent extends PaletteEntry {
@@ -70,15 +70,18 @@ function insertAtCenter(canvas: CanvasHandle, component: PaletteComponent): void
   insert(canvas, component, at);
 }
 
-/** Adds a component centred on the drop point, moved right of the properties panel if dropped under it. */
+/**
+ * Adds a component centred on the drop point; dropped under the properties panel, it moves right of the
+ * panel, to a spot clear of the shapes there.
+ */
 function insertAtPointer(canvas: CanvasHandle, component: PaletteComponent, event: globalThis.DragEvent): void {
   const appState = canvas.api.getAppState();
-  const size = SIZE_FOR(shapeFor(component.category));
-  const pointer = canvas.lib.viewportCoordsToSceneCoords(event, appState);
-  const at = {
-    x: Math.max(pointer.x - size.width / 2, visibleLeftEdge(appState, PROPERTIES_PANEL_INSET)),
-    y: pointer.y - size.height / 2,
-  };
+  const at = dropPosition(
+    canvas.lib.viewportCoordsToSceneCoords(event, appState),
+    SIZE_FOR(shapeFor(component.category)),
+    canvas.api.getSceneElements(),
+    visibleLeftEdge(appState, PROPERTIES_PANEL_INSET),
+  );
   insert(canvas, component, at);
 }
 

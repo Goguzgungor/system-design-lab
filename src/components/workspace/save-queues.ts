@@ -12,6 +12,7 @@ import {
 import { sceneSavedSince } from "@/lib/attempts/scene-version";
 import type { StoredScene } from "@/lib/attempts/types";
 import { applyAttemptPatch, attemptPatch, type AttemptFields } from "@/lib/workspace/attempt-patch";
+import { drawingSignature } from "@/lib/workspace/scene";
 import { createSaveQueue, type SaveError, type SaveState } from "@/lib/workspace/save-queue";
 
 /** Statuses worth retrying although they are 4xx: the server is busy or slow, not refusing the data. */
@@ -33,6 +34,12 @@ export function isPermanentFailure(err: unknown): boolean {
 const newTabId = () => crypto.randomUUID();
 
 /**
+ * Whether another tab saved a newer drawing: "none"; "unchanged" when this tab's drawing has no edits
+ * beyond what it last saved (or opened with), so reloading loses nothing; "unsaved-changes" when it has.
+ */
+export type SceneConflict = "none" | "unchanged" | "unsaved-changes";
+
+/**
  * One queue for the drawing, one for the rest (notes, clarifications, elapsed time).
  *
  * A 409 means the attempt was finished elsewhere: the payload can never be saved, so it is dropped (no
@@ -43,8 +50,10 @@ const newTabId = () => crypto.randomUUID();
  * The drawing is saved whole, so each save says what it is based on: the `sceneSavedAt` of the page load,
  * then the one each confirmed save returns, plus this tab's id. When another tab saved a newer drawing
  * the server answers 409 "scene-changed"; from then on this tab's drawing is out of date for good: it is
- * no longer sent (no saves, no beacons), kept as unsaved (it goes into the tab's draft), and the conflict
- * listeners are told. `checkForChanges` finds the same out without a save (on showing the tab again).
+ * no longer sent (no saves, no beacons), kept as unsaved (it goes into the tab's draft) until the page
+ * discards it, and the conflict listeners are told, also when it is found to hold edits (compared with
+ * the drawing this tab last saved or opened with). `checkForChanges` finds the same out without a save
+ * (on showing the tab again).
  *
  * `onSettled` is called whenever nothing is left unsaved (everything stored, or rejected for good). It is
  * wired here rather than subscribed from the page, so it also hears a save that completes after the page
@@ -55,10 +64,13 @@ export function createSaveQueues(
   attemptId: string,
   initial: AttemptFields,
   {
+    scene: openedScene = null,
     sceneSavedAt = null,
     tabId: initialTabId,
     onSettled,
   }: {
+    /** The drawing the page opened with (null: none). */
+    scene?: StoredScene | null;
     /** The page's `sceneSavedAt` (null: no drawing saved yet). */
     sceneSavedAt?: string | null;
     tabId?: string;
@@ -77,32 +89,54 @@ export function createSaveQueues(
   let tabId = initialTabId ?? newTabId();
   /** The drawing version this tab's next save is based on. */
   let sceneBase = sceneSavedAt;
+  /** The drawing behind `sceneBase`, as this tab knows it: what edits are measured against. */
+  let baseScene = openedScene;
   /** Set once another tab saved a newer drawing; then the drawing below is all this tab keeps of its own. */
   let conflict = false;
   let conflictScene: StoredScene | null = null;
+  /** The page gave up this tab's conflicted drawing (reloading, or copied elsewhere). */
+  let discarded = false;
+  let conflictState: SceneConflict = "none";
 
-  function enterConflict() {
-    if (conflict) return;
-    conflict = true;
+  function updateConflict() {
+    const next: SceneConflict = !conflict
+      ? "none"
+      : conflictScene &&
+          drawingSignature(conflictScene.elements) !== drawingSignature(baseScene?.elements ?? [])
+        ? "unsaved-changes"
+        : "unchanged";
+    if (next === conflictState) return;
+    conflictState = next;
     conflictListeners.forEach((listener) => listener());
   }
 
+  function keepConflicted(next: StoredScene) {
+    if (!discarded) conflictScene = next;
+    conflict = true;
+    updateConflict();
+  }
+
+  /** A drawing went out under `tabId`: from then on this tab keeps that id. */
+  let sentScene = false;
+
   const scene = createSaveQueue<StoredScene>({
     save: async (next) => {
-      if (conflict) {
-        conflictScene = next;
-        return;
-      }
+      if (conflict) return keepConflicted(next);
       try {
+        sentScene = true;
         sceneBase = await saveSceneRequest(slug, attemptId, next, { baseSceneSavedAt: sceneBase, tabId });
+        baseScene = next;
       } catch (err) {
         if (!isSceneChanged(err)) return unlessFinished(err);
-        conflictScene = next;
-        enterConflict();
+        keepConflicted(next);
       }
     },
     // Nothing to send once out of date; the drawing stays in the draft.
-    beacon: (next) => conflict || sendSceneBeacon(slug, attemptId, next, { baseSceneSavedAt: sceneBase, tabId }),
+    beacon: (next) => {
+      if (conflict) return true;
+      sentScene = true;
+      return sendSceneBeacon(slug, attemptId, next, { baseSceneSavedAt: sceneBase, tabId });
+    },
     isPermanent: isPermanentFailure,
   });
   const attempt = createSaveQueue<AttemptFields>({
@@ -151,7 +185,10 @@ export function createSaveQueues(
       return;
     }
     if (scene.unsaved || conflict) return;
-    if (sceneSavedSince(current.sceneSavedAt, sceneBase) && current.sceneSavedBy !== tabId) enterConflict();
+    if (sceneSavedSince(current.sceneSavedAt, sceneBase) && current.sceneSavedBy !== tabId) {
+      conflict = true;
+      updateConflict();
+    }
   }
 
   return {
@@ -159,9 +196,28 @@ export function createSaveQueues(
     attempt,
     unsaved,
     checkForChanges,
-    /** Whether another tab saved a newer drawing: this tab's drawing is no longer saved. */
-    get sceneConflict() {
-      return conflict;
+    /** Whether another tab saved a newer drawing (this tab's drawing is no longer saved), see `SceneConflict`. */
+    get sceneConflict(): SceneConflict {
+      return conflictState;
+    },
+    /**
+     * Whether a change is waiting, being sent or being retried: work that still gets saved if the page
+     * stays. Not a change the server refused (it waits for the next edit) nor a conflicted drawing.
+     */
+    get stillSaving(): boolean {
+      return [scene, attempt].some(
+        (queue) => queue.state === "pending" || queue.state === "saving" || Boolean(queue.error?.retrying),
+      );
+    },
+    /** This tab's conflicted drawing, while it is kept (to copy it elsewhere). */
+    conflictDrawing(): StoredScene | null {
+      return conflictScene;
+    },
+    /** Gives up this tab's conflicted drawing for good: it is no longer kept as unsaved. */
+    discardConflict() {
+      discarded = true;
+      conflictScene = null;
+      updateConflict();
     },
     /** What a draft of this tab's drawing is based on, to tell on reload whether it is still current. */
     sceneOrigin(): { sceneBase: string | null; tabId: string } {
@@ -169,10 +225,13 @@ export function createSaveQueues(
     },
     /**
      * Saves as `previousTabId` from now on: the tab a restored draft was written by (before a reload), so
-     * the drawing that tab's beacon stored isn't taken for another tab's.
+     * the drawing that tab's beacon stored isn't taken for another tab's. False (keeping this tab's id)
+     * once a drawing went out under that id.
      */
-    continueAs(previousTabId: string) {
+    continueAs(previousTabId: string): boolean {
+      if (sentScene) return false;
       tabId = previousTabId;
+      return true;
     },
     onSceneConflict(listener: () => void): () => void {
       conflictListeners.add(listener);
@@ -195,12 +254,12 @@ export type SaveQueues = ReturnType<typeof createSaveQueues>;
 export const attemptJson = (state: AttemptFields) =>
   JSON.stringify([state.notes, state.revealedClarifications, state.elapsedSeconds]);
 
-/** Whether another tab saved a newer drawing (see `createSaveQueues`); false on the server. */
-export function useSceneConflict(queues: Pick<SaveQueues, "onSceneConflict" | "sceneConflict">): boolean {
+/** Whether another tab saved a newer drawing (see `SceneConflict`); "none" on the server. */
+export function useSceneConflict(queues: Pick<SaveQueues, "onSceneConflict" | "sceneConflict">): SceneConflict {
   return useSyncExternalStore(
     queues.onSceneConflict,
     () => queues.sceneConflict,
-    () => false,
+    () => "none" as const,
   );
 }
 
