@@ -14,7 +14,7 @@ const failed: EvaluationSummary = {
   status: "error",
   startedAt,
   finishedAt: "2026-12-18T10:01:00.000Z",
-  error: "claude timed out after 5 minutes",
+  error: "claude timed out after 10 minutes",
 };
 const done: EvaluationSummary = {
   status: "done",
@@ -34,7 +34,7 @@ function render(state: EvaluationState, children: ReactNode = FOLLOW_UPS, { empt
       attemptId="20261218-100657-dlmu"
       state={state}
       settings={{ evaluatorModel: "opus", feedbackLanguage: "en" }}
-      timeoutMs={300_000}
+      timeoutMs={600_000}
       empty={empty}
     >
       {children}
@@ -74,7 +74,7 @@ describe("EvaluationPanel", () => {
 
   it("shows the error with a retry; an earlier result only as the previous evaluation, collapsed", () => {
     const html = render({ summary: failed, result: previous });
-    expect(html).toContain("claude timed out after 5 minutes");
+    expect(html).toContain("claude timed out after 10 minutes");
     expect(html).toMatch(button("Try again"));
     expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>[\s\S]*Previous evaluation/);
     expect(html).not.toContain("FOLLOW-UPS SLOT");

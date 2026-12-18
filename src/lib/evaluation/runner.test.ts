@@ -137,6 +137,14 @@ describe("startEvaluation", () => {
     expect(result.unbackedShortcomings).toEqual([
       { dimension: "requirements", what: "No shard sizing", basis: "Shard sizing" },
     ]);
+    // The fake scores 1, 2, 3, 4, 1, 2, 3 and lists shortcomings only for the first dimension.
+    expect(result.unexplainedScores).toEqual([
+      { dimension: "estimation", score: 2 },
+      { dimension: "api-data-model", score: 3 },
+      { dimension: "scalability", score: 1 },
+      { dimension: "reliability", score: 2 },
+      { dimension: "tradeoffs", score: 3 },
+    ]);
     expect(await getEvaluation(SLUG, a.id)).toEqual(result);
 
     const md = await fs.readFile(path.join(dirOf, "evaluation.md"), "utf8");
@@ -147,6 +155,7 @@ describe("startEvaluation", () => {
     expect(md).toContain("## Beyond the bar");
     expect(md).toContain("No read replicas (Key point: Point 2); Single database (Gap: No replication)");
     expect(md).not.toContain("No shard sizing");
+    expect(md).not.toMatch(/unexplained|unbacked/i);
 
     const followUps = await readJson<{ sessionId: string; followUps: FollowUp[] }>(path.join(dirOf, "followups.json"));
     expect(followUps).toEqual({

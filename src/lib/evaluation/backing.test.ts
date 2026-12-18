@@ -56,10 +56,43 @@ describe("backShortcomings", () => {
     ]);
   });
 
+  it("records each dimension scored below 4 that has no backed shortcoming left to explain it", () => {
+    const base = output([]);
+    const out = backShortcomings(
+      {
+        ...base,
+        dimensions: base.dimensions.map((d, i) => ({
+          ...d,
+          score: ([2, 3, 4, 1, 2, 3, 2] as const)[i],
+          shortcomings: [
+            [{ what: "Backed", basis: "kp-a" }],
+            [{ what: "Beyond the bar only", basis: "Redis sizing" }],
+            [],
+            [],
+            [{ what: "Backed by a gap", basis: "Few clarifying questions" }],
+            [],
+            [],
+          ][i],
+        })),
+      },
+      keyPoints,
+    );
+    // requirements (2) and scalability (2) are explained; api-data-model scored 4 needs nothing; estimation's
+    // only shortcoming was unbacked.
+    expect(out.unexplainedScores).toEqual([
+      { dimension: "estimation", score: 3 },
+      { dimension: "architecture", score: 1 },
+      { dimension: "reliability", score: 3 },
+      { dimension: "tradeoffs", score: 2 },
+    ]);
+  });
+
   it("leaves dimensions without a shortcomings list alone", () => {
     const legacy = evaluationResult();
     const out = backShortcomings(legacy, keyPoints);
     expect(out.dimensions).toEqual(legacy.dimensions);
     expect(out.unbackedShortcomings).toEqual([]);
+    // Saved before shortcomings existed: there was nothing to explain a score with.
+    expect(out.unexplainedScores).toEqual([]);
   });
 });

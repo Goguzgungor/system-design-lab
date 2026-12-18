@@ -108,6 +108,11 @@ export interface EvaluationResult {
    */
   unbackedShortcomings?: { dimension: DimensionId; what: string; basis: string }[];
   /**
+   * Dimensions scored below 4 with no backed shortcoming left to explain the score: recorded by
+   * `backShortcomings` for debugging the grader, never shown. Absent in evaluations saved before it was.
+   */
+  unexplainedScores?: { dimension: DimensionId; score: RubricScore }[];
+  /**
    * Reference depth not expected in the interview's time at this level: for learning, never counted
    * against the candidate. Absent in evaluations saved before it was asked for.
    */
