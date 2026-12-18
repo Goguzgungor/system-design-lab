@@ -1,12 +1,15 @@
-import { directionForBox, FIT_COVERAGE, INLINE_MIN_SCALE, type Size } from "@/components/diagram/fit";
-import { layoutGraph, type Direction } from "@/lib/canvas/layout";
+import { directionForBox, type DrawingSize, INLINE_MIN_SCALE, MIN_LABEL_PX, type Size } from "@/components/diagram/fit";
+import { LABEL_FONT_SIZE, layoutGraph, type Direction } from "@/lib/canvas/layout";
 import type { Graph } from "@/lib/content/schema";
 
 export type Layout = "side-by-side" | "stacked";
 /** The pane given the whole section (the other collapses to a strip), or none. */
 export type Focus = "design" | "reference" | null;
-
-export { FIT_COVERAGE };
+/**
+ * How a pane shows its drawing: "legible" with labels at 11px or more, at the start of its flow
+ * (the whole drawing where that is legible), or "fit" with the whole drawing filling the pane.
+ */
+export type ViewMode = "legible" | "fit";
 
 /** Scene coordinates of a drawing's (or a shape's) outer edges. */
 export interface Bounds {
@@ -33,6 +36,14 @@ export interface Flow {
 export const VIEW_MARGIN = 24;
 /** Fitted, a drawing is never enlarged past 100 %. */
 export const FIT_MAX_ZOOM = 1;
+/** Fitted, a drawing keeps this much screen space from the pane's edges. */
+export const FIT_PADDING = 16;
+/** Fitted, a drawing stays this far above the pane's bottom, clear of its view buttons (38px). */
+export const VIEW_BUTTONS_ROOM = 44;
+/** Excalidraw's smallest zoom. */
+export const EXCALIDRAW_MIN_ZOOM = 0.1;
+/** However small its labels, a design's legible view never zooms in further than this. */
+const MAX_LEGIBLE_ZOOM = 2;
 /** A collapsed pane's strip: its width side by side, its height stacked (Tailwind size-10). */
 export const STRIP_SIZE = 40;
 
@@ -42,21 +53,48 @@ const AXES = {
 } as const;
 
 /**
- * How a drawing opens in a viewport. Zoom: fitted whole at `coverage` of the view, never enlarged
- * past `maxZoom` and never shrunk below `minZoom`. Position, per axis: centred where the drawing
- * fits. Where it overflows, the drawing's start (its top or left edge, a margin inside the view)
- * shows; but with a `flow`, the axis across the flow is centred on the flow's entry shapes instead
- * (as many as fit, from the first), stopping a margin past the drawing's edge.
+ * Zoom at which a drawing fills a viewport less `padding` on every side (on the axis that runs out
+ * first), never past `maxZoom`. Not rounded to a zoom step, as Excalidraw's own fit is.
+ */
+function fitZoom(bounds: Bounds, viewport: Size, padding: number, maxZoom: number): number {
+  const across = (available: number, size: number) =>
+    size > 0 ? Math.max(1, available - 2 * padding) / size : Infinity;
+  return Math.min(
+    maxZoom,
+    across(viewport.width, bounds.maxX - bounds.minX),
+    across(viewport.height, bounds.maxY - bounds.minY),
+  );
+}
+
+/**
+ * The whole drawing filling the viewport (less a small padding, and the view buttons' room at the
+ * bottom) and centred on both axes: "Fit whole drawing". Never enlarged past 100 % nor shrunk past
+ * Excalidraw's smallest zoom.
+ */
+export function fitView(bounds: Bounds, viewport: Size): View {
+  // Padding all round, in a viewport cut short by the buttons' room less the bottom padding.
+  const above = { width: viewport.width, height: viewport.height - (VIEW_BUTTONS_ROOM - FIT_PADDING) };
+  const zoom = Math.max(EXCALIDRAW_MIN_ZOOM, fitZoom(bounds, above, FIT_PADDING, FIT_MAX_ZOOM));
+  return {
+    zoom,
+    scrollX: above.width / 2 / zoom - (bounds.minX + bounds.maxX) / 2,
+    scrollY: above.height / 2 / zoom - (bounds.minY + bounds.maxY) / 2,
+  };
+}
+
+/**
+ * How a drawing opens in a viewport. Zoom: fitted whole (less `padding` on every side), never
+ * enlarged past `maxZoom` and never shrunk below `minZoom`. Position, per axis: centred where the
+ * drawing fits. Where it overflows, the drawing's start (its top or left edge, a margin inside the
+ * view) shows; but with a `flow`, the axis across the flow is centred on the flow's entry shapes
+ * instead (as many as fit, from the first), stopping a margin past the drawing's edge.
  */
 export function startView(
   bounds: Bounds,
   viewport: Size,
-  { minZoom, maxZoom, coverage, flow }: { minZoom: number; maxZoom: number; coverage: number; flow?: Flow },
+  { minZoom, maxZoom, padding, flow }: { minZoom: number; maxZoom: number; padding: number; flow?: Flow },
 ): View {
-  const width = bounds.maxX - bounds.minX;
-  const height = bounds.maxY - bounds.minY;
-  const fit = Math.min(maxZoom, coverage * Math.min(viewport.width / width, viewport.height / height));
-  const zoom = Math.max(fit, minZoom);
+  const zoom = Math.max(fitZoom(bounds, viewport, padding, maxZoom), minZoom);
   const margin = VIEW_MARGIN / zoom;
   const across = flow && flow.entries.length > 0 ? (flow.direction === "TB" ? "x" : "y") : null;
 
@@ -128,18 +166,24 @@ export function referenceView(geometry: ReferenceGeometry, viewport: Size): View
   return startView(geometry.bounds, viewport, {
     minZoom: INLINE_MIN_SCALE,
     maxZoom: FIT_MAX_ZOOM,
-    coverage: FIT_COVERAGE,
+    padding: FIT_PADDING,
     flow: geometry,
   });
 }
 
 /**
- * The design pane's opening view: the whole design, fitted, while its labels stay at 11px or more
- * (a larger design opens at its top-left at that size). It is the owner's own drawing, so it is
- * never cropped to match the reference's scale.
+ * The design pane's legible view: the whole design, fitted, while its labels (`labelSize`, in scene
+ * px) render at 11px or more; a larger design opens at that size at the start of its `flow` (or its
+ * top-left without one). It is the owner's own drawing, so it is never cropped to match the
+ * reference's scale.
  */
-export function designView(bounds: Bounds, viewport: Size): View {
-  return startView(bounds, viewport, { minZoom: INLINE_MIN_SCALE, maxZoom: FIT_MAX_ZOOM, coverage: FIT_COVERAGE });
+export function designView(
+  bounds: Bounds,
+  viewport: Size,
+  { labelSize = LABEL_FONT_SIZE, flow }: { labelSize?: number; flow?: Flow } = {},
+): View {
+  const minZoom = Math.min(MAX_LEGIBLE_ZOOM, MIN_LABEL_PX / labelSize);
+  return startView(bounds, viewport, { minZoom, maxZoom: FIT_MAX_ZOOM, padding: FIT_PADDING, flow });
 }
 
 /** How many shapes show completely in a view. */
@@ -181,7 +225,7 @@ export function paneBox(
  */
 export function initialLayout(
   own: Direction,
-  sizes: Record<Direction, Size>,
+  sizes: Record<Direction, DrawingSize>,
   geometries: Record<Direction, ReferenceGeometry>,
   { width, paneHeight, gap }: { width: number; paneHeight: number; gap: number },
 ): Layout {
@@ -193,9 +237,12 @@ export function initialLayout(
   return legible && visibleShapes(geometry.entries, view, box) > 0 ? "side-by-side" : "stacked";
 }
 
-/** What a pane's view was opened for: its scene (by identity), its size and a key for its rule. */
+/**
+ * What a pane's view was opened for: its scene (by identity: the drawing as loaded once into the
+ * pane, which keeps it while its elements are restyled), its size and a key for its rule.
+ */
 export interface OpenedView {
-  elements: readonly unknown[];
+  scene: object;
   width: number;
   height: number;
   /** Stands for everything else the opening view depends on (the reference's direction). */
@@ -203,12 +250,13 @@ export interface OpenedView {
 }
 
 /**
- * What a pane does with its view: "open" opens it again (a new scene or key, or a new size of a view
- * the owner has not `moved`); "keep" keeps the owner's pan and zoom at a new size (see keepCenter,
- * e.g. on Focus or Show both); null leaves it (a re-render, or fresh but equal data after a refresh).
+ * What a pane does with its view: "open" opens it again in its current mode (a new scene or key, or
+ * a new size of a view the owner has not `moved`, e.g. on Focus, Full view or Stacked); "keep" keeps
+ * the owner's pan and zoom at a new size (see keepCenter); null leaves it (a re-render, a restyle,
+ * or fresh but equal data after a refresh).
  */
 export function viewChange(opened: OpenedView | null, next: OpenedView, moved: boolean): "open" | "keep" | null {
-  if (!opened || opened.elements !== next.elements || opened.key !== next.key) return "open";
+  if (!opened || opened.scene !== next.scene || opened.key !== next.key) return "open";
   if (opened.width === next.width && opened.height === next.height) return null;
   return moved ? "keep" : "open";
 }
