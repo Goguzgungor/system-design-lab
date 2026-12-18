@@ -32,4 +32,4 @@ When the plan is done: verify the whole system is fully usable by a human (real 
 Then dispatch an independent evaluator agent that uses the app as a candidate would and judges whether
 it is genuinely good and useful. If it says not good enough → keep improving and re-run the gate.
 Only stop when the evaluator approves. Never stop before that.
-- [ ] Gate round 1
+- [x] Gate round 1 — GOOD (docs/acceptance/round-1.md); improvements from it under way

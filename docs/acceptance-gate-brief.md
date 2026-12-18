@@ -31,7 +31,7 @@ Docs: `docs/design.md` (goals, non-goals, rubric) and `README.md` (how to run it
 Use it the way the owner will: as a candidate, in a real browser, through the Playwright
 MCP tools. Run the app yourself:
 
-- Production build: `npm run build && npx next start -p 3490`.
+- Production build: `npm run build && npm start -- -p 3490` (binds 127.0.0.1; open http://localhost:3490).
 - Use a scratch data directory: `DATA_DIR=$(mktemp -d)`.
 - Never touch the owner's `data/` or `content/`, and never commit.
 - Stop the server when you finish.
