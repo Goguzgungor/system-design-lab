@@ -19,13 +19,13 @@ Content format: `content/README.md`. Validate content: `npm run content:check`.
 - [x] T3 canvas model
 - [x] T4 attempt API
 - [x] T5 shell + markdown + diagram
-- [ ] T6 dashboard + question pages
-- [ ] T7 workspace
-- [ ] T8 review screen
-- [ ] T9 evaluation engine
-- [ ] T10 evaluation UI + settings
-- [ ] T11 component library
-- [ ] T12 final verification
+- [x] T6 dashboard + question pages
+- [x] T7 workspace
+- [x] T8 review screen
+- [x] T9 evaluation engine
+- [x] T10 evaluation UI + settings
+- [x] T11 component library
+- [x] T12 final verification (docs/acceptance/t12/report.md) + final review + fix waves A and B (merged 2171885)
 
 ## Acceptance gate (owner's rule, 2026-12-18)
 When the plan is done: verify the whole system is fully usable by a human (real browser, real flows).
