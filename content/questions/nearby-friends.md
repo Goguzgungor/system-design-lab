@@ -347,7 +347,7 @@ History is kept off the real-time path. The WebSocket server produces each repor
     Privacy changes are pushed as events to the servers holding affected connections,
     which unsubscribe and remove the friend immediately instead of waiting for a TTL.
   weight: 2
-  signals: [event-stream, message-queue]
+  signals: [event-stream]
 - id: history-off-hot-path
   title: Location history written asynchronously
   description: >

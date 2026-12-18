@@ -424,7 +424,7 @@ and "load newer" is the same query in the other direction.
     post to 100M followers is too slow and expensive. The candidate shows the
     trade-off with numbers.
   weight: 3
-  signals: [worker, cache]
+  signals: [worker, cache, kv-store]
 - id: async-fanout
   title: Acknowledge the post before fan-out, deliver asynchronously
   description: >

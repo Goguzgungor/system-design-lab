@@ -425,7 +425,7 @@ Invoices are generated only from final rows. Fraud found after invoicing (within
     queried; top-K lists are merged only across disjoint key partitions, never
     across time buckets; sketches are acceptable when approximate ranking is enough.
   weight: 2
-  signals: [cache]
+  signals: [cache, kv-store]
 - id: reconciliation-billing
   title: Batch reconciliation as the billing source of truth
   description: >
