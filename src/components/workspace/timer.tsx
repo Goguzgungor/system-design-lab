@@ -1,11 +1,20 @@
 "use client";
 
 import { PauseIcon, PlayIcon, TimerIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { countdown, createStopwatch, formatClock, type Countdown, type Stopwatch } from "@/lib/workspace/timer";
+import {
+  countdown,
+  createStopwatch,
+  formatClock,
+  timerCue,
+  type Countdown,
+  type Stopwatch,
+  type TimerCue,
+} from "@/lib/workspace/timer";
 
 /**
  * The attempt's stopwatch, counting up from the stored seconds. It runs only while the workspace is
@@ -32,14 +41,31 @@ const TONE: Record<Countdown["tone"], string> = {
   over: "text-red-600 dark:text-red-400",
 };
 
-/** Time left against the question's limit (amber from 5 minutes left, red once over), with pause/resume. */
+function announce(cue: TimerCue) {
+  if (cue === "five-minutes-left") {
+    toast.info("5 minutes left", { description: "Time to wrap up: check the requirements and note your trade-offs." });
+  } else {
+    toast.warning("Time's up", { description: "Finish when you're ready; the timer keeps counting the overrun." });
+  }
+}
+
+/**
+ * Time left against the question's limit (amber from 5 minutes left, red once over), with pause/resume.
+ * A toast says when 5 minutes are left and when the time is up (once each, as the clock passes them).
+ */
 export function Timer({ stopwatch, timeLimitMinutes }: { stopwatch: Stopwatch; timeLimitMinutes: number }) {
   const [elapsed, setElapsed] = useState(() => stopwatch.elapsedSeconds());
   const [paused, setPaused] = useState(() => stopwatch.isPausedBy("user"));
+  // The count last shown; kept while the page is hidden, so coming back doesn't repeat a cue.
+  const shownRef = useRef<number | null>(null);
 
   useEffect(() => {
     const update = () => {
-      setElapsed(stopwatch.elapsedSeconds());
+      const now = stopwatch.elapsedSeconds();
+      const cue = timerCue(shownRef.current ?? now, now, timeLimitMinutes);
+      shownRef.current = now;
+      if (cue) announce(cue);
+      setElapsed(now);
       setPaused(stopwatch.isPausedBy("user"));
     };
     const unsubscribe = stopwatch.subscribe(update);
@@ -48,7 +74,7 @@ export function Timer({ stopwatch, timeLimitMinutes }: { stopwatch: Stopwatch; t
       unsubscribe();
       window.clearInterval(interval);
     };
-  }, [stopwatch]);
+  }, [stopwatch, timeLimitMinutes]);
 
   const { seconds, tone } = countdown(elapsed, timeLimitMinutes);
   const clock = `${formatClock(seconds)} ${tone === "over" ? "over" : "left"}`;

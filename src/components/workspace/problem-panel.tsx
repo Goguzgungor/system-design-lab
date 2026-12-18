@@ -1,7 +1,7 @@
 "use client";
 
 import { MessageCircleQuestionIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Markdown } from "@/components/markdown/markdown";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -24,6 +24,8 @@ export function ProblemPanel({
 }) {
   const shown = clarifications.flatMap((qa, index) => (revealed.includes(index) ? [{ qa, index }] : []));
   const next = clarifications.findIndex((_, index) => !revealed.includes(index));
+  // Two workspaces can be in the page at once (one kept hidden), so ids are generated.
+  const headingId = useId();
 
   // Bring a newly revealed answer into view (not on first render: earlier reveals are restored as-is).
   const lastRef = useRef<HTMLLIElement>(null);
@@ -40,10 +42,10 @@ export function ProblemPanel({
         <Markdown source={problem} className="mt-2 text-[13px] leading-6" />
 
         {clarifications.length > 0 && (
-          <section aria-labelledby="clarifications-heading" className="mt-5">
+          <section aria-labelledby={headingId} className="mt-5">
             <div className="flex items-baseline justify-between gap-2">
               <h2
-                id="clarifications-heading"
+                id={headingId}
                 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase"
               >
                 Clarifying questions

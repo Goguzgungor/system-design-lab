@@ -1,9 +1,23 @@
 "use client";
 
+import { useId, type ClipboardEvent } from "react";
+import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { NOTE_LABELS, NOTE_MAX_LENGTH, NOTE_SECTIONS, type NoteSection } from "@/lib/attempts/types";
 import { cn } from "@/lib/utils";
+import { charactersCutOnPaste } from "@/lib/workspace/note-limit";
+
+const formatCount = (n: number) => n.toLocaleString("en-US");
+
+/** The text area keeps the paste within the limit by dropping the rest; say so instead of doing it silently. */
+function warnIfPasteIsCut(event: ClipboardEvent<HTMLTextAreaElement>, section: NoteSection) {
+  const cut = charactersCutOnPaste(event.currentTarget, event.clipboardData.getData("text"), NOTE_MAX_LENGTH);
+  if (cut === 0) return;
+  toast.warning("The pasted text was cut short", {
+    description: `${NOTE_LABELS[section]} holds up to ${formatCount(NOTE_MAX_LENGTH)} characters; the last ${formatCount(cut)} didn't fit.`,
+  });
+}
 
 /** Tab names short enough for five tabs in a narrow panel; the full label names the text area. */
 const TAB_LABELS: Record<NoteSection, string> = {
@@ -59,16 +73,18 @@ export function NotesPanel({
   notes: Record<NoteSection, string>;
   onChange: (section: NoteSection, text: string) => void;
 }) {
+  // Two workspaces can be in the page at once (one kept hidden), so the id is generated.
+  const headingId = useId();
   return (
-    <section aria-labelledby="notes-heading" className="flex h-full flex-col">
+    <section aria-labelledby={headingId} className="flex h-full flex-col">
       <div className="flex items-center justify-between px-4 pt-3">
-        <h2 id="notes-heading" className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+        <h2 id={headingId} className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
           Notes
         </h2>
         <span className="text-[11px] text-muted-foreground">Markdown</span>
       </div>
       <Tabs defaultValue={NOTE_SECTIONS[0]} className="min-h-0 flex-1 gap-0">
-        <TabsList variant="line" className="h-auto min-h-8 w-full flex-wrap justify-start gap-x-0 gap-y-1 px-2">
+        <TabsList variant="line" className="h-auto min-h-8 w-full flex-wrap group-data-horizontal/tabs:h-auto justify-start gap-x-0 gap-y-1 px-2">
           {NOTE_SECTIONS.map((section) => (
             <TabsTrigger
               key={section}
@@ -94,6 +110,7 @@ export function NotesPanel({
               aria-label={NOTE_LABELS[section]}
               value={notes[section]}
               onChange={(e) => onChange(section, e.target.value)}
+              onPaste={(e) => warnIfPasteIsCut(e, section)}
               placeholder={PLACEHOLDERS[section]}
               // The API stores up to this much per section; longer text could never be saved.
               maxLength={NOTE_MAX_LENGTH}
@@ -107,7 +124,7 @@ export function NotesPanel({
                   notes[section].length >= NOTE_MAX_LENGTH && "text-amber-700 dark:text-amber-400",
                 )}
               >
-                {notes[section].length.toLocaleString("en-US")} / {NOTE_MAX_LENGTH.toLocaleString("en-US")}{" "}
+                {formatCount(notes[section].length)} / {formatCount(NOTE_MAX_LENGTH)}{" "}
                 characters
               </p>
             )}

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { initialSceneData, insertionPoint, sceneSignature, toStoredScene, viewportCenter } from "./scene";
+import {
+  initialSceneData,
+  insertionPoint,
+  sceneSignature,
+  toStoredScene,
+  viewportCenter,
+  visibleLeftEdge,
+} from "./scene";
 
 const el = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -115,6 +122,19 @@ describe("viewportCenter", () => {
       y: 100,
     });
   });
+
+  it("takes the middle of what is right of a left inset (Excalidraw's properties panel)", () => {
+    const view = { width: 800, height: 600, scrollX: 0, scrollY: 0, zoom: { value: 1 } };
+    expect(viewportCenter(view, 240)).toEqual({ x: 520, y: 300 });
+    expect(viewportCenter({ ...view, scrollX: -100, zoom: { value: 2 } }, 240)).toEqual({ x: 360, y: 150 });
+  });
+});
+
+describe("visibleLeftEdge", () => {
+  it("is the scene x shown at a screen offset from the canvas's left edge", () => {
+    expect(visibleLeftEdge({ scrollX: 0, zoom: { value: 1 } }, 240)).toBe(240);
+    expect(visibleLeftEdge({ scrollX: -100, zoom: { value: 2 } }, 240)).toBe(220);
+  });
 });
 
 describe("insertionPoint", () => {
@@ -160,5 +180,17 @@ describe("insertionPoint", () => {
       el("label", { type: "text", x: 320, y: 280, width: 100, height: 20, containerId: "gone" }),
     ];
     expect(insertionPoint({ x: 400, y: 300 }, size, elements)).toEqual({ x: 310, y: 264 });
+  });
+
+  it("never places a shape left of minX (under Excalidraw's properties panel), even when that spot is nearer", () => {
+    const placed: ReturnType<typeof box>[] = [];
+    for (let i = 0; i < 12; i++) {
+      const at = insertionPoint({ x: 400, y: 300 }, size, placed, 240);
+      expect(at.x).toBeGreaterThanOrEqual(240);
+      for (const other of placed) expect(overlaps(at, other as never)).toBe(false);
+      placed.push(box(`s${i}`, at.x, at.y));
+    }
+    // A centre too far left moves right of the line.
+    expect(insertionPoint({ x: 100, y: 300 }, size, [], 240)).toEqual({ x: 240, y: 264 });
   });
 });

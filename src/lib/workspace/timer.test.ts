@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { countdown, createStopwatch, formatClock } from "./timer";
+import { countdown, createStopwatch, formatClock, timerCue } from "./timer";
 
 function fakeClock(start = 1_000) {
   let t = start;
@@ -112,5 +112,25 @@ describe("countdown", () => {
   it("counts the overrun once the limit has passed", () => {
     expect(countdown(45 * 60 + 1, 45)).toEqual({ seconds: 1, tone: "over" });
     expect(countdown(50 * 60, 45)).toEqual({ seconds: 5 * 60, tone: "over" });
+  });
+});
+
+describe("timerCue", () => {
+  it("cues once when the clock crosses 5 minutes left, and once when time is up", () => {
+    // 45-minute limit: 40:00 elapsed is 5 minutes left, 45:00 is the limit.
+    expect(timerCue(2399, 2400, 45)).toBe("five-minutes-left");
+    expect(timerCue(2400, 2401, 45)).toBeNull();
+    expect(timerCue(2000, 2100, 45)).toBeNull();
+    expect(timerCue(2699, 2700, 45)).toBe("time-up");
+    expect(timerCue(2700, 2760, 45)).toBeNull();
+  });
+
+  it("gives only the later cue when one step crosses both (time restored from a draft)", () => {
+    expect(timerCue(100, 3000, 45)).toBe("time-up");
+  });
+
+  it("gives no cue when the clock didn't move forward across a threshold", () => {
+    expect(timerCue(2500, 2500, 45)).toBeNull();
+    expect(timerCue(2800, 2000, 45)).toBeNull();
   });
 });
