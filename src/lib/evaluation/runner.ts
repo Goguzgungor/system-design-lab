@@ -28,7 +28,8 @@ import {
   storedFollowUpsSchema,
 } from "./schema";
 import { computeScore } from "./score";
-import type { EvaluationResult, FollowUp } from "./types";
+import type { EvaluationResult, EvaluationState, FollowUp } from "./types";
+import { STALE_RUN_ERROR, isStaleRun } from "./view";
 
 /** The request conflicts with the attempt's state (HTTP 409). */
 export class EvaluationConflictError extends Error {
@@ -59,9 +60,6 @@ export class FollowUpNotFoundError extends Error {
   }
 }
 
-/** A "running" summary older than this belongs to a run that died (the CLI times out after 5 minutes). */
-const STALE_AFTER_MS = 10 * 60_000;
-
 // Jobs of this process, on globalThis so every route bundle and dev hot reload share them.
 type RunnerState = { running: Set<string>; followUpQueue: Map<string, Promise<void>> };
 const g = globalThis as typeof globalThis & { __sdlEvaluationRunner?: RunnerState };
@@ -72,8 +70,9 @@ const evaluationFile = (slug: string, id: string) => path.join(attemptDir(slug, 
 const markdownFile = (slug: string, id: string) => path.join(attemptDir(slug, id), "evaluation.md");
 const followUpsFile = (slug: string, id: string) => path.join(attemptDir(slug, id), "followups.json");
 
+/** Running and not stale: a "running" summary older than 10 minutes belongs to a run that died. */
 function isRunning(summary: EvaluationSummary | undefined): boolean {
-  return summary?.status === "running" && Date.now() - Date.parse(summary.startedAt) < STALE_AFTER_MS;
+  return summary?.status === "running" && !isStaleRun(summary, Date.now());
 }
 
 async function requireAttempt(slug: string, id: string): Promise<Attempt> {
@@ -217,14 +216,11 @@ export async function getEvaluation(slug: string, id: string): Promise<Evaluatio
 }
 
 /** The attempt's evaluation summary (a stale "running" one reads as an error) and the latest result, if any. */
-export async function getEvaluationState(
-  slug: string,
-  id: string,
-): Promise<{ summary: EvaluationSummary | null; result?: EvaluationResult }> {
+export async function getEvaluationState(slug: string, id: string): Promise<EvaluationState> {
   const attempt = await requireAttempt(slug, id);
   let summary = attempt.evaluation ?? null;
   if (summary?.status === "running" && !isRunning(summary) && !state.running.has(jobKey(slug, id))) {
-    summary = { ...summary, status: "error", error: "The evaluation did not finish (the server may have stopped). Try again." };
+    summary = { ...summary, status: "error", error: STALE_RUN_ERROR };
   }
   const result = await getEvaluation(slug, id);
   return result ? { summary, result } : { summary };

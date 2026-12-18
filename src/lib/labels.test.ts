@@ -4,8 +4,13 @@ import {
   categoryLabel,
   componentCategoryLabel,
   difficultyLabel,
+  feedbackLanguageLabel,
+  followUpGradeLabel,
+  gapSeverityLabel,
+  keyPointStatusLabel,
   keyPointWeightLabel,
   openAttemptsNote,
+  rubricScoreLabel,
   statusFilterLabel,
   statusLabel,
   verdictLabel,
@@ -57,5 +62,30 @@ describe("labels", () => {
 describe("componentCategoryLabel", () => {
   it("derives a readable name from the id", () => {
     expect(componentCategoryLabel("messaging")).toBe("Messaging");
+  });
+});
+
+describe("evaluation labels", () => {
+  it("names rubric scores 1 to 4", () => {
+    expect([1, 2, 3, 4].map((s) => rubricScoreLabel(s as 1 | 2 | 3 | 4))).toEqual(["Missing", "Weak", "Solid", "Excellent"]);
+  });
+
+  it("names follow-up grades 1 to 4", () => {
+    expect([1, 2, 3, 4].map((s) => followUpGradeLabel(s as 1 | 2 | 3 | 4))).toEqual([
+      "Missing or wrong",
+      "Weak",
+      "Solid",
+      "Excellent",
+    ]);
+  });
+
+  it("names key point statuses, gap severities and feedback languages", () => {
+    expect(keyPointStatusLabel("covered")).toBe("Covered");
+    expect(keyPointStatusLabel("partial")).toBe("Partial");
+    expect(keyPointStatusLabel("missing")).toBe("Missing");
+    expect(gapSeverityLabel("critical")).toBe("Critical");
+    expect(gapSeverityLabel("minor")).toBe("Minor");
+    expect(feedbackLanguageLabel("en")).toBe("English");
+    expect(feedbackLanguageLabel("tr")).toBe("Türkçe");
   });
 });

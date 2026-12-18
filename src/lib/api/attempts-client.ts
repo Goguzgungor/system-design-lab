@@ -22,7 +22,8 @@ async function errorMessage(res: Response): Promise<string> {
   return `${res.status} ${res.statusText}`.trim();
 }
 
-async function ensureOk(res: Response): Promise<Response> {
+/** Throws an `ApiError` with the server's message unless the response is 2xx. */
+export async function ensureOk(res: Response): Promise<Response> {
   if (!res.ok) throw new ApiError(await errorMessage(res), res.status);
   return res;
 }

@@ -1,0 +1,47 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { KeyPoint } from "@/lib/content/schema";
+import { KeypointChecklist } from "./keypoint-checklist";
+
+const keyPoints: KeyPoint[] = [
+  { id: "kp-a", title: "Cache hot links", description: "Serve popular redirects from a cache.", weight: 3, signals: [] },
+  { id: "kp-b", title: "Unique short codes", description: "Generate codes without collisions.", weight: 2, signals: [] },
+  { id: "kp-c", title: "Link expiry", description: "Expire links after their TTL.", weight: 1, signals: [] },
+];
+
+const render = (evaluation?: Parameters<typeof KeypointChecklist>[0]["evaluation"]) =>
+  renderToStaticMarkup(
+    <KeypointChecklist
+      slug="url-shortener"
+      attemptId="20261218-100657-dlmu"
+      keyPoints={keyPoints}
+      selfCheck={{}}
+      hints={{}}
+      evaluation={evaluation}
+    />,
+  );
+
+describe("KeypointChecklist", () => {
+  it("shows the interviewer's status and reason beside each key point", () => {
+    const html = render({
+      keyPoints: [
+        { id: "kp-a", status: "covered", reason: "A Redis cache sits in front of the store." },
+        { id: "kp-b", status: "partial", reason: "Codes are random but collisions are not handled." },
+      ],
+    });
+    expect(html).toContain("A Redis cache sits in front of the store.");
+    expect(html).toContain("Codes are random but collisions are not handled.");
+    expect(html).toMatch(/data-status="covered"[^>]*>[^<]*Covered/);
+    expect(html).toMatch(/data-status="partial"[^>]*>[^<]*Partial/);
+    // A key point the evaluator did not assess counts as missing, as in the score.
+    expect(html).toMatch(/data-status="missing"[^>]*>[^<]*Missing/);
+    expect(html).toContain("Not assessed by the interviewer.");
+    expect(html).toMatch(/Interviewer:[\s\S]*1 covered · 1 partial · 1 missing/);
+  });
+
+  it("shows only the self-check without an evaluation", () => {
+    const html = render();
+    expect(html).not.toContain("data-status");
+    expect(html).not.toContain("Interviewer");
+  });
+});

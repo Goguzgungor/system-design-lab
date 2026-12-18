@@ -1,4 +1,4 @@
-import type { Verdict } from "@/lib/attempts/types";
+import type { EvaluationSummary, Verdict } from "@/lib/attempts/types";
 
 /** The rubric's seven dimensions, each scored 1 (missing) to 4 (excellent). */
 export const DIMENSIONS = [
@@ -56,6 +56,15 @@ export interface FollowUp {
   answer?: string;
   grade?: FollowUpGrade;
   answeredAt?: string;
+}
+
+/**
+ * What `GET …/evaluation` returns: the latest run's summary (the authority on its status) and the latest
+ * successful result, which belongs to an earlier run while the latest is running or has failed.
+ */
+export interface EvaluationState {
+  summary: EvaluationSummary | null;
+  result?: EvaluationResult;
 }
 
 export interface EvaluatorStatus {

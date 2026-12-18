@@ -8,9 +8,36 @@ import { patchAttemptRequest } from "@/lib/api/attempts-client";
 import { CATEGORY_STYLE } from "@/lib/canvas/styles";
 import { COMPONENT_CATEGORY_BY_ID, COMPONENT_NAME_BY_ID, type ComponentId } from "@/lib/content/constants";
 import type { KeyPoint } from "@/lib/content/schema";
-import { keyPointWeightLabel } from "@/lib/labels";
+import type { EvaluationResult, KeyPointStatus } from "@/lib/evaluation/types";
+import { keyPointCoverage } from "@/lib/evaluation/view";
+import { keyPointStatusLabel, keyPointWeightLabel } from "@/lib/labels";
 import { createLatestSync, selfCheckProgress } from "@/lib/review/self-check";
 import { cn } from "@/lib/utils";
+
+const STATUS_TONE: Record<KeyPointStatus, string> = {
+  covered: "bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
+  partial: "bg-amber-500/12 text-amber-800 dark:text-amber-300",
+  missing: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
+};
+
+/** The interviewer's assessment of one key point, beside the owner's own tick. */
+function Assessment({ status, reason }: { status: KeyPointStatus; reason: string }) {
+  return (
+    <p className="mt-2 flex items-start gap-2 text-[13px] leading-5">
+      <span
+        data-status={status}
+        title="The interviewer's assessment"
+        className={cn(
+          "inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-[11px] font-medium whitespace-nowrap",
+          STATUS_TONE[status],
+        )}
+      >
+        {keyPointStatusLabel(status)}
+      </span>
+      <span className="text-muted-foreground">{reason}</span>
+    </p>
+  );
+}
 
 const WEIGHT_TONE: Record<KeyPoint["weight"], string> = {
   3: "bg-foreground/10 text-foreground",
@@ -49,7 +76,7 @@ function ComponentChip({ id }: { id: ComponentId }) {
 /**
  * The question's key points as a self-check: the owner ticks what the attempt covered (saved to
  * the attempt at once; a failed save rolls back with a toast). Components from the diagram that
- * relate to a point are shown with it as a hint.
+ * relate to a point are shown with it as a hint, and the interviewer's assessment once there is one.
  */
 export function KeypointChecklist({
   slug,
@@ -57,6 +84,7 @@ export function KeypointChecklist({
   keyPoints,
   selfCheck,
   hints,
+  evaluation,
 }: {
   slug: string;
   attemptId: string;
@@ -64,6 +92,8 @@ export function KeypointChecklist({
   selfCheck: Record<string, boolean>;
   /** Key point id → components of the diagram that signal it. */
   hints: Record<string, ComponentId[]>;
+  /** The current evaluation's assessment of each key point; none counts as missing, as in the score. */
+  evaluation?: Pick<EvaluationResult, "keyPoints">;
 }) {
   const headingId = useId();
   const [checked, setChecked] = useState(selfCheck);
@@ -87,6 +117,8 @@ export function KeypointChecklist({
   }
 
   const progress = selfCheckProgress(keyPoints, checked);
+  const assessed = evaluation && new Map(evaluation.keyPoints.map((k) => [k.id, k]));
+  const coverage = assessed && keyPointCoverage(keyPoints.map((kp) => assessed.get(kp.id)?.status ?? "missing"));
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
@@ -98,6 +130,12 @@ export function KeypointChecklist({
           <p className="mt-0.5 text-xs text-muted-foreground">
             Tick each point your design covered. Hints name related components found in your diagram.
           </p>
+          {coverage && (
+            <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+              Interviewer:{" "}
+              <span className="text-foreground">{`${coverage.covered} covered · ${coverage.partial} partial · ${coverage.missing} missing`}</span>
+            </p>
+          )}
         </div>
         <Progress
           value={progress.all.checked}
@@ -119,6 +157,7 @@ export function KeypointChecklist({
         {keyPoints.map((kp) => {
           const found = hints[kp.id] ?? [];
           const isChecked = checked[kp.id] === true;
+          const assessment = assessed?.get(kp.id);
           return (
             <li key={kp.id}>
               <label
@@ -145,6 +184,12 @@ export function KeypointChecklist({
                         <ComponentChip key={id} id={id} />
                       ))}
                     </p>
+                  )}
+                  {assessed && (
+                    <Assessment
+                      status={assessment?.status ?? "missing"}
+                      reason={assessment?.reason ?? "Not assessed by the interviewer."}
+                    />
                   )}
                 </div>
               </label>
