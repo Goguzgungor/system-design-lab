@@ -1,5 +1,6 @@
 import "server-only";
 import { spawn } from "node:child_process";
+import { createStatusCache } from "./status-cache";
 import type { EvaluatorStatus } from "./types";
 
 export class ClaudeCliError extends Error {
@@ -37,7 +38,8 @@ export interface RunClaudeResult {
   durationMs: number;
 }
 
-const resolveBin = (bin?: string) => bin ?? process.env.CLAUDE_BIN ?? "claude";
+/** The CLI to run: `bin`, else `CLAUDE_BIN`, else `claude` on the PATH. */
+export const resolveBin = (bin?: string) => bin ?? process.env.CLAUDE_BIN ?? "claude";
 const snippet = (s: string) => s.trim().slice(0, SNIPPET_CHARS);
 
 function defaultTimeoutMs(): number {
@@ -50,10 +52,9 @@ function describeDuration(ms: number): string {
   return `${ms / 1000} seconds`;
 }
 
+/** What went wrong only; the pages add how to fix it (see `cliErrorHint`). */
 function notFound(bin: string): ClaudeCliError {
-  return new ClaudeCliError(
-    `claude CLI not found (tried "${bin}"). Install Claude Code and make sure \`claude\` is on the PATH, or set CLAUDE_BIN.`,
-  );
+  return new ClaudeCliError(`claude CLI not found (tried "${bin}")`);
 }
 
 function killGroup(pid: number, signal: NodeJS.Signals): void {
@@ -66,7 +67,10 @@ function killGroup(pid: number, signal: NodeJS.Signals): void {
 
 // Process groups of CLIs still running. They are detached from the server's group, so a Ctrl-C in the
 // terminal does not reach them; when the server exits, take them down too. Process-wide via globalThis.
-const g = globalThis as typeof globalThis & { __sdlClaudeGroups?: Set<number> };
+const g = globalThis as typeof globalThis & {
+  __sdlClaudeGroups?: Set<number>;
+  __sdlClaudeStatus?: ReturnType<typeof createStatusCache>;
+};
 const liveGroups = (g.__sdlClaudeGroups ??= (() => {
   const groups = new Set<number>();
   process.once("exit", () => groups.forEach((pid) => killGroup(pid, "SIGTERM")));
@@ -233,4 +237,12 @@ export async function checkClaude(bin?: string): Promise<EvaluatorStatus> {
   } catch (err) {
     return { available: false, error: (err as Error).message };
   }
+}
+
+// Process-wide, like the CLI groups above, so every route bundle and dev hot reload share it.
+const statusCache = (g.__sdlClaudeStatus ??= createStatusCache((bin) => checkClaude(bin)));
+
+/** `checkClaude` for the configured CLI, remembered for a minute (10 seconds while it is unavailable). */
+export function cachedClaudeStatus(): Promise<EvaluatorStatus> {
+  return statusCache.get(resolveBin());
 }

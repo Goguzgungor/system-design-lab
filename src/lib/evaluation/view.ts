@@ -1,4 +1,5 @@
 import type { EvaluationSummary } from "@/lib/attempts/types";
+import { verdictLabel } from "@/lib/labels";
 import {
   DIMENSIONS,
   GAP_SEVERITIES,
@@ -6,6 +7,7 @@ import {
   type DimensionId,
   type EvaluationResult,
   type EvaluationState,
+  type FollowUp,
   type GapSeverity,
   type KeyPointStatus,
   type RubricScore,
@@ -17,14 +19,6 @@ import {
 export const POLL_INTERVAL_MS = 2000;
 /** A run still going after this long probably died with a server restart (it times out after 5 minutes). */
 export const TAKING_LONG_AFTER_SECONDS = 5 * 60;
-/** A "running" summary older than this belongs to a run that died: it reads as failed and can be retried. */
-export const STALE_RUN_AFTER_MS = 10 * 60_000;
-export const STALE_RUN_ERROR = "The evaluation did not finish (the server may have stopped). Try again.";
-
-/** Still "running" 10 minutes after it started (or with an unreadable start time). */
-export function isStaleRun(summary: EvaluationSummary, now: number): boolean {
-  return summary.status === "running" && !(now - Date.parse(summary.startedAt) < STALE_RUN_AFTER_MS);
-}
 
 export type EvaluationPhase = "never" | "running" | "error" | "done";
 
@@ -43,6 +37,75 @@ export function evaluationView({ summary, result }: EvaluationState): Evaluation
   if (summary.status === "done") return result ? { phase: "done", summary, current: result } : { phase: "done", summary };
   const phase = summary.status;
   return result ? { phase, summary, previous: result } : { phase, summary };
+}
+
+export interface PollStep {
+  /** Poll again: the run is still going. */
+  continue: boolean;
+  /** Re-render the page's server parts (the header's score, the key points' assessments, the follow-ups). */
+  refresh: boolean;
+  toast: { tone: "success" | "error"; title: string; description?: string } | null;
+  /** The run (by its start time) whose end has been announced. */
+  announced: string | null;
+}
+
+/**
+ * What to do with one poll's answer while following a run: keep going while it runs; once it ended,
+ * refresh the page and announce the outcome, once per run (`announced` carries over between polls).
+ */
+export function pollStep(next: EvaluationState, announced: string | null): PollStep {
+  const { summary } = next;
+  if (summary?.status === "running") return { continue: true, refresh: false, toast: null, announced };
+  if (!summary || announced === summary.startedAt) return { continue: false, refresh: true, toast: null, announced };
+  const toast: PollStep["toast"] =
+    summary.status === "done"
+      ? {
+          tone: "success",
+          title: "The interviewer's evaluation is ready",
+          ...(summary.score !== undefined &&
+            summary.verdict && { description: `${summary.score}/100 · ${verdictLabel(summary.verdict)}` }),
+        }
+      : { tone: "error", title: "The evaluation failed", ...(summary.error && { description: summary.error }) };
+  return { continue: false, refresh: true, toast, announced: summary.startedAt };
+}
+
+/**
+ * Starting was refused with a conflict (409): show the server's latest state, and follow it without an
+ * error when a run is going (started meanwhile, e.g. in another tab); otherwise say why it didn't start.
+ */
+export function startConflictOutcome(
+  latest: EvaluationState | null,
+  message: string,
+): { state: EvaluationState | null; startError: string | null } {
+  return { state: latest, startError: latest?.summary?.status === "running" ? null : message };
+}
+
+const answeredAtMs = (f: FollowUp) => (f.answeredAt ? Date.parse(f.answeredAt) : Number.NaN);
+
+/**
+ * The server's follow-ups (they may have been answered elsewhere), with the answers graded on this page
+ * kept where the server data is older: the newer answer wins.
+ */
+export function mergeFollowUps(server: readonly FollowUp[], gradedHere: readonly FollowUp[]): FollowUp[] {
+  const local = new Map(gradedHere.map((f) => [f.index, f]));
+  return server.map((s) => {
+    const l = local.get(s.index);
+    if (!l?.grade) return s;
+    if (!s.grade) return l;
+    return answeredAtMs(l) > answeredAtMs(s) ? l : s;
+  });
+}
+
+/**
+ * What the user can do about a CLI error: log in (the CLI starts, but has no valid login or API key) or
+ * install it (not found); null when it is something else (a timeout, a bad answer).
+ */
+export function cliErrorHint(error: string): "login" | "install" | null {
+  if (/\blog(?:ged)? ?in\b|api[ _-]?key|\bauth\b|oauth|authenticat|unauthori[sz]ed|credential|\b401\b/i.test(error)) {
+    return "login";
+  }
+  if (/not found|ENOENT/i.test(error)) return "install";
+  return null;
 }
 
 /** Critical first, then major, then minor; the evaluator's order within a severity. */

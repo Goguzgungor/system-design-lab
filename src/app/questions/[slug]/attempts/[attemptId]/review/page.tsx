@@ -7,6 +7,7 @@ import { Suspense, type ReactNode } from "react";
 import { EvaluationResult } from "@/components/attempts/evaluation-result";
 import { DifficultyBadge } from "@/components/questions/difficulty-badge";
 import { StartAttemptButton } from "@/components/questions/start-attempt-button";
+import { RefreshOnReturn } from "@/components/refresh-on-return";
 import { DiagramCompare } from "@/components/review/diagram-compare";
 import { EvaluationPanel } from "@/components/review/evaluation-panel";
 import { FollowUps } from "@/components/review/follow-ups";
@@ -174,6 +175,10 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
           followUpQuestions={question.followUpQuestions}
         />
       </div>
+
+      {/* Back (or Change → Settings → Back) shows this page again: re-read the evaluation, its follow-ups,
+          the self-check and the settings, which may have changed elsewhere meanwhile. */}
+      <RefreshOnReturn />
     </>
   );
 }

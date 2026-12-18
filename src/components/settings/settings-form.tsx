@@ -20,7 +20,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
   const [settings, setSettings] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [openSelect, setOpenSelect] = useState<keyof Settings | null>(null);
-  const evaluator = useEvaluatorStatus();
+  const { check, retry } = useEvaluatorStatus();
 
   // Leaving the page (Next keeps it hidden for Back) closes an open list; it would lock the page's scroll.
   useLayoutEffect(() => () => setOpenSelect(null), []);
@@ -107,7 +107,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
         label={<p className="text-sm leading-none font-medium">Evaluator</p>}
         description="Evaluations run the Claude Code CLI on this machine, signed in with your account."
       >
-        <EvaluatorStatusLine status={evaluator} className="max-w-sm" />
+        <EvaluatorStatusLine check={check} onRetry={retry} className="max-w-sm" />
       </Row>
     </div>
   );

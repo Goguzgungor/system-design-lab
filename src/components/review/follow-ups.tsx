@@ -2,11 +2,13 @@
 
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
 import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { CliErrorFix } from "@/components/evaluator-status";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useNow } from "@/hooks/use-now";
 import { answerFollowUpRequest } from "@/lib/api/evaluation-client";
 import type { FollowUp, FollowUpGrade, RubricScore } from "@/lib/evaluation/types";
+import { mergeFollowUps } from "@/lib/evaluation/view";
 import { formatElapsedSeconds } from "@/lib/format";
 import { followUpGradeLabel } from "@/lib/labels";
 import { followUpDraftKey, readFollowUpDraft, writeFollowUpDraft } from "@/lib/review/follow-up-draft";
@@ -43,10 +45,15 @@ interface Target {
 /**
  * The interviewer's follow-up questions for the current evaluation: answer each in a few sentences and
  * it is graded in the evaluation's CLI session (5–20 s). Answered ones collapse to the question and grade.
+ *
+ * `followUps` comes from the server and is refreshed when the page is shown again (answers given in
+ * another tab appear); answers graded here are kept until the server data has them. Each question keeps
+ * its own state, so a refresh neither clears a draft nor drops a grading in progress.
  */
 export function FollowUps({ followUps, ...target }: Target & { followUps: FollowUp[] }) {
   const headingId = useId();
-  const [items, setItems] = useState(followUps);
+  const [gradedHere, setGradedHere] = useState<FollowUp[]>([]);
+  const items = mergeFollowUps(followUps, gradedHere);
   if (items.length === 0) return null;
   const answered = items.filter((f) => f.grade).length;
 
@@ -72,7 +79,7 @@ export function FollowUps({ followUps, ...target }: Target & { followUps: Follow
             number={i + 1}
             followUp={f}
             target={target}
-            onGraded={(graded) => setItems((all) => all.map((x) => (x.index === graded.index ? graded : x)))}
+            onGraded={(graded) => setGradedHere((all) => [...all.filter((x) => x.index !== graded.index), graded])}
           />
         ))}
       </ol>
@@ -249,9 +256,10 @@ function AnswerForm({
         )}
       </div>
       {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          Couldn&apos;t grade your answer: {error}
-        </p>
+        <div role="alert" className="flex flex-col gap-0.5">
+          <p className="text-[13px] text-destructive">Couldn&apos;t grade your answer: {error}</p>
+          <CliErrorFix error={error} />
+        </div>
       )}
     </form>
   );

@@ -71,28 +71,32 @@ describe("EvaluationPanel", () => {
     expect(html.indexOf("An earlier, stale summary.")).toBeGreaterThan(html.indexOf("Previous evaluation"));
   });
 
-  it("shows the finished evaluation: score ring, verdict, summary, dimensions, strengths, gaps by severity, alternatives", () => {
-    const result = evaluationResult({
-      gaps: [
-        { title: "Gap minor", detail: "d", severity: "minor" },
-        { title: "Gap critical", detail: "d", severity: "critical" },
-        { title: "Gap major", detail: "d", severity: "major" },
-      ],
-      validAlternatives: [{ title: "Hash-based codes", detail: "Valid instead of a counter." }],
-    });
-    const html = render({ summary: done, result });
+  it("shows the finished evaluation's report, then the follow-ups", () => {
+    const html = render({ summary: done, result: evaluationResult() });
     expect(html).toContain('aria-label="Score 64 of 100"');
-    expect(html).toContain("Hire");
     expect(html).toContain("A reasonable design.");
     for (const d of DIMENSIONS) expect(html).toContain(d.label.replace("&", "&amp;"));
-    expect(html).toContain("Why requirements.");
-    expect(html).toContain("Clear read path.");
-    const order = ["Gap critical", "Gap major", "Gap minor"].map((t) => html.indexOf(t));
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(html).toContain("Hash-based codes");
-    expect(html).toContain("sonnet");
     expect(html).toMatch(button("Run again"));
-    expect(html).toContain("FOLLOW-UPS SLOT");
+    expect(html.indexOf("FOLLOW-UPS SLOT")).toBeGreaterThan(html.indexOf("A reasonable design."));
+  });
+
+  it("gives honest timings: under a minute with sonnet, a few minutes with opus", () => {
+    const timing = /under a minute with sonnet[^<]*opus can take a few minutes/i;
+    expect(render({ summary: null })).toMatch(timing);
+    expect(render({ summary: running })).toMatch(timing);
+    expect(render({ summary: running })).not.toMatch(/one to three minutes|a minute or three/);
+  });
+
+  it("tells how to log in when a run failed for want of a login", () => {
+    const html = render({
+      summary: { ...failed, error: "claude exited with code 1: Invalid API key · Please run /login" },
+    });
+    expect(html).toContain("Invalid API key · Please run /login");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("Run claude in a terminal once to log in, then try again.");
+  });
+
+  it("adds no login fix to other failures", () => {
+    expect(render({ summary: failed })).not.toMatch(/to log in/);
   });
 
   it("says so when a finished evaluation's details can't be read", () => {

@@ -1,6 +1,6 @@
 import type { Attempt, EvaluationSummary } from "@/lib/attempts/types";
 import type { QuestionSummary } from "@/lib/content/load";
-import { STALE_RUN_ERROR, isStaleRun } from "@/lib/evaluation/view";
+import { STALE_RUN_ERROR, isStaleRun } from "@/lib/evaluation/stale";
 
 export interface EvaluationRow {
   slug: string;

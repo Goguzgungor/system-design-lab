@@ -1,33 +1,118 @@
 import { describe, expect, it } from "vitest";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import { evaluationResult as result } from "./__fixtures__/evaluation-result";
-import { DIMENSIONS } from "./types";
+import { DIMENSIONS, type FollowUp } from "./types";
 import {
+  cliErrorHint,
   dimensionRows,
   elapsedSeconds,
   evaluationView,
   evaluatorModelOptions,
-  isStaleRun,
   isTakingLong,
   keyPointCoverage,
+  mergeFollowUps,
+  pollStep,
   sortGapsBySeverity,
+  startConflictOutcome,
 } from "./view";
-
-describe("isStaleRun", () => {
-  it("is a run still marked running 10 minutes after it started", () => {
-    const start = Date.parse("2026-12-18T10:00:00.000Z");
-    const summary: EvaluationSummary = { status: "running", startedAt: "2026-12-18T10:00:00.000Z" };
-    expect(isStaleRun(summary, start + 10 * 60_000 - 1)).toBe(false);
-    expect(isStaleRun(summary, start + 10 * 60_000)).toBe(true);
-    expect(isStaleRun({ ...summary, status: "done" }, start + 60 * 60_000)).toBe(false);
-    expect(isStaleRun({ status: "running", startedAt: "garbled" }, start)).toBe(true);
-  });
-});
 
 const startedAt = "2026-12-18T10:00:00.000Z";
 const running: EvaluationSummary = { status: "running", startedAt };
 const failed: EvaluationSummary = { status: "error", startedAt, finishedAt: "2026-12-18T10:01:00.000Z", error: "boom" };
 const done: EvaluationSummary = { status: "done", startedAt, finishedAt: "2026-12-18T10:02:00.000Z", score: 64, verdict: "hire" };
+
+describe("pollStep", () => {
+  it("keeps polling a running evaluation, quietly", () => {
+    expect(pollStep({ summary: running }, null)).toEqual({ continue: true, refresh: false, toast: null, announced: null });
+  });
+
+  it("stops at a finished run, refreshes the page and announces the result once", () => {
+    const first = pollStep({ summary: done, result: result() }, null);
+    expect(first).toEqual({
+      continue: false,
+      refresh: true,
+      toast: { tone: "success", title: "The interviewer's evaluation is ready", description: "64/100 · Hire" },
+      announced: startedAt,
+    });
+    expect(pollStep({ summary: done }, first.announced)).toEqual({
+      continue: false,
+      refresh: true,
+      toast: null,
+      announced: startedAt,
+    });
+  });
+
+  it("announces a failed run with its reason", () => {
+    expect(pollStep({ summary: failed }, "2026-12-18T09:00:00.000Z")).toEqual({
+      continue: false,
+      refresh: true,
+      toast: { tone: "error", title: "The evaluation failed", description: "boom" },
+      announced: startedAt,
+    });
+  });
+
+  it("stops without a toast when the evaluation is gone", () => {
+    expect(pollStep({ summary: null }, null)).toEqual({ continue: false, refresh: true, toast: null, announced: null });
+  });
+});
+
+describe("startConflictOutcome", () => {
+  it("follows a run started elsewhere (another tab) instead of reporting the conflict", () => {
+    const latest = { summary: running, result: result() };
+    expect(startConflictOutcome(latest, "already running")).toEqual({ state: latest, startError: null });
+  });
+
+  it("shows the latest state and the conflict when nothing is running", () => {
+    const latest = { summary: done, result: result() };
+    expect(startConflictOutcome(latest, "A follow-up answer is being graded")).toEqual({
+      state: latest,
+      startError: "A follow-up answer is being graded",
+    });
+    expect(startConflictOutcome(null, "conflict")).toEqual({ state: null, startError: "conflict" });
+  });
+});
+
+describe("mergeFollowUps", () => {
+  const q = (index: number, answeredAt?: string): FollowUp =>
+    answeredAt
+      ? { index, question: `Q${index}`, answer: `A${index}@${answeredAt}`, grade: { score: 3, feedback: "f", idealAnswer: "i" }, answeredAt }
+      : { index, question: `Q${index}` };
+
+  it("takes the server's follow-ups, including ones answered elsewhere", () => {
+    const server = [q(0, "2026-12-18T10:05:00.000Z"), q(1)];
+    expect(mergeFollowUps(server, [])).toEqual(server);
+  });
+
+  it("keeps an answer graded here that the server data does not have yet", () => {
+    const local = q(1, "2026-12-18T10:06:00.000Z");
+    expect(mergeFollowUps([q(0), q(1)], [local])).toEqual([q(0), local]);
+  });
+
+  it("keeps whichever answer is newer when both have one", () => {
+    const older = q(0, "2026-12-18T10:05:00.000Z");
+    const newer = q(0, "2026-12-18T10:07:00.000Z");
+    expect(mergeFollowUps([newer], [older])).toEqual([newer]);
+    expect(mergeFollowUps([older], [newer])).toEqual([newer]);
+  });
+});
+
+describe("cliErrorHint", () => {
+  it("asks to log in when the CLI says it is not logged in", () => {
+    expect(cliErrorHint("claude exited with code 1: Invalid API key · Please run /login")).toBe("login");
+    expect(cliErrorHint("Not logged in")).toBe("login");
+    expect(cliErrorHint("Authentication failed (401)")).toBe("login");
+    expect(cliErrorHint("OAuth token has expired")).toBe("login");
+  });
+
+  it("asks to install it when it can't be found", () => {
+    expect(cliErrorHint('claude CLI not found (tried "claude")')).toBe("install");
+  });
+
+  it("has nothing to add otherwise", () => {
+    expect(cliErrorHint("timed out after 5 minutes")).toBeNull();
+    expect(cliErrorHint("claude's answer does not match the expected format: author missing")).toBeNull();
+  });
+});
 
 describe("evaluationView", () => {
   it("is never run without a summary", () => {

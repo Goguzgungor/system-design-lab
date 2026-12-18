@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Attempt, EvaluationSummary } from "@/lib/attempts/types";
-import { STALE_RUN_ERROR } from "@/lib/evaluation/view";
+import { STALE_RUN_ERROR } from "@/lib/evaluation/stale";
 import { listEvaluations } from "./list";
 
 function attempt(slug: string, id: string, createdAt: string, evaluation?: EvaluationSummary): Attempt {

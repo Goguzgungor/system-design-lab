@@ -29,7 +29,7 @@ import {
 } from "./schema";
 import { computeScore } from "./score";
 import type { EvaluationResult, EvaluationState, FollowUp } from "./types";
-import { STALE_RUN_ERROR, isStaleRun } from "./view";
+import { STALE_RUN_ERROR, isStaleRun } from "./stale";
 
 /** The request conflicts with the attempt's state (HTTP 409). */
 export class EvaluationConflictError extends Error {
