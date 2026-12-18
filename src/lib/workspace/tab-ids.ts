@@ -17,7 +17,10 @@ export interface TabIdRegistry {
 type Message = { type: "who-has"; id: string; nonce: string } | { type: "has"; nonce: string };
 
 const CHANNEL = "sdl:tab-ids";
-/** Open tabs answer at once; one that takes longer than this is treated as gone. */
+/**
+ * Open tabs answer at once; one that takes longer than this is treated as gone. A trade-off: a tab too busy
+ * (or throttled) to answer in time lets its id count as free, so a duplicate may keep it.
+ */
 const ANSWER_WITHIN_MS = 150;
 
 export function createTabIdRegistry(channelName = CHANNEL, answerWithinMs = ANSWER_WITHIN_MS): TabIdRegistry {

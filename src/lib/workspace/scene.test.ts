@@ -213,13 +213,17 @@ describe("drawingSignature", () => {
     }),
   ];
 
-  it("ignores what Excalidraw changes by itself: versions, order, and re-measured labels", () => {
+  it("ignores what Excalidraw changes by itself: versions, indices, and re-measured text", () => {
     const touched = [
-      { ...drawing[2], version: 7, versionNonce: 3 },
+      { ...drawing[0], version: 2, updated: 99, index: "a5" },
       { ...drawing[1], version: 4, x: 168.5, y: 63.2, width: 43.1, height: 24.6 },
-      { ...drawing[0], version: 2, updated: 99 },
+      { ...drawing[2], version: 7, versionNonce: 3 },
     ];
     expect(drawingSignature(touched)).toBe(drawingSignature(drawing));
+    const note = el("note", { type: "text", text: "cache", autoResize: true, x: 40, y: 300, width: 52, height: 25 });
+    expect(drawingSignature([...drawing, { ...note, width: 53.4, height: 24.8 }])).toBe(
+      drawingSignature([...drawing, note]),
+    );
   });
 
   it("changes when the user edits the drawing", () => {
@@ -237,6 +241,14 @@ describe("drawingSignature", () => {
       ],
     };
     expect(drawingSignature([drawing[0], drawing[1], bent])).not.toBe(base);
+  });
+
+  it("counts stacking order, small rotations and a text's wrap width as edits", () => {
+    const base = drawingSignature(drawing);
+    expect(drawingSignature([drawing[2], drawing[0], drawing[1]])).not.toBe(base);
+    expect(drawingSignature([{ ...drawing[0], angle: 0.01 }, drawing[1], drawing[2]])).not.toBe(base);
+    const note = el("note", { type: "text", text: "cache aside", autoResize: false, x: 40, y: 300, width: 120 });
+    expect(drawingSignature([...drawing, { ...note, width: 80 }])).not.toBe(drawingSignature([...drawing, note]));
   });
 
   it("skips deleted elements and anything that isn't an element", () => {

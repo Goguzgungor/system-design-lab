@@ -9,7 +9,7 @@ import {
 } from "@/lib/api/attempts-client";
 import type { Attempt, StoredScene } from "@/lib/attempts/types";
 import type { AttemptFields } from "@/lib/workspace/attempt-patch";
-import { createSaveQueues, isPermanentFailure } from "./save-queues";
+import { createSaveQueues, isPermanentFailure, saveStatusOf } from "./save-queues";
 
 vi.mock("@/lib/api/attempts-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/attempts-client")>()),
@@ -301,6 +301,21 @@ describe("createSaveQueues", () => {
     expect(queues.stillSaving).toBe(false);
   });
 
+  it("is still saving while a change made after a refused save waits for its turn", async () => {
+    vi.mocked(patchAttemptRequest).mockRejectedValueOnce(new ApiError("notes.api: Too big", 400));
+    const queues = createSaveQueues("url-shortener", "20261218-043415-e9vr", initial);
+    queues.attempt.push({ ...initial, notes: { ...initial.notes, api: "x".repeat(10) } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queues.attempt.error?.retrying).toBe(false);
+
+    queues.attempt.push({ ...initial, notes: { ...initial.notes, api: "x" } });
+    expect(queues.attempt.state).toBe("error");
+    expect(queues.stillSaving).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queues.attempt.state).toBe("idle");
+    expect(queues.stillSaving).toBe(false);
+  });
+
   it("shows a rejected save with the server's message and does not retry it", async () => {
     vi.mocked(patchAttemptRequest).mockRejectedValue(new ApiError("notes.api: Too big", 400));
     const queues = createSaveQueues("url-shortener", "20261218-043415-e9vr", initial);
@@ -401,5 +416,22 @@ describe("createSaveQueues", () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(queues.unsaved()).toBeNull();
     expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("saveStatusOf", () => {
+  const idle = { state: "idle", error: null } as const;
+  const panned = { state: "pending", error: null } as const;
+  const offline = { state: "error", error: { message: "Failed to fetch", retrying: true } } as const;
+
+  it("shows the worse of the two queues, and the error behind it", () => {
+    expect(saveStatusOf(panned, idle)).toEqual({ state: "pending", error: null });
+    expect(saveStatusOf(offline, { state: "saving", error: null })).toEqual(offline);
+    expect(saveStatusOf(idle, offline)).toEqual(offline);
+  });
+
+  it("shows only the notes' queue while the drawing isn't saved (changed in another tab)", () => {
+    expect(saveStatusOf(panned, idle, false)).toEqual({ state: "idle", error: null });
+    expect(saveStatusOf(offline, { state: "saving", error: null }, false)).toEqual({ state: "saving", error: null });
   });
 });

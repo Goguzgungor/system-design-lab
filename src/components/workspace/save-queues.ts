@@ -201,13 +201,12 @@ export function createSaveQueues(
       return conflictState;
     },
     /**
-     * Whether a change is waiting, being sent or being retried: work that still gets saved if the page
-     * stays. Not a change the server refused (it waits for the next edit) nor a conflicted drawing.
+     * Whether a change is waiting, being sent or being retried (also one made after a refused save, which
+     * still gets its turn): work that still gets saved if the page stays. Not the change the server refused
+     * (it waits for the next edit) nor a conflicted drawing.
      */
     get stillSaving(): boolean {
-      return [scene, attempt].some(
-        (queue) => queue.state === "pending" || queue.state === "saving" || Boolean(queue.error?.retrying),
-      );
+      return scene.unsaved !== null || attempt.unsaved !== null;
     },
     /** This tab's conflicted drawing, while it is kept (to copy it elsewhere). */
     conflictDrawing(): StoredScene | null {
@@ -265,8 +264,26 @@ export function useSceneConflict(queues: Pick<SaveQueues, "onSceneConflict" | "s
 
 const STATE_RANK: Record<SaveState, number> = { idle: 0, pending: 1, saving: 2, error: 3 };
 
-/** The worse of the two queues' states, and the error behind it. */
-export function useSaveState({ scene, attempt }: Pick<SaveQueues, "scene" | "attempt">): {
+type QueueStatus = { readonly state: SaveState; readonly error: SaveError | null };
+
+/**
+ * What the save status shows: the worse of the two queues' states, and the error behind it. Only the
+ * attempt queue's when `withDrawing` is false: a drawing changed in another tab is no longer sent, though
+ * panning it still passes through its queue.
+ */
+export function saveStatusOf(scene: QueueStatus, attempt: QueueStatus, withDrawing = true): QueueStatus {
+  if (!withDrawing) return { state: attempt.state, error: attempt.error };
+  return {
+    state: STATE_RANK[scene.state] >= STATE_RANK[attempt.state] ? scene.state : attempt.state,
+    error: scene.error ?? attempt.error,
+  };
+}
+
+/** The save status (see `saveStatusOf`) of the two queues, kept current. */
+export function useSaveState(
+  { scene, attempt }: Pick<SaveQueues, "scene" | "attempt">,
+  withDrawing = true,
+): {
   state: SaveState;
   error: SaveError | null;
 } {
@@ -283,12 +300,12 @@ export function useSaveState({ scene, attempt }: Pick<SaveQueues, "scene" | "att
   );
   const state = useSyncExternalStore(
     subscribe,
-    () => (STATE_RANK[scene.state] >= STATE_RANK[attempt.state] ? scene.state : attempt.state),
+    () => saveStatusOf(scene, attempt, withDrawing).state,
     () => "idle" as const,
   );
   const error = useSyncExternalStore(
     subscribe,
-    () => scene.error ?? attempt.error,
+    () => saveStatusOf(scene, attempt, withDrawing).error,
     () => null,
   );
   return { state, error };

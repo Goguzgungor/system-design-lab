@@ -201,29 +201,36 @@ export function dropPosition(
   return insertionPoint({ x: minX + size.width / 2, y: pointer.y }, size, elements, minX);
 }
 
-/** Bookkeeping Excalidraw updates on its own (or that follows from other elements), not the user's edits. */
+/**
+ * Bookkeeping Excalidraw updates on its own (or that follows from other elements), not the user's edits.
+ * `index` encodes the stacking order, which the order of the elements already gives.
+ */
 const MANAGED_KEYS = new Set(["version", "versionNonce", "updated", "seed", "index", "boundElements"]);
-/** Excalidraw measures text again (when fonts load, say): its size isn't something the user set. */
+/** Excalidraw measures text again (when fonts load, say): its size follows from the text, not the user. */
 const MEASURED_TEXT_KEYS = new Set(["width", "height", "baseline"]);
 /** A label inside a shape is positioned by Excalidraw. */
 const PLACED_LABEL_KEYS = new Set(["x", "y"]);
 
-function canonical(value: unknown): unknown {
-  if (typeof value === "number") return Math.round(value * 10) / 10;
-  if (Array.isArray(value)) return value.map(canonical);
+/** Rounding per number, so float noise doesn't count as an edit: a tenth of a pixel, a thousandth of a radian. */
+const precisionOf = (key: string | undefined) => (key === "angle" ? 1000 : 10);
+
+function canonical(value: unknown, key?: string): unknown {
+  if (typeof value === "number") return Math.round(value * precisionOf(key)) / precisionOf(key);
+  if (Array.isArray(value)) return value.map((item) => canonical(item));
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
     return Object.keys(record)
       .sort()
-      .map((key) => [key, canonical(record[key])]);
+      .map((k) => [k, canonical(record[k], k)]);
   }
   return value;
 }
 
 /**
  * What the user drew, as a string: equal for two scenes exactly when the drawing differs only in what
- * Excalidraw changes by itself (versions, element order, re-measured text). The view (scroll, zoom) is
- * not part of it. Used to tell whether a drawing has edits that saving it would keep.
+ * Excalidraw changes by itself (versions, indices, re-measured text). The stacking order (the order of the
+ * elements) is part of it; the view (scroll, zoom) is not. Used to tell whether a drawing has edits that
+ * saving it would keep.
  */
 export function drawingSignature(elements: readonly unknown[]): string {
   const parts: [id: string, content: string][] = [];
@@ -233,14 +240,13 @@ export function drawingSignature(elements: readonly unknown[]): string {
     if (typeof e.id !== "string" || e.isDeleted === true) continue;
     const isText = e.type === "text";
     const isLabel = isText && typeof e.containerId === "string";
+    // Text that wraps (no auto-resize) keeps the width the user gave it; otherwise its size is measured.
+    const wraps = isText && !isLabel && e.autoResize === false;
+    const isMeasured = (key: string) => isText && MEASURED_TEXT_KEYS.has(key) && !(wraps && key === "width");
     const keys = Object.keys(e)
-      .filter(
-        (key) =>
-          !MANAGED_KEYS.has(key) && !(isText && MEASURED_TEXT_KEYS.has(key)) && !(isLabel && PLACED_LABEL_KEYS.has(key)),
-      )
+      .filter((key) => !MANAGED_KEYS.has(key) && !isMeasured(key) && !(isLabel && PLACED_LABEL_KEYS.has(key)))
       .sort();
-    parts.push([e.id, JSON.stringify(keys.map((key) => [key, canonical(e[key])]))]);
+    parts.push([e.id, JSON.stringify(keys.map((key) => [key, canonical(e[key], key)]))]);
   }
-  parts.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return JSON.stringify(parts);
 }

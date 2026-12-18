@@ -88,10 +88,14 @@ export function SceneConflictNotice({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [copying, setCopying] = useState(false);
+  // Nothing left to discard (the drawing was copied): nothing to confirm either. Next keeps this page
+  // after the copy opens, and Back must not bring the dialog back.
+  if (!hasChanges && confirming) setConfirming(false);
   async function copy() {
     setCopying(true);
-    // Stays busy while the copy opens.
-    if (!(await onCopy())) setCopying(false);
+    const copied = await onCopy();
+    setCopying(false);
+    if (copied) setConfirming(false);
   }
   const copyLabel = (
     <>

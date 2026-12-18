@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   createAttemptRequest,
+  deleteAttemptRequest,
   finishAttemptRequest,
   patchAttemptRequest,
   saveSceneRequest,
@@ -154,9 +155,10 @@ export function Workspace({
       },
     ),
   );
-  const save = useSaveState(queues);
   const sceneConflict = useSceneConflict(queues);
   const conflicted = sceneConflict !== "none";
+  // A conflicted drawing isn't sent: the status is the notes' alone (panning it doesn't flash "Saving…").
+  const save = useSaveState(queues, !conflicted);
   // Mirrors `finished` for handlers and cleanups, which must stop saving at once.
   const closedRef = useRef(false);
   // Panel ids end up in the DOM, where a second workspace kept hidden by Next must not repeat them.
@@ -316,8 +318,9 @@ export function Workspace({
             queues.scene.state === "error" ||
             queues.attempt.state === "error" ||
             queues.sceneConflict === "unsaved-changes"
-          : queues.stillSaving &&
-            (!handedOver || Boolean(queues.scene.error?.retrying || queues.attempt.error?.retrying));
+          : queues.sceneConflict === "unsaved-changes" ||
+            (queues.stillSaving &&
+              (!handedOver || Boolean(queues.scene.error?.retrying || queues.attempt.error?.retrying)));
         if (ask) event.preventDefault();
       };
       window.addEventListener("pagehide", onPageHide);
@@ -345,7 +348,8 @@ export function Workspace({
         });
       }
       const detachOnceSettled = () => {
-        if (shownRef.current || queues.stillSaving) return;
+        // Edits in a drawing changed in another tab (also found after leaving) still ask before closing.
+        if (shownRef.current || queues.stillSaving || queues.sceneConflict === "unsaved-changes") return;
         detachUnloadRef.current?.();
         detachUnloadRef.current = null;
         stopWatchingRef.current?.();
@@ -383,26 +387,43 @@ export function Workspace({
   );
 
   // Says so when another tab's drawing wins, and again if this tab's turns out to hold edits; once each,
-  // not each time the page is shown.
+  // not each time the page is shown. Told by the queues for as long as they live, not by an effect:
+  // effects don't run while Next keeps the page hidden, and the conflict may be found then (by a save
+  // still being sent or retried when the user went elsewhere in the app).
   const toastedConflictRef = useRef<SceneConflict>("none");
+  const conflictToastsRef = useRef(false);
   useEffect(() => {
-    if (sceneConflict === "none" || sceneConflict === toastedConflictRef.current) return;
-    if (sceneConflict === "unchanged" && toastedConflictRef.current !== "none") return;
-    toastedConflictRef.current = sceneConflict;
-    toast.warning("The drawing was changed in another tab", {
-      description:
-        sceneConflict === "unsaved-changes"
-          ? "Your changes to it here aren't saved. Copy them to a new attempt, or reload to continue with the latest version."
-          : "Changes to it here are no longer saved. Reload to continue with the latest version.",
+    if (conflictToastsRef.current) return;
+    conflictToastsRef.current = true;
+    const title = question.title;
+    queues.onSceneConflict(() => {
+      const conflict = queues.sceneConflict;
+      const told = toastedConflictRef.current;
+      if (closedRef.current || conflict === "none" || conflict === told) return;
+      // Nothing lost: the banner says it, once the page is shown again.
+      if (conflict === "unchanged" && (told !== "none" || !shownRef.current)) return;
+      toastedConflictRef.current = conflict;
+      toast.warning("The drawing was changed in another tab", {
+        description:
+          conflict === "unchanged"
+            ? "Changes to it here are no longer saved. Reload to continue with the latest version."
+            : shownRef.current
+              ? "Your changes to it here aren't saved. Copy them to a new attempt, or reload to continue with the latest version."
+              : `Your last changes to the drawing in “${title}” aren't saved. Go back to that attempt to copy them to a new one.`,
+      });
     });
-  }, [sceneConflict]);
+  }, [queues, question.title]);
 
   /** Copies this tab's conflicted drawing, with the notes, to a new attempt, and opens it. */
   const copyToNewAttempt = useCallback(async (): Promise<boolean> => {
+    // An edit made while the refused save was on its way still waits in the queue: it belongs in the copy.
+    await queues.scene.flush().catch(() => {});
     const drawing = queues.conflictDrawing();
     if (!drawing) return false;
+    let copyId: string | null = null;
     try {
       const copy = await createAttemptRequest(slug);
+      copyId = copy.id;
       await saveSceneRequest(slug, copy.id, drawing, { baseSceneSavedAt: null, tabId: queues.sceneOrigin().tabId });
       await patchAttemptRequest(slug, copy.id, {
         notes: fieldsRef.current.notes,
@@ -416,6 +437,8 @@ export function Workspace({
       router.push(attemptHref(slug, copy.id));
       return true;
     } catch (err) {
+      // No half-made attempt left behind for each try (best effort); this tab's drawing stays as it is.
+      if (copyId) deleteAttemptRequest(slug, copyId).catch(() => {});
       toast.error("Couldn't copy your version", { description: (err as Error).message });
       return false;
     }
