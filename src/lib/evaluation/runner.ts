@@ -10,6 +10,7 @@ import {
   getScene,
   setEvaluationSummary,
   withAttemptLock,
+  withDataDir,
 } from "@/lib/attempts/store";
 import type { Attempt, EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
 import { extractGraph, graphToText, type ExtractedGraph } from "@/lib/canvas/extract";
@@ -17,7 +18,7 @@ import { getQuestion } from "@/lib/content/load";
 import type { Question } from "@/lib/content/parse";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
 import { getSettings, type Settings } from "@/lib/settings";
-import { ClaudeCliError, runClaude } from "./claude-cli";
+import { ClaudeCliError, resolveBin, runClaude } from "./claude-cli";
 import { backShortcomings } from "./backing";
 import { candidateText, markVerbatim } from "./evidence";
 import { buildEvaluationPrompt, buildFollowUpPrompt, buildSystemPrompt } from "./prompt";
@@ -93,9 +94,21 @@ async function requireAttempt(slug: string, id: string): Promise<Attempt> {
   return attempt;
 }
 
+/**
+ * What a background job runs with, resolved once when it starts: the data folder and the CLI. A later
+ * change to `DATA_DIR` or `CLAUDE_BIN` (a test's teardown while the job still runs) never redirects it.
+ */
+type JobEnv = { dataDir: string; bin: string };
+
+/** Starts a job: `start` and everything it starts read and write `env.dataDir` (see `withDataDir`). */
+function inJobEnv<T>(start: (env: JobEnv) => Promise<T>): Promise<T> {
+  const env: JobEnv = { dataDir: getDataDir(), bin: resolveBin() };
+  return withDataDir(env.dataDir, () => start(env));
+}
+
 /** The CLI runs in `<dataDir>/.evaluator/`, never inside the repo. */
-async function evaluatorCwd(): Promise<string> {
-  const dir = path.join(getDataDir(), ".evaluator");
+async function evaluatorCwd(dataDir: string): Promise<string> {
+  const dir = path.join(dataDir, ".evaluator");
   await fs.mkdir(dir, { recursive: true });
   return dir;
 }
@@ -150,7 +163,11 @@ async function storedFollowUps(slug: string, id: string, evaluation: EvaluationR
  * Marks the attempt's evaluation as running and starts it in the background; poll the attempt's
  * `evaluation` summary (or `getEvaluationState`) for the outcome.
  */
-export async function startEvaluation(slug: string, id: string): Promise<EvaluationSummary> {
+export function startEvaluation(slug: string, id: string): Promise<EvaluationSummary> {
+  return inJobEnv((env) => beginEvaluation(slug, id, env));
+}
+
+async function beginEvaluation(slug: string, id: string, env: JobEnv): Promise<EvaluationSummary> {
   const key = jobKey(slug, id);
   // Settings are read once: the run uses this model and language, and the summary names the model.
   const [attempt, question, settings] = await Promise.all([requireAttempt(slug, id), getQuestion(slug), getSettings()]);
@@ -179,7 +196,7 @@ export async function startEvaluation(slug: string, id: string): Promise<Evaluat
     state.running.delete(key);
     throw err;
   }
-  void runEvaluation(slug, id, question, settings, summary.startedAt, last).finally(() => state.running.delete(key));
+  void runEvaluation(slug, id, question, settings, summary.startedAt, last, env).finally(() => state.running.delete(key));
   return summary;
 }
 
@@ -190,6 +207,7 @@ async function runEvaluation(
   settings: Settings,
   startedAt: string,
   last: EvaluationOutcome | undefined,
+  env: JobEnv,
 ): Promise<void> {
   // The run's own model (also on its running summary), kept on a failed run too, so the advice after a
   // timeout names the model that ran.
@@ -213,7 +231,8 @@ async function runEvaluation(
       systemPrompt: buildSystemPrompt(settings.feedbackLanguage),
       jsonSchema: evaluationJsonSchemaFor(keyPointIds),
       model,
-      cwd: await evaluatorCwd(),
+      cwd: await evaluatorCwd(env.dataDir),
+      bin: env.bin,
     });
     // Quotes are checked against what the model was shown, so only the candidate's words read as theirs;
     // a shortcoming no key point or gap backs is beyond the bar, so it is dropped (and recorded).
@@ -352,7 +371,17 @@ async function queued<T>(key: string, fn: () => Promise<T>): Promise<T> {
  * for the outcome: the grade (answering the same index again overwrites the old one) or the failure.
  * Refused while that follow-up is being graded already, so a second submit never starts another CLI call.
  */
-export async function startFollowUpGrading(slug: string, id: string, index: number, answer: string): Promise<FollowUp> {
+export function startFollowUpGrading(slug: string, id: string, index: number, answer: string): Promise<FollowUp> {
+  return inJobEnv((env) => beginFollowUpGrading(slug, id, index, answer, env));
+}
+
+async function beginFollowUpGrading(
+  slug: string,
+  id: string,
+  index: number,
+  answer: string,
+  env: JobEnv,
+): Promise<FollowUp> {
   const key = jobKey(slug, id);
   await requireAttempt(slug, id);
   const evaluation = await getEvaluation(slug, id);
@@ -389,7 +418,7 @@ export async function startFollowUpGrading(slug: string, id: string, index: numb
     throw new EvaluationConflictError("The attempt changed while the answer was being submitted; reload the page");
   }
   // The job is released only once its outcome is written: a "running" grading without a job is dead.
-  void queued(key, () => gradeFollowUp(slug, id, evaluation, started, run)).finally(release);
+  void queued(key, () => gradeFollowUp(slug, id, evaluation, started, run, env)).finally(release);
   return started;
 }
 
@@ -400,6 +429,7 @@ async function gradeFollowUp(
   evaluation: EvaluationResult,
   { index, question }: FollowUp,
   run: FollowUpGrading,
+  env: JobEnv,
 ): Promise<void> {
   // Only this grading's own record is replaced.
   const ours = (f: FollowUp) => f.grading?.startedAt === run.startedAt;
@@ -411,7 +441,8 @@ async function gradeFollowUp(
       jsonSchema: followUpGradeJsonSchema,
       model: evaluation.model,
       resumeSessionId: evaluation.sessionId,
-      cwd: await evaluatorCwd(),
+      cwd: await evaluatorCwd(env.dataDir),
+      bin: env.bin,
     });
     const grade = validated(() => followUpGradeSchema.parse(result.structured));
     const answeredAt = new Date().toISOString();

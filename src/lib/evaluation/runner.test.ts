@@ -13,6 +13,7 @@ import {
 } from "@/lib/attempts/store";
 import type { Attempt, EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
 import { saveSettings } from "@/lib/settings";
+import { restoreSafeEnv } from "@/test/safe-env";
 import {
   AttemptNotFinishedError,
   EvaluationConflictError,
@@ -45,7 +46,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const k of ["DATA_DIR", "CONTENT_DIR", "CLAUDE_BIN", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "CLAUDE_TIMEOUT_MS"]) {
+  restoreSafeEnv();
+  for (const k of ["CONTENT_DIR", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "CLAUDE_TIMEOUT_MS"]) {
     delete process.env[k];
   }
   await fs.rm(dir, { recursive: true, force: true });

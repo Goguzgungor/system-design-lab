@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attemptDir, createAttempt, finishAttempt } from "@/lib/attempts/store";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import type { EvaluationResult, FollowUp } from "@/lib/evaluation/types";
+import { restoreSafeEnv } from "@/test/safe-env";
 import * as evaluation from "./questions/[slug]/attempts/[attemptId]/evaluation/route";
 import * as followups from "./questions/[slug]/attempts/[attemptId]/followups/route";
 import * as status from "./evaluator/status/route";
@@ -24,7 +25,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const k of ["DATA_DIR", "CONTENT_DIR", "CLAUDE_BIN", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "FAKE_CLAUDE_LOG"]) {
+  restoreSafeEnv();
+  for (const k of ["CONTENT_DIR", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "FAKE_CLAUDE_LOG"]) {
     delete process.env[k];
   }
   await fs.rm(dir, { recursive: true, force: true });

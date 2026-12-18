@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attempt } from "@/lib/attempts/types";
 import { setTestRequestHeaders } from "@/test/next-headers";
+import { restoreSafeEnv } from "@/test/safe-env";
 import * as list from "./questions/[slug]/attempts/route";
 import * as one from "./questions/[slug]/attempts/[attemptId]/route";
 import * as scene from "./questions/[slug]/attempts/[attemptId]/scene/route";
@@ -21,7 +22,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  delete process.env.DATA_DIR;
+  restoreSafeEnv();
   delete process.env.CONTENT_DIR;
   await fs.rm(dir, { recursive: true, force: true });
 });

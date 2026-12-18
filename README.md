@@ -105,7 +105,10 @@ Set them in the shell that starts the server; there is no `.env` loading of its 
 | `CLAUDE_BIN` | `claude` | Path or name of the Claude Code CLI |
 | `CLAUDE_TIMEOUT_MS` | `600000` | Per-call timeout of the CLI (10 minutes; an opus evaluation takes about 4-5); positive integer |
 
-The tests use fake CLIs, so they never call the real one.
+The tests use fake CLIs and never call the real one: before any test loads, a setup
+file (`src/test/setup.ts`) points `CLAUDE_BIN` at a path where nothing exists and
+`DATA_DIR` at a throwaway folder in the OS temp folder, and teardowns put those back,
+so a test that sets neither fails instead of calling `claude` or writing to `./data`.
 
 ## How evaluation runs
 
