@@ -4,7 +4,7 @@ name: ID Generator
 category: compute
 shortLabel: ID Generator
 icon: hash
-aliases: [unique id, snowflake, sequence, ticket server, uuid, key generation service, kgs]
+aliases: [unique id, snowflake, sequence, ticket server, uuid, key generation service, kgs, ulid, short code]
 examples: [Snowflake-style IDs, UUIDv7, ULID, database sequences, range allocator backed by etcd or ZooKeeper]
 ---
 

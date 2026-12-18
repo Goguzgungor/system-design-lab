@@ -4,7 +4,7 @@ name: Read Replica
 category: database
 shortLabel: Replica
 icon: database-backup
-aliases: [replica, follower, secondary, read-only copy, standby]
+aliases: [replica, follower, secondary, read-only copy, standby, replication, read scaling]
 examples: [PostgreSQL streaming replica, MySQL replica, Amazon Aurora reader, Cloud SQL read replica]
 ---
 

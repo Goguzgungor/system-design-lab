@@ -19,9 +19,12 @@ function warnIfPasteIsCut(event: ClipboardEvent<HTMLTextAreaElement>, section: N
   });
 }
 
-/** Tab names short enough for five tabs in a narrow panel; the full label names the text area. */
+/**
+ * Tab names short enough for the five tabs to fit on one line, from the panel's default width down to
+ * its minimum. The full label is each tab's accessible name, names the text area and shows on hover.
+ */
 const TAB_LABELS: Record<NoteSection, string> = {
-  requirements: "Requirements",
+  requirements: "Reqs",
   estimation: "Estimation",
   api: "API",
   dataModel: "Data model",
@@ -76,7 +79,7 @@ export function NotesPanel({
   // Two workspaces can be in the page at once (one kept hidden), so the id is generated.
   const headingId = useId();
   return (
-    <section aria-labelledby={headingId} className="flex h-full flex-col">
+    <section aria-labelledby={headingId} className="@container/notes flex h-full flex-col">
       <div className="flex items-center justify-between px-4 pt-3">
         <h2 id={headingId} className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
           Notes
@@ -84,13 +87,18 @@ export function NotesPanel({
         <span className="text-[11px] text-muted-foreground">Markdown</span>
       </div>
       <Tabs defaultValue={NOTE_SECTIONS[0]} className="min-h-0 flex-1 gap-0">
-        <TabsList variant="line" className="h-auto min-h-8 w-full flex-wrap group-data-horizontal/tabs:h-auto justify-start gap-x-0 gap-y-1 px-2">
+        {/* One line: tighter below the default width (300 px); scrolls sideways only if text is enlarged. */}
+        <TabsList
+          variant="line"
+          className="h-auto min-h-8 w-full flex-nowrap justify-start gap-0 overflow-x-auto px-1 [scrollbar-width:none] group-data-horizontal/tabs:h-auto"
+        >
           {NOTE_SECTIONS.map((section) => (
             <TabsTrigger
               key={section}
               value={section}
+              aria-label={NOTE_LABELS[section]}
               title={NOTE_LABELS[section]}
-              className="h-7 flex-none px-1 text-[12px]"
+              className="h-7 flex-auto px-1 text-[12px] @max-[18.5rem]/notes:px-0.5 @max-[18.5rem]/notes:text-[11px]"
             >
               {TAB_LABELS[section]}
               {/* Marks sections that have notes. */}

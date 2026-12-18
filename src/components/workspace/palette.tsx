@@ -1,15 +1,24 @@
 "use client";
 
 import { ArrowUpRightIcon, SearchIcon, XIcon } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type DragEvent, type MouseEvent, type ReactNode, type Ref } from "react";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { componentSkeleton } from "@/lib/canvas/skeletons";
-import { CATEGORY_STYLE, shapeFor, SIZE_FOR } from "@/lib/canvas/styles";
+import { CATEGORY_STYLE, shapeFor } from "@/lib/canvas/styles";
 import { cn } from "@/lib/utils";
-import { groupPalette, type PaletteEntry } from "@/lib/workspace/palette";
-import { dropPosition, insertionPoint, viewportCenter, visibleLeftEdge, type Point } from "@/lib/workspace/scene";
+import { newComponentSize, newComponentSkeleton } from "@/lib/workspace/new-component";
+import { groupPalette, searchPalette, type PaletteEntry } from "@/lib/workspace/palette";
+import {
+  dropPosition,
+  insertionPoint,
+  revealScroll,
+  revealScrollX,
+  shrinkBounds,
+  viewportCenter,
+  visibleBounds,
+  type Point,
+} from "@/lib/workspace/scene";
 import type { CanvasHandle } from "./canvas";
 
 export interface PaletteComponent extends PaletteEntry {
@@ -22,10 +31,19 @@ const DARK_CANVAS_FILTER = "dark:[filter:invert(93%)_hue-rotate(180deg)]";
 
 /**
  * Screen pixels from the canvas's left edge that Excalidraw's properties panel covers while a shape is
- * selected or a tool is active (its 200 px island plus margins). New shapes are placed right of it, where
- * they can be clicked, renamed and connected.
+ * selected or a tool is active (its 200 px island plus margins). A new shape is selected, so it is
+ * shown right of it, where it can be clicked, renamed and connected.
  */
 const PROPERTIES_PANEL_INSET = 240;
+
+/** Screen pixels from the canvas's top edge that Excalidraw's toolbar covers. */
+const TOOLBAR_INSET = 64;
+
+/** Room (screen pixels) kept between a component added by a click and the edges of the view. */
+const REVEAL_MARGIN = 20;
+
+/** How long the view takes to move to show a new shape. */
+const REVEAL_MS = 200;
 
 /** Drag data naming the dragged component, read by the canvas drop handler below. */
 const COMPONENT_DRAG_TYPE = "application/x-sdl-component";
@@ -49,7 +67,7 @@ function Swatch({ component }: { component: PaletteComponent }) {
 
 /** Adds the component with its top-left corner at `at`, selected, as one undoable step. */
 function insert({ api, lib }: CanvasHandle, component: PaletteComponent, at: Point): void {
-  const added = lib.convertToExcalidrawElements([componentSkeleton(component, at)]);
+  const added = lib.convertToExcalidrawElements([newComponentSkeleton(component, at)]);
   api.updateScene({
     elements: [...api.getSceneElementsIncludingDeleted(), ...added],
     appState: { selectedElementIds: { [added[0].id]: true } },
@@ -57,56 +75,155 @@ function insert({ api, lib }: CanvasHandle, component: PaletteComponent, at: Poi
   });
 }
 
-/** Adds a component in the middle of the visible canvas right of the properties panel, clear of other shapes. */
-function insertAtCenter(canvas: CanvasHandle, component: PaletteComponent): void {
-  const appState = canvas.api.getAppState();
-  const size = SIZE_FOR(shapeFor(component.category));
-  const at = insertionPoint(
-    viewportCenter(appState, PROPERTIES_PANEL_INSET),
-    size,
-    canvas.api.getSceneElements(),
-    visibleLeftEdge(appState, PROPERTIES_PANEL_INSET),
-  );
-  insert(canvas, component, at);
+/** Moves the view to `to`, briefly animated (a view change: nothing to undo). */
+function panTo({ api, lib }: CanvasHandle, to: { scrollX: number; scrollY: number }): void {
+  const { scrollX: fromX, scrollY: fromY } = api.getAppState();
+  const set = (scrollX: number, scrollY: number) =>
+    api.updateScene({ appState: { scrollX, scrollY }, captureUpdate: lib.CaptureUpdateAction.NEVER });
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    set(to.scrollX, to.scrollY);
+    return;
+  }
+  const start = performance.now();
+  const step = (now: number) => {
+    const t = Math.min(1, (now - start) / REVEAL_MS);
+    const eased = 1 - (1 - t) ** 3;
+    set(fromX + (to.scrollX - fromX) * eased, fromY + (to.scrollY - fromY) * eased);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 /**
- * Adds a component centred on the drop point; dropped under the properties panel, it moves right of the
- * panel, to a spot clear of the shapes there.
+ * Adds a component in the middle of the visible canvas right of the properties panel, clear of
+ * everything drawn, inside the view (below the toolbar, a margin from the edges) where there is room.
+ * Where there is none, it goes to the nearest free spot and the view moves just enough to show it.
+ */
+function insertAtCenter(canvas: CanvasHandle, component: PaletteComponent): void {
+  const appState = canvas.api.getAppState();
+  const size = newComponentSize(component);
+  const visible = visibleBounds(appState, PROPERTIES_PANEL_INSET, TOOLBAR_INSET);
+  const area = shrinkBounds(visible, REVEAL_MARGIN / appState.zoom.value);
+  const at = insertionPoint(viewportCenter(appState, PROPERTIES_PANEL_INSET), size, canvas.api.getSceneElements(), {
+    minX: area.minX,
+    visible: area,
+  });
+  insert(canvas, component, at);
+  const bounds = { minX: at.x, minY: at.y, maxX: at.x + size.width, maxY: at.y + size.height };
+  const scroll = revealScroll(bounds, appState, visible, REVEAL_MARGIN);
+  if (scroll) panTo(canvas, scroll);
+}
+
+/**
+ * Adds a component where it was dropped, centred on the pointer (moved only off something already
+ * there). Dropped where the properties panel (shown for the new, selected shape) would cover it, the
+ * view moves just enough to show it instead.
  */
 function insertAtPointer(canvas: CanvasHandle, component: PaletteComponent, event: globalThis.DragEvent): void {
   const appState = canvas.api.getAppState();
   const at = dropPosition(
     canvas.lib.viewportCoordsToSceneCoords(event, appState),
-    SIZE_FOR(shapeFor(component.category)),
+    newComponentSize(component),
     canvas.api.getSceneElements(),
-    visibleLeftEdge(appState, PROPERTIES_PANEL_INSET),
   );
   insert(canvas, component, at);
+  const scrollX = revealScrollX(at.x, appState, PROPERTIES_PANEL_INSET);
+  if (scrollX !== null) panTo(canvas, { scrollX, scrollY: appState.scrollY });
 }
 
 /** Drag data that makes Excalidraw drop the component as a library item, centred on the pointer. */
 function libraryDragData({ lib }: CanvasHandle, component: PaletteComponent): [type: string, data: string] {
-  const elements = lib.convertToExcalidrawElements([componentSkeleton(component, { x: 0, y: 0 })]);
+  const elements = lib.convertToExcalidrawElements([newComponentSkeleton(component, { x: 0, y: 0 })]);
   return [
     lib.MIME_TYPES.excalidrawlib,
     lib.serializeLibraryAsJSON([{ id: component.id, status: "published", created: Date.now(), elements }]),
   ];
 }
 
+/** One component in the palette: drag it onto the canvas, or click it to add it. */
+function PaletteItem({
+  component,
+  enabled,
+  onAdd,
+  onDragStart,
+}: {
+  component: PaletteComponent;
+  enabled: boolean;
+  onAdd: (event: MouseEvent) => void;
+  onDragStart: (event: DragEvent) => void;
+}) {
+  return (
+    <li>
+      <Tooltip>
+        <TooltipTrigger
+          delay={500}
+          render={
+            <button
+              type="button"
+              draggable={enabled}
+              aria-disabled={!enabled}
+              data-component-id={component.id}
+              onDragStart={onDragStart}
+              onClick={onAdd}
+              className={cn(
+                "flex h-7 w-full cursor-grab items-center gap-2 rounded-md px-1.5 text-left text-[13px] outline-none select-none",
+                "hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 active:cursor-grabbing",
+                "aria-disabled:cursor-default aria-disabled:opacity-60",
+              )}
+            />
+          }
+        >
+          <Swatch component={component} />
+          <span className="truncate">{component.name}</span>
+        </TooltipTrigger>
+        <TooltipContent side="left" className="flex max-w-64 flex-col items-start gap-1 leading-5">
+          <span>{component.summary}</span>
+          <a
+            href={`/components#${component.id}`}
+            target="_blank"
+            rel="noopener"
+            className="inline-flex items-center gap-0.5 underline underline-offset-2 opacity-80 hover:opacity-100"
+          >
+            More in the component library
+            <ArrowUpRightIcon aria-hidden className="size-3" />
+          </a>
+        </TooltipContent>
+      </Tooltip>
+    </li>
+  );
+}
+
+const HEADING_CLASS = "px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase";
+
 /**
- * The component palette beside the canvas: the fixed components grouped by category, searchable by
- * name, alias, example product or category. Drag one onto the canvas or click it to add it in the
- * middle of the view; either way it lands right of Excalidraw's properties panel. The hover card links
- * to the component's page in the library.
+ * The component palette beside the canvas: the fixed components grouped by category or, while a search
+ * is typed, the matches in one list, best first (own name, then alias, example product, category and
+ * description). Drag one onto the canvas to drop it there, or click it to add it in the middle of the
+ * view, clear of what is drawn; either way it shows right of Excalidraw's properties panel. The hover
+ * card links to the component's page in the library. `hidden` takes it off the screen, keeping its
+ * search for when it comes back; `searchRef` is the search box, to move the focus to.
  */
-export function Palette({ components, canvas }: { components: PaletteComponent[]; canvas: CanvasHandle | null }) {
+export function Palette({
+  components,
+  canvas,
+  hidden = false,
+  ref,
+  searchRef,
+}: {
+  components: PaletteComponent[];
+  canvas: CanvasHandle | null;
+  hidden?: boolean;
+  ref?: Ref<HTMLElement>;
+  searchRef?: Ref<HTMLInputElement>;
+}) {
   const [query, setQuery] = useState("");
-  const groups = useMemo(() => groupPalette(components, query), [components, query]);
-  const first = groups[0]?.items[0];
+  const searching = query.trim() !== "";
+  const groups = useMemo(() => groupPalette(components), [components]);
+  const matches = useMemo(() => (searching ? searchPalette(components, query) : []), [components, query, searching]);
+  const first = searching ? matches[0] : groups[0]?.items[0];
   const headingId = useId();
 
-  // Drops are placed here rather than by Excalidraw (which would put them under its panel at the left
+  // Drops are placed here rather than by Excalidraw (which would leave them under its panel at the left
   // edge). Capture phase: the event never reaches Excalidraw's own drop handler.
   useEffect(() => {
     if (!canvas) return;
@@ -142,14 +259,29 @@ export function Palette({ components, canvas }: { components: PaletteComponent[]
     event.dataTransfer.effectAllowed = "copy";
   }
 
+  const item = (component: PaletteComponent) => (
+    <PaletteItem
+      key={component.id}
+      component={component}
+      enabled={canvas !== null}
+      onAdd={(e) => add(component, e)}
+      onDragStart={(e) => startDrag(component, e)}
+    />
+  );
+
   return (
-    <aside aria-label="Components" className="flex h-full w-44 shrink-0 flex-col border-l bg-background">
+    <aside
+      ref={ref}
+      aria-label="Components"
+      className={cn("flex h-full w-44 shrink-0 flex-col border-l bg-background", hidden && "hidden")}
+    >
       <div className="border-b p-2">
         <InputGroup className="h-7">
           <InputGroupAddon>
             <SearchIcon className="size-3.5" />
           </InputGroupAddon>
           <InputGroupInput
+            ref={searchRef}
             aria-label="Search components"
             placeholder="Search components"
             value={query}
@@ -177,59 +309,26 @@ export function Palette({ components, canvas }: { components: PaletteComponent[]
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="pb-2">
-          {groups.map((group) => (
-            <section key={group.category} aria-labelledby={`${headingId}-${group.category}`}>
-              <h3
-                id={`${headingId}-${group.category}`}
-                className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase"
-              >
-                {group.label}
-              </h3>
-              <ul className="px-1.5">
-                {group.items.map((component) => (
-                  <li key={component.id}>
-                    <Tooltip>
-                      <TooltipTrigger
-                        delay={500}
-                        render={
-                          <button
-                            type="button"
-                            draggable={canvas !== null}
-                            aria-disabled={canvas === null}
-                            data-component-id={component.id}
-                            onDragStart={(e) => startDrag(component, e)}
-                            onClick={(e) => add(component, e)}
-                            className={cn(
-                              "flex h-7 w-full cursor-grab items-center gap-2 rounded-md px-1.5 text-left text-[13px] outline-none select-none",
-                              "hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 active:cursor-grabbing",
-                              "aria-disabled:cursor-default aria-disabled:opacity-60",
-                            )}
-                          />
-                        }
-                      >
-                        <Swatch component={component} />
-                        <span className="truncate">{component.name}</span>
-                      </TooltipTrigger>
-                      <TooltipContent side="left" className="flex max-w-64 flex-col items-start gap-1 leading-5">
-                        <span>{component.summary}</span>
-                        <a
-                          href={`/components#${component.id}`}
-                          target="_blank"
-                          rel="noopener"
-                          className="inline-flex items-center gap-0.5 underline underline-offset-2 opacity-80 hover:opacity-100"
-                        >
-                          More in the component library
-                          <ArrowUpRightIcon aria-hidden className="size-3" />
-                        </a>
-                      </TooltipContent>
-                    </Tooltip>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-          {groups.length === 0 && (
-            <p className="px-3 pt-4 text-[13px] text-muted-foreground">No component matches “{query.trim()}”.</p>
+          {searching ? (
+            matches.length > 0 ? (
+              <section aria-labelledby={`${headingId}-matches`}>
+                <h3 id={`${headingId}-matches`} className={HEADING_CLASS}>
+                  Best matches
+                </h3>
+                <ul className="px-1.5">{matches.map(item)}</ul>
+              </section>
+            ) : (
+              <p className="px-3 pt-4 text-[13px] text-muted-foreground">No component matches “{query.trim()}”.</p>
+            )
+          ) : (
+            groups.map((group) => (
+              <section key={group.category} aria-labelledby={`${headingId}-${group.category}`}>
+                <h3 id={`${headingId}-${group.category}`} className={HEADING_CLASS}>
+                  {group.label}
+                </h3>
+                <ul className="px-1.5">{group.items.map(item)}</ul>
+              </section>
+            ))
           )}
         </div>
       </ScrollArea>

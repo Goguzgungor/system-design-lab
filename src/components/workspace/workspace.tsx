@@ -1,6 +1,12 @@
 "use client";
 
-import { LoaderCircleIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
+import {
+  LoaderCircleIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  PanelRightCloseIcon,
+  PanelRightOpenIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -24,6 +30,7 @@ import type { QA } from "@/lib/content/parse";
 import { attemptHref, questionHref, reviewHref } from "@/lib/routes";
 import type { AttemptFields } from "@/lib/workspace/attempt-patch";
 import { SaveRejectedError } from "@/lib/workspace/save-queue";
+import { isTogglePaletteKey, isToggleSideKey } from "@/lib/workspace/shortcuts";
 import { tabIds } from "@/lib/workspace/tab-ids";
 import type { ServerSavedAt, UnsavedDraft } from "@/lib/workspace/unsaved-draft";
 import { Canvas, type CanvasHandle } from "./canvas";
@@ -33,6 +40,7 @@ import { Palette, type PaletteComponent } from "./palette";
 import { ProblemPanel } from "./problem-panel";
 import { attemptJson, createSaveQueues, type SceneConflict, useSaveState, useSceneConflict } from "./save-queues";
 import { Timer, useStopwatch } from "./timer";
+import { usePaletteHidden } from "./use-palette-hidden";
 import { useUnsavedDraft } from "./use-unsaved-draft";
 
 export interface WorkspaceQuestion {
@@ -88,9 +96,6 @@ function writeSideCollapsed(collapsed: boolean): void {
   }
 }
 
-const isToggleSideKey = (event: KeyboardEvent) =>
-  (event.metaKey || event.ctrlKey) && !event.altKey && (event.key === "\\" || event.code === "Backslash");
-
 /**
  * The practice workspace: problem and clarifying questions, notes, the Excalidraw canvas with the
  * component palette, a timer, and autosave. Nothing typed or drawn is lost on refresh or close: changes
@@ -128,6 +133,7 @@ export function Workspace({
   const [notes, setNotes] = useState(attempt.notes);
   const [revealed, setRevealed] = useState(attempt.revealedClarifications);
   const [sideCollapsed, setSideCollapsed] = useState(false);
+  const [paletteHidden, setPaletteHidden] = usePaletteHidden();
   const [confirmed, setConfirmed] = useState(false);
   // Finished here or in another tab: nothing more is saved, and the page only leads to the review.
   const [finished, setFinished] = useState(false);
@@ -502,15 +508,36 @@ export function Workspace({
     if (readSideCollapsed()) sidePanelRef.current?.collapse();
   }, [sidePanelRef]);
 
+  // Hiding the palette while its search (or a component) has focus would drop the focus to the page:
+  // it moves to the strip that brings the palette back, and from there to the search when it does.
+  // Focus elsewhere (the canvas, the notes, the header button) stays where it is.
+  const paletteRef = useRef<HTMLElement>(null);
+  const paletteSearchRef = useRef<HTMLInputElement>(null);
+  const paletteStripRef = useRef<HTMLButtonElement>(null);
+  const paletteFocusRef = useRef<"strip" | "search" | null>(null);
+  const togglePalette = useCallback(() => {
+    const active = document.activeElement;
+    const from = paletteHidden ? paletteStripRef.current : paletteRef.current;
+    paletteFocusRef.current = active && from?.contains(active) ? (paletteHidden ? "search" : "strip") : null;
+    setPaletteHidden(!paletteHidden);
+  }, [paletteHidden, setPaletteHidden]);
+  useLayoutEffect(() => {
+    const target = paletteFocusRef.current;
+    paletteFocusRef.current = null;
+    if (target === "strip") paletteStripRef.current?.focus();
+    else if (target === "search") paletteSearchRef.current?.focus();
+  }, [paletteHidden]);
+
   // Ctrl/Cmd+S saves now, wherever the focus is (also inside Excalidraw, which would save a file);
-  // Ctrl/Cmd+\ hides or shows the problem and notes.
+  // Ctrl/Cmd+\ hides or shows the problem and notes, Ctrl/Cmd+Shift+\ the palette.
   useEffect(() => {
     let timeout: number | undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isToggleSideKey(event)) {
+      const toggle = isToggleSideKey(event) ? toggleSidePanel : isTogglePaletteKey(event) ? togglePalette : null;
+      if (toggle) {
         event.preventDefault();
         event.stopPropagation();
-        toggleSidePanel();
+        toggle();
         return;
       }
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "s") return;
@@ -534,7 +561,7 @@ export function Workspace({
       window.removeEventListener("keydown", onKeyDown, { capture: true });
       window.clearTimeout(timeout);
     };
-  }, [saveNow, toggleSidePanel, queues]);
+  }, [saveNow, toggleSidePanel, togglePalette, queues]);
 
   /** Nothing drawn and no notes written (such an attempt doesn't make the question solved). */
   function isEmpty(): boolean {
@@ -572,6 +599,7 @@ export function Workspace({
   }
 
   const sideToggleLabel = sideCollapsed ? "Show problem and notes" : "Hide problem and notes";
+  const paletteToggleLabel = paletteHidden ? "Show components" : "Hide components";
 
   return (
     <div className="relative flex h-svh min-w-0 flex-col overflow-hidden">
@@ -604,7 +632,24 @@ export function Workspace({
           </TooltipTrigger>
           <TooltipContent side="bottom">{sideToggleLabel} (Ctrl/⌘ \)</TooltipContent>
         </Tooltip>
-        <div className="flex min-w-0 items-center gap-3">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={paletteToggleLabel}
+                aria-keyshortcuts="Control+Shift+\ Meta+Shift+\"
+                aria-expanded={!paletteHidden}
+                onClick={togglePalette}
+              />
+            }
+          >
+            {paletteHidden ? <PanelRightOpenIcon /> : <PanelRightCloseIcon />}
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{paletteToggleLabel} (Ctrl/⌘ Shift \)</TooltipContent>
+        </Tooltip>
+        <div className="ml-1 flex min-w-0 items-center gap-3">
           <h1 className="truncate text-sm font-semibold tracking-tight">
             <Link href={questionHref(slug)} className="underline-offset-4 hover:underline">
               {question.title}
@@ -671,8 +716,36 @@ export function Workspace({
                 onReady={setCanvas}
               />
             </div>
-            {/* Read-only drawing: nothing to add to. */}
-            <Palette components={components} canvas={conflicted ? null : canvas} />
+            {/* Read-only drawing: nothing to add to. Kept while hidden, with its search. */}
+            <Palette
+              ref={paletteRef}
+              searchRef={paletteSearchRef}
+              components={components}
+              canvas={conflicted ? null : canvas}
+              hidden={paletteHidden}
+            />
+            {paletteHidden && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      ref={paletteStripRef}
+                      type="button"
+                      aria-label="Show components"
+                      aria-keyshortcuts="Control+Shift+\ Meta+Shift+\"
+                      onClick={togglePalette}
+                      className="flex w-8 shrink-0 flex-col items-center gap-2 border-l bg-background pt-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+                    />
+                  }
+                >
+                  <PanelRightOpenIcon aria-hidden className="size-4" />
+                  <span aria-hidden className="[writing-mode:vertical-rl]">
+                    Components
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="left">Show components (Ctrl/⌘ Shift \)</TooltipContent>
+              </Tooltip>
+            )}
           </div>
         </ResizablePanel>
       </ResizablePanelGroup>

@@ -1,4 +1,5 @@
 import type { StoredScene } from "@/lib/attempts/types";
+import { COMPONENT_LABEL_FONT_SIZE } from "./new-component";
 
 /** Scene ⇄ storage helpers for the workspace canvas (framework-free; Excalidraw objects fit these shapes). */
 
@@ -25,13 +26,24 @@ export interface SceneElementLike {
   readonly width?: number;
   readonly height?: number;
   readonly fileId?: string | null;
-  /** Set on a label bound inside a shape. */
+  /** Set on a label bound inside a shape or on an arrow. */
   readonly containerId?: string | null;
+  /** Rotation in radians, around the element's middle. */
+  readonly angle?: number;
+  /** Lines, arrows and freehand drawings: their points, relative to x and y. */
+  readonly points?: readonly (readonly [number, number])[];
 }
 
 export interface Point {
   x: number;
   y: number;
+}
+
+export interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
 }
 
 function pickSaved(appState: SavedAppState): Record<string, unknown> {
@@ -85,7 +97,9 @@ function isUsableView(appState: Record<string, unknown>): boolean {
 
 /**
  * Excalidraw `initialData` for a stored scene. A drawing reopens where it was left (scroll and zoom);
- * an empty canvas opens at the default view, keeping only background and grid preferences.
+ * an empty canvas opens at the default view, keeping only background and grid preferences. New text
+ * (arrow labels included) starts at the size of the components' names, so a name is never the
+ * smallest text on the canvas.
  */
 export function initialSceneData(stored: StoredScene | null): {
   elements: unknown[];
@@ -93,14 +107,20 @@ export function initialSceneData(stored: StoredScene | null): {
   files: Record<string, unknown>;
   scrollToContent: boolean;
 } {
-  if (!stored) return { elements: [], appState: {}, files: {}, scrollToContent: false };
+  const textSize = { currentItemFontSize: COMPONENT_LABEL_FONT_SIZE };
+  if (!stored) return { elements: [], appState: textSize, files: {}, scrollToContent: false };
   const saved = pickSaved(stored.appState);
   const hasDrawing = stored.elements.length > 0;
   const keepView = hasDrawing && isUsableView(saved);
   const appState = Object.fromEntries(
     Object.entries(saved).filter(([key]) => keepView || !(VIEW_KEYS as readonly string[]).includes(key)),
   );
-  return { elements: stored.elements, appState, files: stored.files, scrollToContent: hasDrawing && !keepView };
+  return {
+    elements: stored.elements,
+    appState: { ...appState, ...textSize },
+    files: stored.files,
+    scrollToContent: hasDrawing && !keepView,
+  };
 }
 
 interface View {
@@ -127,14 +147,81 @@ export function visibleLeftEdge(view: Pick<View, "scrollX" | "zoom">, offset: nu
   return offset / view.zoom.value - view.scrollX;
 }
 
-/** Space kept between a new shape and the ones already there. */
+/**
+ * The scene rectangle shown on the canvas, or the part of it right of `leftInset` screen pixels (what
+ * Excalidraw's properties panel covers while a shape is selected) and below `topInset` (its toolbar).
+ */
+export function visibleBounds(view: View, leftInset = 0, topInset = 0): Bounds {
+  return {
+    minX: visibleLeftEdge(view, leftInset),
+    minY: topInset / view.zoom.value - view.scrollY,
+    maxX: view.width / view.zoom.value - view.scrollX,
+    maxY: view.height / view.zoom.value - view.scrollY,
+  };
+}
+
+/** `bounds` moved in by `by` on every side. */
+export function shrinkBounds(bounds: Bounds, by: number): Bounds {
+  return { minX: bounds.minX + by, minY: bounds.minY + by, maxX: bounds.maxX - by, maxY: bounds.maxY - by };
+}
+
+/**
+ * The scroll that brings `bounds` into `visible` (see `visibleBounds`), at least `margin` screen pixels
+ * from its edges, moving the view as little as it can; null when it is there already. Too big to fit,
+ * its top-left corner is shown.
+ */
+export function revealScroll(
+  bounds: Bounds,
+  view: View,
+  visible: Bounds,
+  margin = 0,
+): { scrollX: number; scrollY: number } | null {
+  const area = shrinkBounds(visible, margin / view.zoom.value);
+  // How far the view moves along one axis (scene units; positive moves the content right or down).
+  const shift = (min: number, max: number, low: number, high: number) => {
+    if (min >= low && max <= high) return 0;
+    if (min < low || max - min > high - low) return low - min;
+    return high - max;
+  };
+  const dx = shift(bounds.minX, bounds.maxX, area.minX, area.maxX);
+  const dy = shift(bounds.minY, bounds.maxY, area.minY, area.maxY);
+  if (dx === 0 && dy === 0) return null;
+  return { scrollX: view.scrollX + dx, scrollY: view.scrollY + dy };
+}
+
+/**
+ * The scrollX that brings a shape whose left edge is at scene x `left` just right of `inset` screen
+ * pixels (Excalidraw's properties panel), or null when it is already clear of them.
+ */
+export function revealScrollX(left: number, view: Pick<View, "scrollX" | "zoom">, inset: number): number | null {
+  if ((left + view.scrollX) * view.zoom.value >= inset) return null;
+  return inset / view.zoom.value - left;
+}
+
+/**
+ * The scroll that keeps the scene point at the canvas's middle there when the canvas changes size from
+ * `before` to `now` (the side panel or the palette shown, hidden or resized): its contents stay in
+ * view instead of sliding under the palette. Null when the size is unchanged or the canvas has none
+ * (hidden).
+ */
+export function scrollKeepingCenter(
+  before: { width: number; height: number },
+  now: View,
+): { scrollX: number; scrollY: number } | null {
+  if (before.width <= 0 || before.height <= 0 || now.width <= 0 || now.height <= 0) return null;
+  if (before.width === now.width && before.height === now.height) return null;
+  return {
+    scrollX: now.scrollX + (now.width - before.width) / (2 * now.zoom.value),
+    scrollY: now.scrollY + (now.height - before.height) / (2 * now.zoom.value),
+  };
+}
+
+/** Space kept between a new shape and everything already there. */
 const PLACEMENT_GAP = 20;
 /** Candidate spots are tried on this grid (the canvas grid size), nearest to the middle first. */
 const PLACEMENT_STEP = 20;
 /** How far out (in steps, each way) a free spot is looked for before giving up. */
 const PLACEMENT_RADIUS = 40;
-/** Connectors run between shapes; a new shape may sit across one. */
-const PASS_THROUGH_TYPES = new Set(["arrow", "line"]);
 
 let placementOffsets: Point[] | null = null;
 
@@ -153,52 +240,139 @@ function offsetsByDistance(): Point[] {
   return placementOffsets;
 }
 
+function rotate(p: Point, centre: Point, angle: number): Point {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dx = p.x - centre.x;
+  const dy = p.y - centre.y;
+  return { x: centre.x + dx * cos - dy * sin, y: centre.y + dx * sin + dy * cos };
+}
+
+function boundsOf(points: readonly Point[]): Bounds {
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+}
+
+/** An element's outline in scene coordinates: its points (lines, arrows, drawings) or its corners, turned by its angle. */
+function outlineOf(e: SceneElementLike): Point[] {
+  const local = e.points?.length
+    ? e.points.map(([px, py]) => ({ x: e.x + px, y: e.y + py }))
+    : [
+        { x: e.x, y: e.y },
+        { x: e.x + (e.width ?? 0), y: e.y },
+        { x: e.x + (e.width ?? 0), y: e.y + (e.height ?? 0) },
+        { x: e.x, y: e.y + (e.height ?? 0) },
+      ];
+  if (!e.angle) return local;
+  const { minX, minY, maxX, maxY } = boundsOf(local);
+  const centre = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+  return local.map((p) => rotate(p, centre, e.angle as number));
+}
+
+/** Whether the segment from p to q has a point inside (or on the edge of) `box` (Liang–Barsky clipping). */
+function segmentTouches(p: Point, q: Point, box: Bounds): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = q.x - p.x;
+  const dy = q.y - p.y;
+  const sides: [number, number][] = [
+    [-dx, p.x - box.minX],
+    [dx, box.maxX - p.x],
+    [-dy, p.y - box.minY],
+    [dy, box.maxY - p.y],
+  ];
+  for (const [direction, distance] of sides) {
+    if (direction === 0) {
+      if (distance < 0) return false;
+      continue;
+    }
+    const t = distance / direction;
+    if (direction < 0) {
+      if (t > t1) return false;
+      t0 = Math.max(t0, t);
+    } else {
+      if (t < t0) return false;
+      t1 = Math.min(t1, t);
+    }
+  }
+  return true;
+}
+
+export interface PlacementLimits {
+  /** Spots left of this scene x are never used (under Excalidraw's properties panel, see `visibleLeftEdge`). */
+  minX?: number;
+  /** The visible canvas (see `visibleBounds`): a free spot inside it is preferred to a nearer one outside. */
+  visible?: Bounds;
+}
+
 /**
  * Top-left corner for a new shape: centred on `center` if that spot is free, otherwise the nearest
- * spot (on the grid) that keeps a small gap to every shape already on the canvas. Spots left of `minX`
- * (under Excalidraw's properties panel, see `visibleLeftEdge`) are never used. Falls back to the centre
- * (moved right of `minX`) when the whole neighbourhood is full.
+ * spot (on the grid) that keeps a small gap to everything on the canvas: shapes, text, frames, images,
+ * and arrows and lines along their path (a shape may sit beside a diagonal arrow, not across it), their
+ * labels included. See `PlacementLimits` for where it may go. Falls back to the centre (moved right of
+ * `minX`) when the whole neighbourhood is full.
  */
 export function insertionPoint(
   center: Point,
   size: { width: number; height: number },
   elements: readonly SceneElementLike[],
-  minX = Number.NEGATIVE_INFINITY,
+  { minX = Number.NEGATIVE_INFINITY, visible }: PlacementLimits = {},
 ): Point {
   const start = { x: Math.max(center.x - size.width / 2, minX), y: center.y - size.height / 2 };
-  const obstacles = elements
-    .filter((e) => !e.isDeleted && !PASS_THROUGH_TYPES.has(e.type) && !e.containerId)
-    .map((e) => ({
-      left: e.x - PLACEMENT_GAP,
-      top: e.y - PLACEMENT_GAP,
-      right: e.x + (e.width ?? 0) + PLACEMENT_GAP,
-      bottom: e.y + (e.height ?? 0) + PLACEMENT_GAP,
-    }));
-  const isFree = (x: number, y: number) =>
-    obstacles.every((o) => x >= o.right || x + size.width <= o.left || y >= o.bottom || y + size.height <= o.top);
+  const boxes: Bounds[] = [];
+  const paths: Point[][] = [];
+  for (const e of elements) {
+    if (e.isDeleted) continue;
+    const outline = outlineOf(e);
+    // Arrows and lines take their path; a freehand drawing (many points), its whole area.
+    if (e.points?.length && e.type !== "freedraw") paths.push(outline);
+    else boxes.push(boundsOf(outline));
+  }
 
+  const isFree = (x: number, y: number) => {
+    const right = x + size.width;
+    const bottom = y + size.height;
+    if (
+      boxes.some(
+        (b) =>
+          x < b.maxX + PLACEMENT_GAP &&
+          right > b.minX - PLACEMENT_GAP &&
+          y < b.maxY + PLACEMENT_GAP &&
+          bottom > b.minY - PLACEMENT_GAP,
+      )
+    ) {
+      return false;
+    }
+    const grown = { minX: x - PLACEMENT_GAP, minY: y - PLACEMENT_GAP, maxX: right + PLACEMENT_GAP, maxY: bottom + PLACEMENT_GAP };
+    return !paths.some((path) => path.some((p, i) => i > 0 && segmentTouches(path[i - 1], p, grown)));
+  };
+  const isVisible = (x: number, y: number) =>
+    !visible ||
+    (x >= visible.minX && y >= visible.minY && x + size.width <= visible.maxX && y + size.height <= visible.maxY);
+
+  let outside: Point | null = null;
   for (const offset of offsetsByDistance()) {
     const x = start.x + offset.x;
     const y = start.y + offset.y;
-    if (x >= minX && isFree(x, y)) return { x, y };
+    if (x < minX || !isFree(x, y)) continue;
+    if (isVisible(x, y)) return { x, y };
+    outside ??= { x, y };
   }
-  return start;
+  return outside ?? start;
 }
 
 /**
- * Top-left corner for a shape dropped at `pointer`: centred on it, as dropped. Dropped under the
- * properties panel (left of `minX`), it moves right of the panel, to the nearest spot there that is clear
- * of other shapes (see `insertionPoint`).
+ * Top-left corner for a shape dropped at `pointer`: centred on it, as dropped, unless that would put it
+ * on something already there; then the nearest free spot (see `insertionPoint`). Where Excalidraw's
+ * properties panel would cover it, the view moves instead (see `revealScrollX`).
  */
 export function dropPosition(
   pointer: Point,
   size: { width: number; height: number },
   elements: readonly SceneElementLike[],
-  minX: number,
 ): Point {
-  const asDropped = { x: pointer.x - size.width / 2, y: pointer.y - size.height / 2 };
-  if (asDropped.x >= minX) return asDropped;
-  return insertionPoint({ x: minX + size.width / 2, y: pointer.y }, size, elements, minX);
+  return insertionPoint(pointer, size, elements);
 }
 
 /**

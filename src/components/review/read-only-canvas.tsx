@@ -36,6 +36,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useResolvedTheme } from "@/hooks/use-theme";
 import type { ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
 import { loadExcalidraw } from "@/lib/canvas/load-excalidraw";
+import { useDprRepaint } from "@/lib/excalidraw/use-dpr-repaint";
 import {
   fitView,
   keepCenter,
@@ -227,6 +228,7 @@ export function ReadOnlyCanvas({
   const listId = useId();
   const { apiRef, libRef, appliedRef, seenRef, movedRef, onApi, current, applyView, stopAnimation, goTo, zoomBy } =
     useCanvasView();
+  useDprRepaint(apiRef);
   const openedRef = useRef<OpenedView | null>(null);
   const [initialPlace] = useState(place ?? null);
   const modeRef = useRef<ViewMode>(place?.mode ?? "legible");

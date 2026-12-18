@@ -4,7 +4,7 @@ name: Batch Processor
 category: messaging
 shortLabel: Batch Proc
 icon: factory
-aliases: [batch job, etl, mapreduce, spark job, offline pipeline, nightly job]
+aliases: [batch job, etl, mapreduce, spark job, offline pipeline, nightly job, spark, hadoop]
 examples: [Apache Spark, Hadoop MapReduce, Amazon EMR, Google Cloud Dataflow, AWS Glue]
 ---
 

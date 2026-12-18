@@ -4,7 +4,7 @@ name: Message Queue
 category: messaging
 shortLabel: Message Queue
 icon: inbox
-aliases: [queue, job queue, task queue, work queue, broker, mq]
+aliases: [queue, job queue, task queue, work queue, broker, mq, kafka, rabbitmq, sqs, dead letter queue, dlq]
 examples: [Amazon SQS, RabbitMQ, Azure Service Bus, Google Cloud Tasks, BullMQ]
 ---
 

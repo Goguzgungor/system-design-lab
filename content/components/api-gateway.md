@@ -4,7 +4,7 @@ name: API Gateway
 category: edge
 shortLabel: API Gateway
 icon: door-open
-aliases: [gateway, edge gateway, api proxy, bff, backend for frontend, ingress]
+aliases: [gateway, edge gateway, api proxy, bff, backend for frontend, ingress, graphql gateway]
 examples: [Kong, AWS API Gateway, Apigee, Envoy Gateway, Azure API Management, NGINX]
 ---
 

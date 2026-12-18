@@ -4,7 +4,7 @@ name: Time-Series Database
 category: database
 shortLabel: Time-Series DB
 icon: chart-spline
-aliases: [tsdb, time series, metrics store, telemetry store, historian]
+aliases: [tsdb, time series, metrics store, telemetry store, historian, metrics db]
 examples: [Prometheus, InfluxDB, TimescaleDB, VictoriaMetrics, Amazon Timestream]
 ---
 

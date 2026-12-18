@@ -4,7 +4,7 @@ name: WebSocket Server
 category: compute
 shortLabel: WebSocket
 icon: cable
-aliases: [realtime gateway, connection server, push server, socket server, chat gateway, sse server]
+aliases: [realtime gateway, connection server, push server, socket server, chat gateway, sse server, presence, websockets, long polling, real-time, socket.io]
 examples: [Node.js ws or Socket.IO, Elixir Phoenix Channels, Go gateway, AWS API Gateway WebSocket APIs, Centrifugo, Ably]
 ---
 

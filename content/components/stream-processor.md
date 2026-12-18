@@ -4,7 +4,7 @@ name: Stream Processor
 category: messaging
 shortLabel: Stream Proc
 icon: funnel
-aliases: [stream processing, streaming job, real-time pipeline, flink, windowed aggregation, cep]
+aliases: [stream processing, streaming job, real-time pipeline, flink, windowed aggregation, cep, real-time analytics]
 examples: [Apache Flink, Kafka Streams, Spark Structured Streaming, Google Cloud Dataflow, ksqlDB]
 ---
 

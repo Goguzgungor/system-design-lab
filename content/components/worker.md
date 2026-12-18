@@ -4,7 +4,7 @@ name: Background Worker
 category: compute
 shortLabel: Worker
 icon: cog
-aliases: [consumer, job worker, async worker, task worker, queue consumer, job processor]
+aliases: [consumer, job worker, async worker, task worker, queue consumer, job processor, background job]
 examples: [Celery, Sidekiq, Kafka consumer group, AWS Lambda on SQS, Kubernetes Jobs, BullMQ]
 ---
 

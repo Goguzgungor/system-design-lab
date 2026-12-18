@@ -32,7 +32,7 @@ export function ComponentCard({ doc }: { doc: ComponentDoc }) {
             </Badge>
           </div>
           {doc.aliases.length > 0 && (
-            <p className="mt-0.5 text-xs text-muted-foreground">Also: {doc.aliases.join(", ")}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">Related: {doc.aliases.join(", ")}</p>
           )}
         </div>
       </header>

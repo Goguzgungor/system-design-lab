@@ -7,8 +7,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useResolvedTheme } from "@/hooks/use-theme";
 import type { StoredScene } from "@/lib/attempts/types";
 import { loadExcalidraw, type ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
+import { useDprRepaint } from "@/lib/excalidraw/use-dpr-repaint";
 import { createEditorPhase } from "@/lib/workspace/editor-phase";
-import { initialSceneData, sceneSignature, toStoredScene } from "@/lib/workspace/scene";
+import { initialSceneData, sceneSignature, scrollKeepingCenter, toStoredScene } from "@/lib/workspace/scene";
 
 export interface CanvasHandle {
   api: ExcalidrawImperativeAPI;
@@ -61,7 +62,8 @@ const Editor = dynamic(
               <WelcomeScreen.Center.Heading>
                 Drag components from the palette on the right, or click one to add it.
                 <br />
-                Connect them with arrows (A). Need more room? Hide the problem and notes with Ctrl/⌘ \.
+                Connect them with arrows (A). Need more room? Hide the problem and notes with Ctrl/⌘ \, the
+                palette with Ctrl/⌘ Shift \.
               </WelcomeScreen.Center.Heading>
             </WelcomeScreen.Center>
           </WelcomeScreen>
@@ -86,6 +88,10 @@ const LIBRARY_TAB = "library";
  * saved part of the scene (see `toStoredScene`) whenever it changes. `readOnly` switches to Excalidraw's
  * view mode (pan and zoom only).
  *
+ * When the canvas changes size (the problem and notes or the palette shown, hidden or resized), the
+ * drawing keeps its middle where it was. Moved to a display with another pixel ratio, it is redrawn
+ * (see useDprRepaint).
+ *
  * Next keeps this page mounted but hidden when you navigate away (React Activity). Hiding unmounts
  * Excalidraw's editor class, which empties its scene; showing it again re-runs its initialisation from
  * `initialData`. So `initialData` is a function returning the latest scene, not the one the page loaded
@@ -108,10 +114,14 @@ export function Canvas({
   const openedRef = useRef(false);
   const [phase] = useState(createEditorPhase);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  // The canvas size Excalidraw last reported, once the scene is open.
+  const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const onSceneChangeRef = useRef(onSceneChange);
   useEffect(() => {
     onSceneChangeRef.current = onSceneChange;
   }, [onSceneChange]);
+
+  useDprRepaint(apiRef);
 
   // Runs on hide (and unmount): whatever the editor reports next is its emptied scene until it
   // initialises again.
@@ -150,7 +160,18 @@ export function Canvas({
       if (appState.openSidebar?.tab === LIBRARY_TAB) {
         queueMicrotask(() => apiRef.current?.updateScene({ appState: { openSidebar: null } }));
       }
-      if (phase.change(() => sceneSignature(elements, appState, files)) !== "changed") return;
+      const kind = phase.change(() => sceneSignature(elements, appState, files));
+      if (kind === "ignore") return;
+      // Excalidraw keeps the top-left corner of the view when its canvas is resized; keep the middle
+      // instead. Done here, before the frame is painted; the moved view reports (and saves) next.
+      const before = sizeRef.current;
+      sizeRef.current = { width: appState.width, height: appState.height };
+      const kept = kind !== "baseline" && before ? scrollKeepingCenter(before, appState) : null;
+      if (kept && apiRef.current) {
+        apiRef.current.updateScene({ appState: kept, captureUpdate: "NEVER" });
+        return;
+      }
+      if (kind !== "changed") return;
       const stored = toStoredScene(elements, appState, files);
       latestSceneRef.current = stored;
       onSceneChangeRef.current(stored);

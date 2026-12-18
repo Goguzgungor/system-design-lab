@@ -4,7 +4,7 @@ name: Notification Service
 category: compute
 shortLabel: Notifications
 icon: bell
-aliases: [push service, notifier, alerts, email service, sms service, push notifications]
+aliases: [push service, notifier, alerts, email service, sms service, push notifications, apns, fcm]
 examples: [Apple Push Notification service, Firebase Cloud Messaging, Amazon SNS, Amazon SES, Twilio, SendGrid]
 ---
 

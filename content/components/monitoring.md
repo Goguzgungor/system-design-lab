@@ -4,7 +4,7 @@ name: Monitoring & Alerting
 category: observability
 shortLabel: Monitoring
 icon: activity
-aliases: [metrics, alerting, observability, dashboards, slo, apm, tracing]
+aliases: [metrics, alerting, observability, dashboards, slo, apm, tracing, health checks, sli]
 examples: [Prometheus, Grafana, Alertmanager, Datadog, Amazon CloudWatch, OpenTelemetry]
 ---
 
