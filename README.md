@@ -11,7 +11,10 @@ The practice loop:
    phase (requirements, capacity estimation, API, data model, deep dives), and
    clarifying questions you reveal one at a time.
 3. Finish. The review screen shows your diagram next to the reference diagram, a
-   key-point self-check, and the reference solution in tabs.
+   key-point self-check, and the reference solution in tabs. A finished attempt with
+   a drawing or notes counts as **Solved**; a question with attempts but none of
+   those is **Attempted**. An empty finished attempt is labelled "Finished · empty"
+   (finishing one warns you first).
 4. Optionally run the AI interviewer evaluation: a 0-100 score, a verdict, 7 rubric
    dimensions, gaps, and follow-up questions you can answer and get graded on.
 
@@ -31,16 +34,25 @@ Everything else (practice, review, history) works without the CLI.
 
 ```
 npm install
-npm run dev                      # http://localhost:3000
+npm run dev                      # http://localhost:3000 (next dev -H 127.0.0.1)
 ```
 
 Or a production build:
 
 ```
-npm run build && npm start       # http://localhost:3000
+npm run build && npm start       # http://localhost:3000 (next start -H 127.0.0.1)
 ```
 
 For another port: `npm run dev -- -p 3001` (or `npm start -- -p 3001`).
+
+Both bind to 127.0.0.1; open the app as `localhost` or `127.0.0.1`. The API answers
+403 JSON to cross-site requests and to any Host other than localhost, 127.0.0.1 or
+`[::1]`, so LAN use (`-H 0.0.0.0`) is not supported.
+
+In production mode `/components` and the question pages are prerendered at build time
+(revalidated every 15 minutes). After editing `content/` under `npm start`, run
+`npm run build` and restart the server to see it. Attempt, review and evaluation
+pages read `DATA_DIR` per request and need nothing.
 
 Routes:
 
@@ -49,11 +61,11 @@ Routes:
 | `/` | Dashboard: progress stats, recent evaluations, question cards |
 | `/questions` | Full question list with filters and search |
 | `/questions/[slug]` | Question overview, previous attempts, start a new attempt |
-| `/questions/[slug]/attempts/[attemptId]` | Practice workspace (read-only once finished) |
+| `/questions/[slug]/attempts/[attemptId]` | Practice workspace; a finished attempt's URL redirects to `.../review` (no read-only workspace) |
 | `.../review` | Side-by-side comparison, key points, reference solution, evaluation, follow-ups |
-| `/components` | Component library: what each component is, when to use it, trade-offs |
+| `/components` | Component library: what each component is, when to use it, trade-offs (search covers the card text) |
 | `/evaluations` | All evaluations, newest first |
-| `/settings` | Evaluator model (opus, sonnet or fable) and feedback language (English or Türkçe) |
+| `/settings` | Evaluator model (opus, sonnet or fable, with guidance on each) and feedback language (English or Türkçe) |
 
 ## Where data lives
 
@@ -66,6 +78,7 @@ data/
   settings.json                  evaluator model and feedback language
   attempts/<question-slug>/<attemptId>/
     attempt.json                 metadata, notes, timer, key-point self-check
+                                 (optional sceneSavedBy, finishedEmpty)
     scene.excalidraw             the Excalidraw canvas (JSON)
     evaluation.json              structured evaluation result and status
     evaluation.md                the same evaluation as readable Markdown
@@ -74,8 +87,11 @@ data/
 ```
 
 The attempt id looks like `20261218-143005-k3x9` (local date, time, random suffix).
-Files are written atomically (temp file, then rename), and a corrupt or hand-edited
-evaluation/follow-up file is ignored with a warning rather than crashing the page.
+Files are written atomically (temp file, fsync, then rename), and a corrupt or
+hand-edited evaluation/follow-up file is ignored with a warning rather than crashing
+the page. A corrupt `attempt.json` makes the workspace show "Not saved: Corrupt data
+file ...: fix or remove it" and stop retrying. `sceneSavedAt` strictly increases, and
+deleting a question's last attempt removes its empty folder.
 
 ## Environment variables
 
@@ -95,11 +111,40 @@ The tests use fake CLIs, so they never call the real one.
 
 "Evaluate" builds a prompt from the question, the reference solution, your diagram
 (extracted as a graph: nodes, connections, labels, free text) and your notes. It runs
-`claude -p --safe-mode --tools "" --output-format json --model <model> --json-schema <schema>`
+`claude -p --safe-mode --tools "" --output-format json --model <model> --json-schema <schema> --system-prompt <interviewer prompt>`
 with the prompt on stdin and `DATA_DIR/.evaluator/` as the working directory. The
 structured answer is validated, scored in code, and written next to the attempt as
 `evaluation.json` and `evaluation.md`. Each follow-up answer you submit is graded by
-resuming the same CLI session (`--resume <session id>`).
+resuming the same CLI session (`--resume <session id>`, plus
+`--system-prompt-snapshot off` so the current prompt and feedback language apply).
+The interviewer's text renders as Markdown, and follow-ups answer in the current
+feedback language. `CLAUDE_TIMEOUT_MS` bounds a run.
+
+Recovery: the previous score stays visible (and counts) while a re-run is running or
+after it fails ("· previous N"), and the previous evaluation stays readable
+(collapsed) during a re-run. After a server restart a stuck run shows as failed at
+once. A timeout names the model and hints at a faster one; "Check again" re-checks
+the CLI status; follow-ups have "Answer again". "Run again" replaces the result and
+your follow-up answers once the new run succeeds.
+
+The review page has a sidebar rail, a sticky section nav with linkable sections,
+Focus (remembered) and Full view, "Legible view" and "Fit whole drawing" for the
+canvases (the reference keeps its authored direction), chips and gaps that link to
+`/components`, and a clarifying-questions line.
+
+## The workspace
+
+- The timer runs only while the workspace tab is visible, and toasts at 5 minutes
+  left and at 0.
+- Ctrl/⌘ `\` hides or shows the problem and notes panel (remembered).
+- Palette hover cards link to `/components#<id>`; new shapes land to the right of
+  the style panel.
+- Unsaved work is kept as a draft in the tab (sessionStorage) for 7 days. "Unsaved —
+  retrying" means keep the tab open; closing or reloading asks first.
+- Two tabs on one attempt: the stale tab shows "Changed in another tab — reload to
+  continue" and its drawing is read-only (notes still save). If it has its own
+  drawing edits it offers "Copy my version" (a new attempt with the drawing, notes,
+  clarifications and elapsed time), and Reload asks before discarding them.
 
 ## Questions
 
@@ -133,7 +178,9 @@ npm run content:check
 npm run content:check -- url-shortener
 ```
 
-It prints one line per file and a final `N error(s), M warning(s)`.
+It honours `CONTENT_DIR`, prints one line per file and a final `N error(s), M warning(s)`.
+It also flags a bold line followed directly by a numbered list that starts at 2 or
+more (it would render as a run-on paragraph).
 
 ## Development
 
@@ -161,9 +208,9 @@ docs describe; read `node_modules/next/dist/docs/` before changing Next code
   run `claude` once in a terminal and log in. `claude --version` should work.
 - **Evaluation times out.** The default limit is 5 minutes; raise `CLAUDE_TIMEOUT_MS`
   and restart the server.
-- **An evaluation stays "running" after the server restarted.** The job died with the
-  server. A "running" status older than 10 minutes is treated as stale, after which
-  the attempt can be evaluated again; until then, wait.
+- **An evaluation stays "running" after the server restarted.** It should not: a run
+  started by a previous server process shows as failed at once, and a run older than
+  the timeout plus a minute does too. Evaluate again.
 - **Port 3000 is in use.** Start on another port (`npm run dev -- -p 3001`) or stop
   the other process (`lsof -i :3000`).
 - **Work seems missing.** Check that the server was started from the same directory
