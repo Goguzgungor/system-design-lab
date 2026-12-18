@@ -9,13 +9,17 @@ import {
   designView,
   initialLayout,
   opensAgain,
+  paneBox,
   referenceGeometry,
   referenceView,
   startView,
+  STRIP_SIZE,
   VIEW_MARGIN,
   type Bounds,
+  type Focus,
   type Layout,
   type View,
+  visibleShapes,
 } from "./compare-view";
 
 const options = { minZoom: INLINE_MIN_SCALE, maxZoom: 1, coverage: 0.92 };
@@ -170,14 +174,31 @@ describe("referenceGeometry", () => {
 });
 
 describe("designView", () => {
-  it("opens the design no larger than the reference next to it", () => {
-    const view = designView({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, { width: 800, height: 600 }, 0.75);
-    expect(view.zoom).toBe(0.75);
+  it("opens the whole design, up to 100 %, whatever the reference's scale", () => {
+    const view = designView({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, { width: 800, height: 600 });
+    expect(view.zoom).toBe(1);
+    const fitted = designView({ minX: 0, minY: 0, maxX: 1000, maxY: 400 }, { width: 800, height: 600 });
+    expect(fitted.zoom).toBeCloseTo(0.736);
+    expect(inView({ minX: 0, minY: 0, maxX: 1000, maxY: 400 }, fitted, { width: 800, height: 600 })).toBe(true);
   });
 
   it("keeps the design's labels at 11px or more", () => {
-    const view = designView({ minX: 0, minY: 0, maxX: 4000, maxY: 200 }, { width: 800, height: 600 }, 0.75);
+    const view = designView({ minX: 0, minY: 0, maxX: 4000, maxY: 200 }, { width: 800, height: 600 });
     expect(view.zoom).toBe(INLINE_MIN_SCALE);
+  });
+});
+
+describe("paneBox", () => {
+  const section = { width: 1304, paneHeight: 718, gap: 12 };
+
+  it("halves the section side by side and gives a stacked pane all of it", () => {
+    expect(paneBox("side-by-side", null, section)).toEqual({ width: 646, height: 718 });
+    expect(paneBox("stacked", null, section)).toEqual({ width: 1304, height: 718 });
+  });
+
+  it("gives a focused pane the section but the other's strip", () => {
+    expect(paneBox("side-by-side", "reference", section)).toEqual({ width: 1304 - STRIP_SIZE - 12, height: 718 });
+    expect(paneBox("stacked", "design", section)).toEqual({ width: 1304, height: 718 });
   });
 });
 
@@ -237,25 +258,31 @@ describe("every question's reference on load", () => {
       if (!parsed.value) throw new Error(`${name}: ${parsed.errors.join("; ")}`);
       return parsed.value;
     });
-  // The comparison section measured in the browser: its width and a pane's drawing area.
+  // The comparison section measured in the browser (the review shows the sidebar as its icon rail):
+  // its width and a pane's drawing area.
   const screens = [
-    { name: "1440×900", width: 1136, paneHeight: 718, gap: 12 },
-    { name: "1024×768", width: 720, paneHeight: 586, gap: 12 },
+    { name: "1440×900", width: 1304, paneHeight: 718, gap: 12 },
+    { name: "1280×800", width: 1144, paneHeight: 618, gap: 12 },
+    { name: "1024×768", width: 888, paneHeight: 586, gap: 12 },
   ];
-  const paneBox = (layout: Layout, s: (typeof screens)[number]): Size =>
-    layout === "stacked" ? { width: s.width, height: s.paneHeight } : { width: (s.width - s.gap) / 2, height: s.paneHeight };
+  const arrangements: { layout: Layout; focus: Focus }[] = [
+    { layout: "side-by-side", focus: null },
+    { layout: "stacked", focus: null },
+    { layout: "side-by-side", focus: "reference" },
+  ];
 
   it("finds the content", () => {
     expect(questions.length).toBeGreaterThan(30);
   });
 
   for (const s of screens) {
-    for (const layout of ["side-by-side", "stacked"] as const) {
-      it(`opens with legible labels and an entry shape in view at ${s.name}, ${layout}`, () => {
+    for (const { layout, focus } of arrangements) {
+      const name = `${layout}${focus ? `, ${focus} focused` : ""}`;
+      it(`opens with legible labels and an entry shape in view at ${s.name}, ${name}`, () => {
         const failures: string[] = [];
         for (const q of questions) {
           const sizes = drawingSizes(q.graph);
-          const box = paneBox(layout, s);
+          const box = paneBox(layout, focus, s);
           const direction = directionForBox(q.graph.direction, sizes, box);
           const geometry = referenceGeometry(q.graph, direction);
           const view = referenceView(geometry, box);
@@ -265,6 +292,17 @@ describe("every question's reference on load", () => {
         expect(failures).toEqual([]);
       });
     }
+
+    it(`keeps every reference in the direction its author drew it at ${s.name}`, () => {
+      const switched = questions.flatMap((q) =>
+        arrangements.flatMap(({ layout, focus }) =>
+          directionForBox(q.graph.direction, drawingSizes(q.graph), paneBox(layout, focus, s)) === q.graph.direction
+            ? []
+            : [`${q.slug} (${layout}, ${focus ?? "none"})`],
+        ),
+      );
+      expect(switched).toEqual([]);
+    });
 
     // Every reference opens legible with an entry in view side by side (checked above), so every
     // question opens side by side.
@@ -276,4 +314,25 @@ describe("every question's reference on load", () => {
       expect(stacked.map((q) => q.slug)).toEqual([]);
     });
   }
+
+  it("shows more of each reference with the reference focused than side by side", () => {
+    const s = screens[0];
+    let sideBySide = 0;
+    let focused = 0;
+    let total = 0;
+    for (const q of questions) {
+      const sizes = drawingSizes(q.graph);
+      for (const [focus, add] of [
+        [null, (n: number) => (sideBySide += n)],
+        ["reference", (n: number) => (focused += n)],
+      ] as const) {
+        const box = paneBox("side-by-side", focus, s);
+        const geometry = referenceGeometry(q.graph, directionForBox(q.graph.direction, sizes, box));
+        add(visibleShapes(geometry.shapes, referenceView(geometry, box), box));
+      }
+      total += q.graph.nodes.length;
+    }
+    expect(focused).toBeGreaterThan(sideBySide);
+    expect(focused / total).toBeGreaterThan(0.6);
+  });
 });

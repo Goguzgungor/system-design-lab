@@ -10,20 +10,25 @@ function runRailScript(pathname: string): string | undefined {
 }
 
 describe("sidebarRailFor", () => {
-  it("is true on the practice workspace only", () => {
+  it("is true on the practice workspace and the review, which both need the width", () => {
     expect(sidebarRailFor(attemptHref("url-shortener", "20261218-043415-e9vr"))).toBe(true);
     expect(sidebarRailFor(`${attemptHref("url-shortener", "20261218-043415-e9vr")}/`)).toBe(true);
-    expect(sidebarRailFor(reviewHref("url-shortener", "20261218-043415-e9vr"))).toBe(false);
+    expect(sidebarRailFor(reviewHref("url-shortener", "20261218-043415-e9vr"))).toBe(true);
+    expect(sidebarRailFor(`${reviewHref("url-shortener", "20261218-043415-e9vr")}/`)).toBe(true);
+  });
+
+  it("is false elsewhere", () => {
     expect(sidebarRailFor("/questions/url-shortener")).toBe(false);
     expect(sidebarRailFor("/questions/url-shortener/attempts")).toBe(false);
+    expect(sidebarRailFor(`${reviewHref("url-shortener", "20261218-043415-e9vr")}/more`)).toBe(false);
     expect(sidebarRailFor("/")).toBe(false);
   });
 });
 
 describe("SIDEBAR_RAIL_SCRIPT", () => {
-  it("marks <html> before the first paint when the page is a workspace", () => {
+  it("marks <html> before the first paint on a workspace or a review", () => {
     expect(runRailScript(attemptHref("url-shortener", "20261218-043415-e9vr"))).toBe("rail");
-    expect(runRailScript(reviewHref("url-shortener", "20261218-043415-e9vr"))).toBeUndefined();
+    expect(runRailScript(reviewHref("url-shortener", "20261218-043415-e9vr"))).toBe("rail");
     expect(runRailScript("/components")).toBeUndefined();
   });
 });

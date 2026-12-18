@@ -47,18 +47,24 @@ export function fitScale(drawing: Size, box: Size): number {
   return Math.min(box.width / drawing.width, box.height / drawing.height);
 }
 
-/**
- * How much larger the other direction must show a drawing before it replaces the current one.
- * Measured against the current direction, so a pane resized around the tie keeps its drawing.
- */
-const SWITCH_GAIN = 1.15;
+/** Fitted, a drawing covers this share of its pane (a margin around it). */
+export const FIT_COVERAGE = 0.92;
 
 /**
- * Direction for a drawing shown fitted in a box (a pane that pans and zooms): the current one,
- * unless the other direction comes out clearly larger, as a wide left-to-right graph does in a
- * narrow, tall pane. Start from the graph's own direction, which its author chose.
+ * How much larger the other direction must show a drawing before it replaces the authored one: the
+ * re-layout costs readability (a left-to-right graph laid out top to bottom gets long edges that
+ * cross the drawing), so only a far better fit is worth it.
  */
-export function directionForBox(current: Direction, sizes: Record<Direction, Size>, box: Size): Direction {
-  const other: Direction = current === "LR" ? "TB" : "LR";
-  return fitScale(sizes[other], box) > fitScale(sizes[current], box) * SWITCH_GAIN ? other : current;
+const FAR_BETTER_GAIN = 2;
+
+/**
+ * Direction for a drawing shown fitted in a box (a pane that pans and zooms): the graph's own, which
+ * its author chose, unless the other direction shows the whole drawing legibly (labels at 11 px or
+ * more) and at least twice as large.
+ */
+export function directionForBox(own: Direction, sizes: Record<Direction, Size>, box: Size): Direction {
+  const other: Direction = own === "LR" ? "TB" : "LR";
+  const otherFit = fitScale(sizes[other], box);
+  const farBetter = otherFit >= fitScale(sizes[own], box) * FAR_BETTER_GAIN;
+  return farBetter && otherFit * FIT_COVERAGE >= INLINE_MIN_SCALE ? other : own;
 }

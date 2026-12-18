@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import { REFERENCE_TABS as TABS, type ReferenceSections, type ReferenceTab as TabValue } from "./reference-tabs";
 
 const PROSE = "text-[15px] leading-7";
+/** The review's section nav sticks at the top, 44 px tall (h-11); the tab bar sticks below it. */
+const STICKY_TOP = 44;
 
 /**
  * The full reference solution: the problem and its clarifications (collapsed), then the solution in
@@ -32,8 +34,9 @@ export function ReferenceSolution({
 
   function select(next: TabValue) {
     setTab(next);
+    // Below the page's sticky section nav, where the tab bar sticks.
     const top = tabsRef.current?.getBoundingClientRect().top ?? 0;
-    if (top < 0) tabsRef.current?.scrollIntoView({ block: "start" });
+    if (top < STICKY_TOP) tabsRef.current?.scrollIntoView({ block: "start" });
   }
 
   return (
@@ -74,8 +77,13 @@ export function ReferenceSolution({
         </div>
       </details>
 
-      <Tabs ref={tabsRef} value={tab} onValueChange={(value) => select(value as TabValue)} className="gap-0">
-        <div className="sticky top-0 z-20 -mx-1 border-b bg-background/95 px-1 backdrop-blur-sm">
+      <Tabs
+        ref={tabsRef}
+        value={tab}
+        onValueChange={(value) => select(value as TabValue)}
+        className="scroll-mt-11 gap-0"
+      >
+        <div className="sticky top-11 z-20 -mx-1 border-b bg-background/95 px-1 backdrop-blur-sm">
           <TabsList variant="line" className="h-10 w-full justify-start gap-1 overflow-x-auto">
             {TABS.map(({ value, label }) => (
               <TabsTrigger key={value} value={value} className="flex-none px-2 text-[13px]">

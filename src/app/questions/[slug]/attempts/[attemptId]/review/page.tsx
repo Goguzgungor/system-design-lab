@@ -14,6 +14,7 @@ import { FollowUps } from "@/components/review/follow-ups";
 import { KeypointChecklist } from "@/components/review/keypoint-checklist";
 import { ReferenceSolution } from "@/components/review/reference-solution";
 import { pickReferenceSections } from "@/components/review/reference-tabs";
+import { ReviewNav } from "@/components/review/review-nav";
 import { YourNotes } from "@/components/review/your-notes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getAttempt, getScene, isValidAttemptId, listAttempts } from "@/lib/attempts/store";
@@ -26,6 +27,7 @@ import { lastOutcome } from "@/lib/evaluation/stale";
 import { evaluationView } from "@/lib/evaluation/view";
 import { formatDateTime, formatDuration, isOverTimeLimit } from "@/lib/format";
 import { isEmptyAttempt } from "@/lib/review/empty-attempt";
+import { reviewSection } from "@/lib/review/sections";
 import { attemptHref, questionHref } from "@/lib/routes";
 import { getSettings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
@@ -45,7 +47,8 @@ export async function generateMetadata({
 
 export default function ReviewPage({ params }: PageProps<"/questions/[slug]/attempts/[attemptId]/review">) {
   return (
-    <div className="mx-auto w-full max-w-7xl px-6 py-8 lg:px-10">
+    // Wide: the sidebar is a rail here (see sidebar-rail.ts), so the comparison gets the room.
+    <div className="mx-auto w-full max-w-screen-2xl px-6 py-8 lg:px-10">
       <Suspense fallback={<ReviewSkeleton />}>
         <Review params={params} />
       </Suspense>
@@ -138,7 +141,9 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
         </div>
       </header>
 
-      <div className="mt-8">
+      <ReviewNav />
+
+      <div {...reviewSection("evaluation", "mt-6")}>
         <EvaluationPanel
           slug={slug}
           attemptId={attempt.id}
@@ -159,26 +164,30 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
         </EvaluationPanel>
       </div>
 
-      <div className="mt-8">
+      <div {...reviewSection("compare", "mt-10")}>
         <DiagramCompare scene={scene} graph={question.graph} />
       </div>
 
       <div className="mt-12 grid items-start gap-x-10 gap-y-12 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <KeypointChecklist
-          // Next keeps a left page alive and may show it again with fresh server data: a self-check
-          // changed since (in another tab) starts the list over from the stored ticks.
-          key={JSON.stringify(attempt.selfCheck)}
-          slug={slug}
-          attemptId={attempt.id}
-          keyPoints={question.keyPoints}
-          selfCheck={attempt.selfCheck}
-          hints={hints}
-          evaluation={current && { keyPoints: current.keyPoints }}
-        />
-        <YourNotes notes={attempt.notes} />
+        <div {...reviewSection("key-points")}>
+          <KeypointChecklist
+            // Next keeps a left page alive and may show it again with fresh server data: a self-check
+            // changed since (in another tab) starts the list over from the stored ticks.
+            key={JSON.stringify(attempt.selfCheck)}
+            slug={slug}
+            attemptId={attempt.id}
+            keyPoints={question.keyPoints}
+            selfCheck={attempt.selfCheck}
+            hints={hints}
+            evaluation={current && { keyPoints: current.keyPoints }}
+          />
+        </div>
+        <div {...reviewSection("notes")}>
+          <YourNotes notes={attempt.notes} />
+        </div>
       </div>
 
-      <div className="mt-14">
+      <div {...reviewSection("reference", "mt-14")}>
         <ReferenceSolution
           problem={question.sections.Problem}
           clarifyingQuestions={question.clarifyingQuestions}

@@ -10,6 +10,7 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import {
   Columns2Icon,
+  ExpandIcon,
   Maximize2Icon,
   Minimize2Icon,
   MinusIcon,
@@ -17,6 +18,7 @@ import {
   PlusIcon,
   Rows2Icon,
   ScanIcon,
+  ShrinkIcon,
   type LucideIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -40,7 +42,9 @@ import {
   opensAgain,
   referenceGeometry,
   referenceView,
+  STRIP_SIZE,
   type Bounds,
+  type Focus,
   type Layout,
   type OpenedView,
   type View,
@@ -53,6 +57,8 @@ const LAYOUTS: { value: Layout; label: string; icon: LucideIcon }[] = [
 
 /** The layout last picked with the toggle, used on every later visit. */
 const LAYOUT_STORAGE_KEY = "review-diagram-layout";
+/** The pane last focused (or none), used on every later visit. */
+const FOCUS_STORAGE_KEY = "review-diagram-focus";
 /** Space between the panes (Tailwind gap-3). */
 const PANE_GAP = 12;
 /** Panes use most of the window's height (room for the section's header above them). */
@@ -75,21 +81,30 @@ const UI_OPTIONS: ExcalidrawProps["UIOptions"] = {
   },
 };
 
-function readStoredLayout(): Layout | null {
+function readStored(key: string): string | null {
   try {
-    const stored = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
-    return stored === "side-by-side" || stored === "stacked" ? stored : null;
+    return window.localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function storeLayout(layout: Layout): void {
+function store(key: string, value: string): void {
   try {
-    window.localStorage.setItem(LAYOUT_STORAGE_KEY, layout);
+    window.localStorage.setItem(key, value);
   } catch {
     // Storage unavailable (private mode): the choice still applies to this page.
   }
+}
+
+function readStoredLayout(): Layout | null {
+  const stored = readStored(LAYOUT_STORAGE_KEY);
+  return stored === "side-by-side" || stored === "stacked" ? stored : null;
+}
+
+function readStoredFocus(): Focus {
+  const stored = readStored(FOCUS_STORAGE_KEY);
+  return stored === "design" || stored === "reference" ? stored : null;
 }
 
 /**
@@ -360,24 +375,65 @@ function ReferenceCanvas({
 function Pane({
   title,
   caption,
+  focused,
+  onFocusChange,
   className,
   children,
 }: {
   title: string;
   caption?: string;
+  focused: boolean;
+  /** Null while the layout is not known yet. */
+  onFocusChange: ((focused: boolean) => void) | null;
   className?: string;
   children: ReactNode;
 }) {
   return (
     <figure className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-card", className)}>
-      <figcaption className="flex h-9 shrink-0 items-baseline gap-2 border-b px-3 pt-2.5 text-[13px]">
-        <span className="font-medium">{title}</span>
+      <figcaption className="flex h-9 shrink-0 items-center gap-2 border-b pr-1.5 pl-3 text-[13px]">
+        <span className="shrink-0 font-medium">{title}</span>
         {caption && <span className="min-w-0 truncate text-xs text-muted-foreground">{caption}</span>}
+        {onFocusChange && (
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-pressed={focused}
+            title={focused ? "Show both drawings" : `Give ${title.toLowerCase()} the whole width`}
+            className="ml-auto shrink-0 text-muted-foreground"
+            onClick={() => onFocusChange(!focused)}
+          >
+            {focused ? <ShrinkIcon /> : <ExpandIcon />}
+            {focused ? "Show both" : "Focus"}
+          </Button>
+        )}
       </figcaption>
       <div data-pane-body className="min-h-0 flex-1">
         {children}
       </div>
     </figure>
+  );
+}
+
+/**
+ * A pane collapsed while the other is focused: a slim strip with its name (upright beside a pane,
+ * across above or below one) that shows both drawings again.
+ */
+function PaneStrip({ title, vertical, onShow }: { title: string; vertical: boolean; onShow: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onShow}
+      aria-label={`Show ${title.toLowerCase()} again`}
+      title="Show both drawings"
+      style={vertical ? { width: STRIP_SIZE } : { height: STRIP_SIZE }}
+      className={cn(
+        "flex min-h-0 min-w-0 items-center justify-center gap-2 overflow-hidden rounded-xl border bg-card text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+        vertical ? "h-full flex-col py-3" : "w-full px-3",
+      )}
+    >
+      <ExpandIcon className="size-3.5 shrink-0" aria-hidden />
+      <span className={cn("whitespace-nowrap", vertical && "[writing-mode:vertical-rl]")}>{title}</span>
+    </button>
   );
 }
 
@@ -399,7 +455,9 @@ function EmptyDesign() {
 /**
  * The attempt's drawing next to the reference architecture, both read-only and opened at a legible
  * size. Side by side or stacked (the owner's last choice; at first side by side wherever the
- * reference reads well there, see initialLayout), and expandable to the whole window.
+ * reference reads well there, see initialLayout); either pane can be focused, taking the whole
+ * section while the other collapses to a strip (also remembered); and expandable to the whole
+ * window, where a focused pane fills it.
  */
 export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; graph: Graph }) {
   const headingId = useId();
@@ -408,8 +466,9 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
   const toggleRef = useRef<HTMLButtonElement>(null);
   // Null until the section is measured: the editors mount once the layout is known.
   const [layout, setLayout] = useState<Layout | null>(null);
+  const [focus, setFocus] = useState<Focus>(null);
   const [expanded, setExpanded] = useState(false);
-  // The reference's direction, kept from one pane size to the next (see directionForBox).
+  // The reference's direction for its pane's size (see directionForBox).
   const [direction, setDirection] = useState<Direction | null>(null);
   const sizes = useMemo(() => drawingSizes(graph), [graph]);
   const geometries = useMemo(
@@ -420,9 +479,7 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
 
   const onReferenceResize = useCallback(
     (box: Size) => {
-      if (box.width > 0 && box.height > 0) {
-        setDirection((current) => directionForBox(current ?? graph.direction, sizes, box));
-      }
+      if (box.width > 0 && box.height > 0) setDirection(directionForBox(graph.direction, sizes, box));
     },
     [graph.direction, sizes],
   );
@@ -431,13 +488,8 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
     (viewport) => (direction ? referenceView(geometries[direction], viewport) : null),
     [direction, geometries],
   );
-  // Both panes are always the same size, so the design opens at most at the zoom the reference
-  // opens at in its pane: the two compare at the same scale.
-  const designViewFor = useCallback<ViewFor>(
-    (viewport, bounds) =>
-      direction ? designView(bounds, viewport, referenceView(geometries[direction], viewport).zoom) : null,
-    [direction, geometries],
-  );
+  // The owner's design opens whole wherever its labels stay legible, whatever the reference's scale.
+  const designViewFor = useCallback<ViewFor>((viewport, bounds) => designView(bounds, viewport), []);
 
   useEffect(() => {
     const grid = gridRef.current;
@@ -450,6 +502,7 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
       setLayout(
         readStoredLayout() ?? initialLayout(graph.direction, sizes, geometries, { width, paneHeight, gap: PANE_GAP }),
       );
+      setFocus(readStoredFocus());
     });
     observer.observe(grid);
     return () => observer.disconnect();
@@ -486,7 +539,74 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
     };
   }, [expanded]);
 
+  function changeFocus(next: Focus) {
+    setFocus(next);
+    store(FOCUS_STORAGE_KEY, next ?? "");
+  }
+
+  const stacked = layout === "stacked";
+  // Before the layout is known both panes show, so the first measurement sees an unfocused pane.
+  const shown = layout ? focus : null;
   const paneHeight = expanded ? "min-h-0" : PANE_HEIGHT;
+  const gridLayout = !shown
+    ? cn(stacked ? "grid-cols-1" : "grid-cols-2", expanded && stacked && "grid-rows-2")
+    : stacked
+      ? cn("grid-cols-1", expanded && (shown === "design" ? "grid-rows-[1fr_auto]" : "grid-rows-[auto_1fr]"))
+      : shown === "design"
+        ? "grid-cols-[minmax(0,1fr)_auto]"
+        : "grid-cols-[auto_minmax(0,1fr)]";
+  const onFocusChange = (pane: Exclude<Focus, null>) =>
+    layout ? (focused: boolean) => changeFocus(focused ? pane : null) : null;
+
+  const designPane =
+    shown === "reference" ? (
+      <PaneStrip title="Your design" vertical={!stacked} onShow={() => changeFocus(null)} />
+    ) : (
+      <Pane
+        title="Your design"
+        focused={shown === "design"}
+        onFocusChange={onFocusChange("design")}
+        className={paneHeight}
+      >
+        {!hasDrawing ? (
+          <EmptyDesign />
+        ) : layout ? (
+          <ReadOnlyCanvas
+            source={designSource}
+            sourceKey="design"
+            viewFor={designViewFor}
+            viewKey="design"
+            wheelScrollsPage={!expanded}
+          />
+        ) : (
+          <CanvasMessage>Loading diagram…</CanvasMessage>
+        )}
+      </Pane>
+    );
+  const referencePane =
+    shown === "design" ? (
+      <PaneStrip title="Reference" vertical={!stacked} onShow={() => changeFocus(null)} />
+    ) : (
+      <Pane
+        title="Reference"
+        caption={graph.title}
+        focused={shown === "reference"}
+        onFocusChange={onFocusChange("reference")}
+        className={paneHeight}
+      >
+        {layout ? (
+          <ReferenceCanvas
+            graph={graph}
+            direction={direction}
+            viewFor={referenceViewFor}
+            wheelScrollsPage={!expanded}
+            onResize={onReferenceResize}
+          />
+        ) : (
+          <CanvasMessage>Loading diagram…</CanvasMessage>
+        )}
+      </Pane>
+    );
 
   return (
     <section
@@ -504,7 +624,7 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
           <p className="text-xs text-muted-foreground">
             {expanded
               ? "Scroll or drag to pan, pinch or Ctrl + scroll to zoom. Esc to close."
-              : "Drag to pan, pinch or Ctrl + scroll to zoom. The fit button shows a whole drawing."}
+              : "Drag to pan, pinch or Ctrl + scroll to zoom. Focus gives one drawing the whole width."}
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
@@ -518,7 +638,7 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
               // Pressing the active option again empties the group; keep the current layout.
               if (!next) return;
               setLayout(next as Layout);
-              storeLayout(next as Layout);
+              store(LAYOUT_STORAGE_KEY, next);
             }}
           >
             {LAYOUTS.map(({ value, label, icon: Icon }) => (
@@ -533,6 +653,7 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
             variant="outline"
             size="sm"
             aria-pressed={expanded}
+            title={shown ? "Show the focused drawing over the whole window" : "Show both drawings over the whole window"}
             onClick={() => setExpanded((open) => !open)}
           >
             {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
@@ -541,44 +662,9 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
         </div>
       </div>
 
-      <div
-        ref={gridRef}
-        className={cn(
-          "grid gap-3",
-          layout === "stacked" ? "grid-cols-1" : "grid-cols-2",
-          expanded && "min-h-0 flex-1",
-          expanded && layout === "stacked" && "grid-rows-2",
-        )}
-      >
-        <Pane title="Your design" className={paneHeight}>
-          {!hasDrawing ? (
-            <EmptyDesign />
-          ) : layout ? (
-            <ReadOnlyCanvas
-              source={designSource}
-              sourceKey="design"
-              viewFor={designViewFor}
-              // Its zoom follows the reference's, which depends on the reference's direction.
-              viewKey={direction ?? ""}
-              wheelScrollsPage={!expanded}
-            />
-          ) : (
-            <CanvasMessage>Loading diagram…</CanvasMessage>
-          )}
-        </Pane>
-        <Pane title="Reference" caption={graph.title} className={paneHeight}>
-          {layout ? (
-            <ReferenceCanvas
-              graph={graph}
-              direction={direction}
-              viewFor={referenceViewFor}
-              wheelScrollsPage={!expanded}
-              onResize={onReferenceResize}
-            />
-          ) : (
-            <CanvasMessage>Loading diagram…</CanvasMessage>
-          )}
-        </Pane>
+      <div ref={gridRef} className={cn("grid gap-3", gridLayout, expanded && "min-h-0 flex-1")}>
+        {designPane}
+        {referencePane}
       </div>
     </section>
   );

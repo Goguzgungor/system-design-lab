@@ -1,8 +1,12 @@
-import { directionForBox, INLINE_MIN_SCALE, type Size } from "@/components/diagram/fit";
+import { directionForBox, FIT_COVERAGE, INLINE_MIN_SCALE, type Size } from "@/components/diagram/fit";
 import { layoutGraph, type Direction } from "@/lib/canvas/layout";
 import type { Graph } from "@/lib/content/schema";
 
 export type Layout = "side-by-side" | "stacked";
+/** The pane given the whole section (the other collapses to a strip), or none. */
+export type Focus = "design" | "reference" | null;
+
+export { FIT_COVERAGE };
 
 /** Scene coordinates of a drawing's (or a shape's) outer edges. */
 export interface Bounds {
@@ -27,9 +31,10 @@ export interface Flow {
 
 /** Screen space kept between a view's edge and a drawing that opens at its start. */
 export const VIEW_MARGIN = 24;
-/** Fitted, a drawing covers this share of its pane and is never enlarged past 100 %. */
-export const FIT_COVERAGE = 0.92;
+/** Fitted, a drawing is never enlarged past 100 %. */
 export const FIT_MAX_ZOOM = 1;
+/** A collapsed pane's strip: its width side by side, its height stacked (Tailwind size-10). */
+export const STRIP_SIZE = 40;
 
 const AXES = {
   x: { start: "minX", end: "maxX" },
@@ -129,15 +134,12 @@ export function referenceView(geometry: ReferenceGeometry, viewport: Size): View
 }
 
 /**
- * The design pane's opening view: like the reference's, but never larger than the reference next
- * to it (`referenceZoom`), so the two compare at the same scale. Labels stay at 11px or more.
+ * The design pane's opening view: the whole design, fitted, while its labels stay at 11px or more
+ * (a larger design opens at its top-left at that size). It is the owner's own drawing, so it is
+ * never cropped to match the reference's scale.
  */
-export function designView(bounds: Bounds, viewport: Size, referenceZoom: number): View {
-  return startView(bounds, viewport, {
-    minZoom: INLINE_MIN_SCALE,
-    maxZoom: Math.min(FIT_MAX_ZOOM, referenceZoom),
-    coverage: FIT_COVERAGE,
-  });
+export function designView(bounds: Bounds, viewport: Size): View {
+  return startView(bounds, viewport, { minZoom: INLINE_MIN_SCALE, maxZoom: FIT_MAX_ZOOM, coverage: FIT_COVERAGE });
 }
 
 /** How many shapes show completely in a view. */
@@ -155,6 +157,23 @@ export function visibleShapes(shapes: Bounds[], view: View, viewport: Size): num
 }
 
 /**
+ * A pane's drawing area in a section `width` px wide whose panes are `paneHeight` px tall: half the
+ * width side by side, all of it stacked, and with a pane focused all of it but the other's strip.
+ */
+export function paneBox(
+  layout: Layout,
+  focus: Focus,
+  { width, paneHeight, gap }: { width: number; paneHeight: number; gap: number },
+): Size {
+  if (focus) {
+    return layout === "stacked"
+      ? { width, height: paneHeight }
+      : { width: width - STRIP_SIZE - gap, height: paneHeight };
+  }
+  return layout === "stacked" ? { width, height: paneHeight } : { width: (width - gap) / 2, height: paneHeight };
+}
+
+/**
  * Layout to open the comparison in, for a section `width` px wide whose panes are `paneHeight` px
  * tall either way. Side by side, so both drawings show together, whenever the reference opens there
  * (in the direction that pane would draw it) with labels at 11px or more and an entry shape whole
@@ -167,7 +186,7 @@ export function initialLayout(
   { width, paneHeight, gap }: { width: number; paneHeight: number; gap: number },
 ): Layout {
   if (width <= 2 * gap || paneHeight <= 0) return "stacked";
-  const box = { width: (width - gap) / 2, height: paneHeight };
+  const box = paneBox("side-by-side", null, { width, paneHeight, gap });
   const geometry = geometries[directionForBox(own, sizes, box)];
   const view = referenceView(geometry, box);
   const legible = view.zoom >= INLINE_MIN_SCALE;
