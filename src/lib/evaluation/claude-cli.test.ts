@@ -38,7 +38,15 @@ async function expectDead(pid: number): Promise<void> {
 
 /** The grandchild's pid, once the fake CLI has written it (it does so after it has started). */
 async function grandchildPid(pidFile: string): Promise<number> {
-  return vi.waitFor(async () => Number(await fs.readFile(pidFile, "utf8")), { timeout: 3_000, interval: 50 });
+  return vi.waitFor(
+    async () => {
+      // The file can exist but still be empty (open-with-truncate, then write): keep polling until a real pid.
+      const pid = Number(await fs.readFile(pidFile, "utf8"));
+      if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid yet in ${pidFile}`);
+      return pid;
+    },
+    { timeout: 3_000, interval: 50 },
+  );
 }
 
 describe("runClaude", () => {
