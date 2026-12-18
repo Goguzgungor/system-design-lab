@@ -142,7 +142,9 @@ export async function createAttempt(
     updatedAt: now.toISOString(),
     elapsedSeconds: 0,
     notes: source ? { ...source.notes } : emptyNotes(),
-    revealedClarifications: [],
+    // The evaluator counts the clarifying questions asked, so a copy keeps the ones already revealed.
+    // The timer starts again: the copy is a new timed session.
+    revealedClarifications: source ? [...source.revealedClarifications] : [],
     selfCheck: {},
   };
   // Once its folder exists, the question folder is no longer empty, so a delete leaves it alone.
