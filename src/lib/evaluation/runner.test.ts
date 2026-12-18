@@ -195,6 +195,20 @@ describe("startEvaluation", () => {
     expect((await calls())[0].prompt).toMatch(/2 elements[^.]*could not be read/);
   });
 
+  it("records the model on the running summary, and the run keeps it when the settings change meanwhile", async () => {
+    await saveSettings({ evaluatorModel: "sonnet" });
+    const a = await finishedAttempt();
+    const started = await startEvaluation(SLUG, a.id);
+    expect(started.model).toBe("sonnet");
+    expect((await getAttempt(SLUG, a.id))?.evaluation).toMatchObject({ status: "running", model: "sonnet" });
+
+    await saveSettings({ evaluatorModel: "fable" });
+    expect(await settled(a.id)).toMatchObject({ status: "done", model: "sonnet" });
+    expect(await getEvaluation(SLUG, a.id)).toMatchObject({ model: "sonnet" });
+    const [call] = await calls();
+    expect(call.args[call.args.indexOf("--model") + 1]).toBe("sonnet");
+  });
+
   it("overrides score, model and session id the model tries to supply", async () => {
     process.env.FAKE_CLAUDE_MODE = "extra";
     const a = await finishedAttempt();

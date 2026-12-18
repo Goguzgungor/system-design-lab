@@ -15,7 +15,7 @@ import { extractGraph, graphToText, type ExtractedGraph } from "@/lib/canvas/ext
 import { getQuestion } from "@/lib/content/load";
 import type { Question } from "@/lib/content/parse";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
-import { getSettings } from "@/lib/settings";
+import { getSettings, type Settings } from "@/lib/settings";
 import { ClaudeCliError, runClaude } from "./claude-cli";
 import { backShortcomings } from "./backing";
 import { candidateText, markVerbatim } from "./evidence";
@@ -133,7 +133,8 @@ async function writeFollowUps(slug: string, id: string, sessionId: string, follo
  */
 export async function startEvaluation(slug: string, id: string): Promise<EvaluationSummary> {
   const key = jobKey(slug, id);
-  const [attempt, question] = await Promise.all([requireAttempt(slug, id), getQuestion(slug)]);
+  // Settings are read once: the run uses this model and language, and the summary names the model.
+  const [attempt, question, settings] = await Promise.all([requireAttempt(slug, id), getQuestion(slug), getSettings()]);
   if (!question) throw new AttemptNotFoundError(slug, id);
   if (attempt.status !== "finished") throw new AttemptNotFinishedError();
   // Check and claim without an await in between, so concurrent starts (or a follow-up being graded,
@@ -150,6 +151,7 @@ export async function startEvaluation(slug: string, id: string): Promise<Evaluat
     status: "running",
     startedAt: new Date().toISOString(),
     bootId: runContext().bootId,
+    model: settings.evaluatorModel,
     ...(last && { last }),
   };
   try {
@@ -158,7 +160,7 @@ export async function startEvaluation(slug: string, id: string): Promise<Evaluat
     state.running.delete(key);
     throw err;
   }
-  void runEvaluation(slug, id, question, summary.startedAt, last).finally(() => state.running.delete(key));
+  void runEvaluation(slug, id, question, settings, summary.startedAt, last).finally(() => state.running.delete(key));
   return summary;
 }
 
@@ -166,17 +168,17 @@ async function runEvaluation(
   slug: string,
   id: string,
   question: Question,
+  settings: Settings,
   startedAt: string,
   last: EvaluationOutcome | undefined,
 ): Promise<void> {
-  // Kept on a failed run too, so the advice after a timeout can name the model that ran.
-  let model: string | undefined;
+  // The run's own model (also on its running summary), kept on a failed run too, so the advice after a
+  // timeout names the model that ran.
+  const model = settings.evaluatorModel;
   try {
     const attempt = await requireAttempt(slug, id);
     const elements = (await getScene(slug, id))?.elements ?? [];
     const graph = extractGraph(elements);
-    const settings = await getSettings();
-    model = settings.evaluatorModel;
     const keyPointIds = question.keyPoints.map((k) => k.id);
     const graphText = isEmptyGraph(graph) ? "" : graphToText(graph);
     const prompt = buildEvaluationPrompt({
@@ -191,7 +193,7 @@ async function runEvaluation(
       prompt,
       systemPrompt: buildSystemPrompt(settings.feedbackLanguage),
       jsonSchema: evaluationJsonSchemaFor(keyPointIds),
-      model: settings.evaluatorModel,
+      model,
       cwd: await evaluatorCwd(),
     });
     // Quotes are checked against what the model was shown, so only the candidate's words read as theirs;
@@ -206,7 +208,7 @@ async function runEvaluation(
     const result: EvaluationResult = {
       ...output,
       score: computeScore(output.dimensions, question.keyPoints, output.keyPoints),
-      model: settings.evaluatorModel,
+      model,
       sessionId: run.sessionId,
       createdAt: new Date().toISOString(),
       durationMs: run.durationMs,
@@ -234,7 +236,7 @@ async function runEvaluation(
       startedAt,
       finishedAt: new Date().toISOString(),
       error,
-      ...(model && { model }),
+      model,
       ...(last && { last }),
     };
     await setEvaluationSummary(slug, id, failed).catch((e: unknown) =>
