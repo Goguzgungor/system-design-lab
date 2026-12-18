@@ -9,6 +9,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "server-only": path.resolve(import.meta.dirname, "src/test/empty.ts"),
+      "next/headers": path.resolve(import.meta.dirname, "src/test/next-headers.ts"),
       "@": path.resolve(import.meta.dirname, "src"),
     },
   },

@@ -35,15 +35,36 @@ export interface Attempt {
   createdAt: string;
   /** Last change to the attempt itself (notes, timer, clarifications, status, evaluation). */
   updatedAt: string;
-  /** Last time the drawing was saved (it lives in its own file). */
+  /** Last time the drawing was saved (it lives in its own file). Each save gets a later time than the one before. */
   sceneSavedAt?: string;
+  /**
+   * The workspace tab that saved the drawing last (a random id per tab), so that tab's own later saves
+   * aren't mistaken for an out-of-date tab's. Unset when saved by a page that sends no tab id.
+   */
+  sceneSavedBy?: string;
   finishedAt?: string;
+  /**
+   * Set when finished: true when nothing was drawn and every note section was blank. Such an attempt
+   * doesn't make its question solved. Missing on attempts finished before this was recorded (not empty).
+   */
+  finishedEmpty?: boolean;
   elapsedSeconds: number;
   notes: Record<NoteSection, string>;
   revealedClarifications: number[];
   /** keyPointId -> ticked */
   selfCheck: Record<string, boolean>;
   evaluation?: EvaluationSummary;
+}
+
+/** The `error` of the 409 a scene save gets when another tab saved a newer drawing since this tab's base. */
+export const SCENE_CHANGED = "scene-changed";
+
+/** What a scene save is based on, so the server can refuse a tab that missed another tab's drawing. */
+export interface SceneSaveBase {
+  /** The `sceneSavedAt` this tab last saw: on page load, then returned by its own saves (null: none yet). */
+  baseSceneSavedAt: string | null;
+  /** This tab's id (see `Attempt.sceneSavedBy`). */
+  tabId: string;
 }
 
 export interface StoredScene {

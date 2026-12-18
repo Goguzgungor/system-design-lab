@@ -26,6 +26,15 @@ export const sceneSchema = z.object({
   files: z.record(z.string(), z.unknown()),
 });
 
+/**
+ * A scene save: the drawing plus, from current pages, what it is based on (see `SceneSaveBase`). Pages
+ * that send no base are served as before.
+ */
+export const sceneSaveSchema = sceneSchema.extend({
+  baseSceneSavedAt: z.iso.datetime().nullable().optional(),
+  tabId: z.string().min(1).max(64).optional(),
+});
+
 export const finishSchema = z.object({ elapsedSeconds: elapsedSecondsSchema });
 
 export const followUpAnswerSchema = z.strictObject({

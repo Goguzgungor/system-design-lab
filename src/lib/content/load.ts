@@ -50,6 +50,23 @@ export async function getAllQuestions(): Promise<Question[]> {
   );
 }
 
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * Whether content has a question file for `slug`, without reading the other questions. The attempt API
+ * checks this on every request (autosaves, polls); a question file that doesn't parse still counts, so
+ * a content mistake can't stop its attempts from saving.
+ */
+export async function questionExists(slug: string): Promise<boolean> {
+  if (!SLUG_RE.test(slug)) return false;
+  try {
+    const file = path.join(/*turbopackIgnore: true*/ getContentDir(), "questions", `${slug}.md`);
+    return (await fs.stat(/*turbopackIgnore: true*/ file)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export async function getQuestion(slug: string): Promise<Question | null> {
   return (await getAllQuestions()).find((q) => q.slug === slug) ?? null;
 }

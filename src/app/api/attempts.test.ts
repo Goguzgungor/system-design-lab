@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attempt } from "@/lib/attempts/types";
+import { setTestRequestHeaders } from "@/test/next-headers";
 import * as list from "./questions/[slug]/attempts/route";
 import * as one from "./questions/[slug]/attempts/[attemptId]/route";
 import * as scene from "./questions/[slug]/attempts/[attemptId]/scene/route";
@@ -88,7 +89,7 @@ describe("attempt API", () => {
   it("scene PUT then GET round-trips; missing scene is 404", async () => {
     const a = await create();
     expect((await scene.GET(req("GET"), ctx(SLUG, a.id))).status).toBe(404);
-    expect((await scene.PUT(req("PUT", sc), ctx(SLUG, a.id))).status).toBe(204);
+    expect((await scene.PUT(req("PUT", sc), ctx(SLUG, a.id))).status).toBe(200);
     expect(await (await scene.GET(req("GET"), ctx(SLUG, a.id))).json()).toEqual(sc);
     expect((await scene.PUT(req("PUT", { elements: 1 }), ctx(SLUG, a.id))).status).toBe(400);
   });
@@ -99,7 +100,7 @@ describe("attempt API", () => {
       req("POST", undefined, JSON.stringify(sc), { "content-type": "text/plain;charset=UTF-8" }),
       ctx(SLUG, a.id),
     );
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
     expect(await (await scene.GET(req("GET"), ctx(SLUG, a.id))).json()).toEqual(sc);
   });
 
@@ -128,5 +129,85 @@ describe("attempt API", () => {
     const a = await create();
     expect((await one.DELETE(req("DELETE"), ctx(SLUG, a.id))).status).toBe(204);
     expect((await one.GET(req("GET"), ctx(SLUG, a.id))).status).toBe(404);
+  });
+
+  it("a scene save returns the new save time; one based on an older drawing than another tab's gets 409 scene-changed", async () => {
+    const a = await create();
+    const first = await scene.PUT(req("PUT", { ...sc, baseSceneSavedAt: null, tabId: "tab-a" }), ctx(SLUG, a.id));
+    expect(first.status).toBe(200);
+    const { sceneSavedAt: base } = (await first.json()) as { sceneSavedAt: string };
+    expect(Date.parse(base)).not.toBeNaN();
+
+    const other = { ...sc, elements: [{ id: "a" }, { id: "b" }] };
+    expect((await scene.PUT(req("PUT", { ...other, baseSceneSavedAt: base, tabId: "tab-b" }), ctx(SLUG, a.id))).status).toBe(200);
+
+    const stale = await scene.POST(
+      req("POST", undefined, JSON.stringify({ ...sc, baseSceneSavedAt: base, tabId: "tab-a" }), {
+        "content-type": "text/plain;charset=UTF-8",
+      }),
+      ctx(SLUG, a.id),
+    );
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: "scene-changed" });
+    // Only the drawing is stored, not the save's base.
+    expect(await (await scene.GET(req("GET"), ctx(SLUG, a.id))).json()).toEqual(other);
+    expect((await scene.PUT(req("PUT", { ...sc, baseSceneSavedAt: "yesterday" }), ctx(SLUG, a.id))).status).toBe(400);
+  });
+
+  it("a corrupt attempt file gets a JSON 500 naming the file", async () => {
+    const a = await create();
+    const file = path.join(dir, "attempts", SLUG, a.id, "attempt.json");
+    await fs.writeFile(file, "{ not json");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await one.PATCH(req("PATCH", { notes: { api: "x" } }), ctx(SLUG, a.id));
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string; code: string };
+    expect(body.code).toBe("corrupt-file");
+    expect(body.error).toContain(path.join("attempts", SLUG, a.id, "attempt.json"));
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it("saves still work while another question's file doesn't parse, and only need the question's file", async () => {
+    const res = await list.POST(req("POST", {}), ctx("broken"));
+    expect(res.status).toBe(201);
+    const listed = await list.GET(req("GET"), ctx("rate-limiter-hard"));
+    expect(listed.status).toBe(200);
+  });
+
+  it("deleting the last attempt of a question leaves no empty folder behind", async () => {
+    const a = await create();
+    await one.DELETE(req("DELETE"), ctx(SLUG, a.id));
+    expect(await fs.readdir(path.join(dir, "attempts"))).toEqual([]);
+  });
+});
+
+describe("requests from outside the app", () => {
+  afterEach(() => setTestRequestHeaders({ host: "localhost:3000" }));
+
+  it("refuses a cross-site POST (a text/plain form or beacon from another page) with 403", async () => {
+    setTestRequestHeaders({ host: "localhost:3000", origin: "https://evil.example", "sec-fetch-site": "cross-site" });
+    const res = await list.POST(req("POST", {}), ctx(SLUG));
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toMatch(/another site/);
+    setTestRequestHeaders({ host: "localhost:3000" });
+    expect(await (await list.GET(req("GET"), ctx(SLUG))).json()).toEqual([]);
+  });
+
+  it("refuses requests addressed to another host name with 403", async () => {
+    const a = await create();
+    setTestRequestHeaders({ host: "attacker.example:3000" });
+    expect((await one.DELETE(req("DELETE"), ctx(SLUG, a.id))).status).toBe(403);
+    expect((await one.GET(req("GET"), ctx(SLUG, a.id))).status).toBe(403);
+  });
+
+  it("serves the app's own beacon (same origin, loopback host)", async () => {
+    const a = await create();
+    setTestRequestHeaders({ host: "127.0.0.1:3482", origin: "http://127.0.0.1:3482", "sec-fetch-site": "same-origin" });
+    const res = await scene.POST(
+      req("POST", undefined, JSON.stringify(sc), { "content-type": "text/plain;charset=UTF-8" }),
+      ctx(SLUG, a.id),
+    );
+    expect(res.status).toBe(200);
   });
 });
