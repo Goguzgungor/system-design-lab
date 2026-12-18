@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterItems, searchTermsOf, searchTextOf } from "./filter";
+import { filterItems, joinShownText, searchTermsOf, searchTextOf } from "./filter";
 
 const docs = [
   { name: "Load Balancer", shortLabel: "LB", aliases: ["ALB", "reverse proxy"], examples: ["NGINX", "HAProxy"] },
@@ -41,5 +41,16 @@ describe("filterItems", () => {
     expect(filterItems(withText, "append-only  LOG").map((i) => i.name)).toEqual(["Event Stream"]);
     // Before the page's text is read, the terms still match.
     expect(filterItems(withText, "kafka").map((i) => i.name)).toEqual(["Event Stream"]);
+  });
+});
+
+describe("joinShownText", () => {
+  it("keeps adjacent blocks apart, so words do not fuse and phrases do not span blocks", () => {
+    const shown = joinShownText(["Spreads load", "consistent", "hashing", "ends here"]);
+    const one = [{ name: "LB", searchText: searchTextOf("lb", shown) }];
+    expect(filterItems(one, "loadconsistent")).toEqual([]);
+    expect(filterItems(one, "consistenthashing")).toEqual([]);
+    expect(filterItems(one, "load consistent")).toHaveLength(1);
+    expect(filterItems(one, "consistent  hashing")).toHaveLength(1);
   });
 });

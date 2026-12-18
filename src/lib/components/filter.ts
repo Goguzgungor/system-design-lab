@@ -28,6 +28,11 @@ export function searchTextOf(terms: string, shownText: string): string {
   return `${terms}\n${normalise(shownText)}`;
 }
 
+/** Joins a card's text nodes with a space, so adjacent blocks (`<li>a</li><li>b</li>`) never fuse into "ab". */
+export function joinShownText(textNodes: string[]): string {
+  return textNodes.join(" ");
+}
+
 /** Items whose search text contains the trimmed, case-insensitive query; all items for a blank query. */
 export function filterItems<T extends { searchText: string }>(items: T[], query: string): T[] {
   const needle = normalise(query);

@@ -3,7 +3,7 @@
 import { SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
-import { filterItems, searchTextOf } from "@/lib/components/filter";
+import { filterItems, joinShownText, searchTextOf } from "@/lib/components/filter";
 import type { ComponentCategory } from "@/lib/content/constants";
 
 export interface LibraryItem {
@@ -26,11 +26,11 @@ function shownText(card: Element): string {
     acceptNode: (node) =>
       node instanceof HTMLElement && "searchSkip" in node.dataset ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
-  let text = "";
+  const texts: string[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue;
+    if (node.nodeType === Node.TEXT_NODE) texts.push(node.nodeValue ?? "");
   }
-  return text;
+  return joinShownText(texts);
 }
 
 /**
