@@ -419,7 +419,8 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
           </h2>
           <p className="text-xs text-muted-foreground">
             {expanded ? "Scroll or drag to pan" : "Drag to pan"}, pinch or Ctrl + scroll to zoom. Hover a box to see
-            its connections; click one to follow it. Components lists every box.{expanded && " Esc to close."}
+            its connections; click one to follow it. Components lists every box; Focus gives one drawing the whole
+            width.{expanded && " Esc to close."}
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
