@@ -78,10 +78,13 @@ type RunnerState = {
   followUpQueue: Map<string, Promise<void>>;
   // Optional: a dev hot reload keeps the state of code from before it existed.
   grading?: Map<string, Set<number>>;
+  // Optional, like `grading`. The jobs of each attempt that are recording their outcome (see `markRecording`).
+  recording?: Map<string, Set<Promise<void>>>;
 };
 const g = globalThis as typeof globalThis & { __sdlEvaluationRunner?: RunnerState };
 const state: RunnerState = (g.__sdlEvaluationRunner ??= { running: new Set(), followUpQueue: new Map() });
 const grading = (state.grading ??= new Map<string, Set<number>>());
+const recording = (state.recording ??= new Map<string, Set<Promise<void>>>());
 
 const jobKey = (slug: string, id: string) => `${slug}/${id}`;
 const evaluationFile = (slug: string, id: string) => path.join(attemptDir(slug, id), "evaluation.json");
@@ -111,6 +114,26 @@ async function evaluatorCwd(dataDir: string): Promise<string> {
   const dir = path.join(dataDir, ".evaluator");
   await fs.mkdir(dir, { recursive: true });
   return dir;
+}
+
+/**
+ * Marks `job` (an evaluation or a grading of attempt `key`) as recording its outcome, its last write, until
+ * it ends. That write can be seen before the job hears it is done and leaves `running` or `grading`, so a
+ * start that comes once the outcome is seen waits for the job (`outcomesRecorded`) instead of refusing as
+ * if it still ran.
+ */
+function markRecording(key: string, job: Promise<void>): void {
+  const jobs = recording.get(key) ?? new Set<Promise<void>>();
+  recording.set(key, jobs.add(job));
+  const done = () => {
+    jobs.delete(job);
+    if (jobs.size === 0 && recording.get(key) === jobs) recording.delete(key);
+  };
+  job.then(done, done);
+}
+
+async function outcomesRecorded(key: string): Promise<void> {
+  await Promise.all(recording.get(key) ?? []);
 }
 
 /** Reads one of this module's JSON files; a corrupt or hand-edited file reads as missing, with a warning. */
@@ -169,6 +192,7 @@ export function startEvaluation(slug: string, id: string): Promise<EvaluationSum
 
 async function beginEvaluation(slug: string, id: string, env: JobEnv): Promise<EvaluationSummary> {
   const key = jobKey(slug, id);
+  await outcomesRecorded(key);
   // Settings are read once: the run uses this model and language, and the summary names the model.
   const [attempt, question, settings] = await Promise.all([requireAttempt(slug, id), getQuestion(slug), getSettings()]);
   if (!question) throw new AttemptNotFoundError(slug, id);
@@ -196,7 +220,9 @@ async function beginEvaluation(slug: string, id: string, env: JobEnv): Promise<E
     state.running.delete(key);
     throw err;
   }
-  void runEvaluation(slug, id, question, settings, summary.startedAt, last, env).finally(() => state.running.delete(key));
+  const job: Promise<void> = runEvaluation(slug, id, question, settings, summary.startedAt, last, env, () =>
+    markRecording(key, job),
+  ).finally(() => state.running.delete(key));
   return summary;
 }
 
@@ -208,6 +234,8 @@ async function runEvaluation(
   startedAt: string,
   last: EvaluationOutcome | undefined,
   env: JobEnv,
+  /** Called right before the outcome (done or failed) is written to the summary. */
+  onRecording: () => void,
 ): Promise<void> {
   // The run's own model (also on its running summary), kept on a failed run too, so the advice after a
   // timeout names the model that ran.
@@ -259,6 +287,7 @@ async function runEvaluation(
     await writeFileAtomic(evaluationFile(slug, id), JSON.stringify(result, null, 2));
     await writeFileAtomic(markdownFile(slug, id), renderEvaluationMarkdown(result, question));
     await withAttemptLock(slug, id, () => writeFollowUps(slug, id, result.sessionId, freshFollowUps(result)));
+    onRecording();
     await setEvaluationSummary(slug, id, {
       status: "done",
       startedAt,
@@ -277,6 +306,7 @@ async function runEvaluation(
       model,
       ...(last && { last }),
     };
+    onRecording();
     await setEvaluationSummary(slug, id, failed).catch((e: unknown) =>
       console.error(`evaluation: could not record the failure of ${slug}/${id}:`, e),
     );
@@ -383,6 +413,7 @@ async function beginFollowUpGrading(
   env: JobEnv,
 ): Promise<FollowUp> {
   const key = jobKey(slug, id);
+  await outcomesRecorded(key);
   await requireAttempt(slug, id);
   const evaluation = await getEvaluation(slug, id);
   if (!evaluation) throw new NoEvaluationError();
@@ -418,7 +449,9 @@ async function beginFollowUpGrading(
     throw new EvaluationConflictError("The attempt changed while the answer was being submitted; reload the page");
   }
   // The job is released only once its outcome is written: a "running" grading without a job is dead.
-  void queued(key, () => gradeFollowUp(slug, id, evaluation, started, run, env)).finally(release);
+  const job: Promise<void> = queued(key, () =>
+    gradeFollowUp(slug, id, evaluation, started, run, env, () => markRecording(key, job)),
+  ).finally(release);
   return started;
 }
 
@@ -430,6 +463,8 @@ async function gradeFollowUp(
   { index, question }: FollowUp,
   run: FollowUpGrading,
   env: JobEnv,
+  /** Called right before the outcome (the grade or the failure) is written to followups.json. */
+  onRecording: () => void,
 ): Promise<void> {
   // Only this grading's own record is replaced.
   const ours = (f: FollowUp) => f.grading?.startedAt === run.startedAt;
@@ -447,12 +482,14 @@ async function gradeFollowUp(
     const grade = validated(() => followUpGradeSchema.parse(result.structured));
     const answeredAt = new Date().toISOString();
     // Dropped (null) when the attempt was deleted or re-evaluated meanwhile.
+    onRecording();
     await updateFollowUp(slug, id, evaluation.sessionId, index, (f) =>
       ours(f) ? { index, question, answer: run.answer, grade, answeredAt } : f,
     );
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     const failed: FollowUpGrading = { ...run, status: "error", finishedAt: new Date().toISOString(), error };
+    onRecording();
     await updateFollowUp(slug, id, evaluation.sessionId, index, (f) => (ours(f) ? { ...f, grading: failed } : f)).catch(
       (e: unknown) => console.error(`evaluation: could not record the failed grading of ${slug}/${id} #${index}:`, e),
     );
