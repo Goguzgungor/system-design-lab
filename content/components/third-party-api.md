@@ -4,7 +4,7 @@ name: External Service
 category: external
 shortLabel: External API
 icon: plug
-aliases: [third-party api, external api, vendor, provider, integration, saas dependency, webhook]
+aliases: [third-party api, external api, vendor, provider, integration, saas dependency, webhook, payment provider]
 examples: [Stripe, Twilio, SendGrid, Google Maps Platform, Firebase Cloud Messaging, Auth0]
 ---
 

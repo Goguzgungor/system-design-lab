@@ -4,7 +4,7 @@ name: Key-Value Store
 category: database
 shortLabel: KV Store
 icon: key-square
-aliases: [key value, kv, key-value database, nosql, hash table store, bloom filter]
+aliases: [key value, kv, key-value database, nosql, hash table store, bloom filter, redis, dynamodb, presence, session store]
 examples: [Amazon DynamoDB, Aerospike, Redis with persistence, FoundationDB, TiKV, RocksDB]
 ---
 

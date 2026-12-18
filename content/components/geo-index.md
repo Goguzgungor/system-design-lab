@@ -4,7 +4,7 @@ name: Geospatial Index
 category: database
 shortLabel: Geo Index
 icon: map-pin
-aliases: [geospatial, geohash, quadtree, spatial index, location index, proximity search, h3, s2]
+aliases: [geospatial, geohash, quadtree, spatial index, location index, proximity search, h3, s2, nearby search, location search]
 examples: [PostGIS, Redis GEO, Uber H3, Google S2, Elasticsearch geo queries, MongoDB 2dsphere]
 ---
 

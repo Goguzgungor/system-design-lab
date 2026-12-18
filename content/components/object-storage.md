@@ -4,7 +4,7 @@ name: Object Storage
 category: storage
 shortLabel: Object Store
 icon: archive
-aliases: [blob storage, blob store, s3, bucket, file storage, data lake storage]
+aliases: [blob storage, blob store, s3, bucket, file storage, data lake storage, gcs, media storage, image storage]
 examples: [Amazon S3, Google Cloud Storage, Azure Blob Storage, Cloudflare R2, MinIO]
 ---
 

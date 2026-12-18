@@ -4,7 +4,7 @@ name: Cache
 category: cache
 shortLabel: Cache
 icon: zap
-aliases: [in-memory cache, redis, memcached, distributed cache, read-through cache, application cache, bloom filter, cache penetration]
+aliases: [in-memory cache, redis, memcached, distributed cache, read-through cache, application cache, bloom filter, cache penetration, valkey, cache-aside, session cache, presence cache]
 examples: [Redis, Valkey, Memcached, Amazon ElastiCache, Caffeine (in-process), Dragonfly]
 ---
 

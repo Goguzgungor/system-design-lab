@@ -4,7 +4,7 @@ name: CDN
 category: edge
 shortLabel: CDN
 icon: globe
-aliases: [content delivery network, edge cache, edge network, pop, point of presence]
+aliases: [content delivery network, edge cache, edge network, pop, point of presence, static assets]
 examples: [Cloudflare, Amazon CloudFront, Akamai, Fastly, Google Cloud CDN]
 ---
 

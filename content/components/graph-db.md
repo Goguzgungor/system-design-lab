@@ -4,7 +4,7 @@ name: Graph Database
 category: database
 shortLabel: Graph DB
 icon: share-2
-aliases: [graph store, property graph, knowledge graph, neo4j, triple store]
+aliases: [graph store, property graph, knowledge graph, neo4j, triple store, social graph]
 examples: [Neo4j, Amazon Neptune, JanusGraph, TigerGraph, Memgraph]
 ---
 

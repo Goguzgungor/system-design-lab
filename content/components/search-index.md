@@ -4,7 +4,7 @@ name: Search Index
 category: database
 shortLabel: Search Index
 icon: text-search
-aliases: [search engine, inverted index, full-text search, elasticsearch, elastic, lucene]
+aliases: [search engine, inverted index, full-text search, elasticsearch, elastic, lucene, autocomplete, typeahead]
 examples: [Elasticsearch, OpenSearch, Apache Solr, Vespa, Typesense]
 ---
 

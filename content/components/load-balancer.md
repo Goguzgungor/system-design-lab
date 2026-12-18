@@ -4,7 +4,7 @@ name: Load Balancer
 category: edge
 shortLabel: Load Balancer
 icon: split
-aliases: [lb, reverse proxy, l4 load balancer, l7 load balancer, alb, nlb]
+aliases: [lb, reverse proxy, l4 load balancer, l7 load balancer, alb, nlb, round robin]
 examples: [AWS ALB, AWS NLB, NGINX, HAProxy, Envoy, Google Cloud Load Balancing]
 ---
 

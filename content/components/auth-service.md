@@ -4,7 +4,7 @@ name: Auth Service
 category: compute
 shortLabel: Auth
 icon: key-round
-aliases: [authentication, authorization, identity provider, idp, sso, oauth server, token service, iam]
+aliases: [authentication, authorization, identity provider, idp, sso, oauth server, token service, iam, jwt, login]
 examples: [Keycloak, Okta, Auth0, Amazon Cognito, Ory, Microsoft Entra ID]
 ---
 

@@ -4,7 +4,7 @@ name: Data Warehouse
 category: storage
 shortLabel: Warehouse
 icon: warehouse
-aliases: [olap, analytics database, dwh, lakehouse, bi store, analytical store]
+aliases: [olap, analytics database, dwh, lakehouse, bi store, analytical store, analytics, reporting]
 examples: [Snowflake, Google BigQuery, Amazon Redshift, Databricks SQL, Azure Synapse Analytics]
 ---
 

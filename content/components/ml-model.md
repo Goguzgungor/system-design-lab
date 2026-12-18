@@ -4,7 +4,7 @@ name: ML Model Server
 category: compute
 shortLabel: ML Model
 icon: brain
-aliases: [model serving, inference service, ranking model, llm, prediction service, embedding model]
+aliases: [model serving, inference service, ranking model, llm, prediction service, embedding model, ai, recommendation model]
 examples: [NVIDIA Triton, TorchServe, TensorFlow Serving, vLLM, KServe, Amazon SageMaker endpoints]
 ---
 

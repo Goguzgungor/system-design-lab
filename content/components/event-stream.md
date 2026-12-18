@@ -4,7 +4,7 @@ name: Event Stream
 category: messaging
 shortLabel: Event Stream
 icon: waves-horizontal
-aliases: [kafka, log, commit log, event bus, pub/sub, topic, streaming platform]
+aliases: [kafka, log, commit log, event bus, pub/sub, topic, streaming platform, kinesis, pulsar, pubsub, event log, event sourcing]
 examples: [Apache Kafka, Amazon Kinesis Data Streams, Apache Pulsar, Redpanda, Azure Event Hubs]
 ---
 

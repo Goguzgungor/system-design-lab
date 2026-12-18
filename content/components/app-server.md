@@ -4,7 +4,7 @@ name: Application Server
 category: compute
 shortLabel: App Server
 icon: server
-aliases: [web server, api server, backend, application tier, monolith, stateless server]
+aliases: [web server, api server, backend, application tier, monolith, stateless server, rest api, web tier]
 examples: [Node.js, Spring Boot, Go net/http, FastAPI, Django, Ruby on Rails, ASP.NET Core]
 ---
 

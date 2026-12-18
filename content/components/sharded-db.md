@@ -4,7 +4,7 @@ name: Sharded Database
 category: database
 shortLabel: Sharded DB
 icon: grid-2x2
-aliases: [sharding, partitioned database, horizontal partitioning, shards, distributed sql]
+aliases: [sharding, partitioned database, horizontal partitioning, shards, distributed sql, consistent hashing]
 examples: [Vitess, Citus, MongoDB sharded cluster, CockroachDB, Google Spanner, YugabyteDB]
 ---
 

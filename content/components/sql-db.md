@@ -4,7 +4,7 @@ name: Relational Database
 category: database
 shortLabel: SQL DB
 icon: database
-aliases: [rdbms, sql, relational db, oltp database, primary database, system of record]
+aliases: [rdbms, sql, relational db, oltp database, primary database, system of record, postgres, mysql, acid]
 examples: [PostgreSQL, MySQL, Amazon Aurora, Google Cloud SQL, Microsoft SQL Server]
 ---
 

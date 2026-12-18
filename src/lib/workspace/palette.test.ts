@@ -50,6 +50,71 @@ describe("groupPalette", () => {
   });
 });
 
+describe("groupPalette ranking", () => {
+  const ranked: PaletteEntry[] = [
+    entry({ id: "cdn", name: "CDN", category: "edge", aliases: ["edge cache", "point of presence"] }),
+    entry({
+      id: "websocket-server",
+      name: "WebSocket Server",
+      category: "compute",
+      aliases: ["presence", "realtime gateway"],
+      summary: "Holds long-lived connections so the backend can push events.",
+    }),
+    entry({
+      id: "worker",
+      name: "Background Worker",
+      category: "compute",
+      examples: ["Kafka consumer group"],
+      summary: "Takes jobs off a queue and runs them outside the request path.",
+    }),
+    entry({ id: "cache", name: "Cache", category: "cache", aliases: ["redis", "presence"] }),
+    entry({ id: "kv-store", name: "Key-Value Store", category: "database", aliases: ["kv", "redis"] }),
+    entry({ id: "geo-index", name: "Geospatial Index", category: "database", examples: ["Redis GEO"] }),
+    entry({ id: "message-queue", name: "Message Queue", category: "messaging", aliases: ["queue", "kafka"] }),
+    entry({ id: "event-stream", name: "Event Stream", category: "messaging", aliases: ["kafka"], examples: ["Apache Kafka"] }),
+    entry({ id: "stream-processor", name: "Stream Processor", category: "messaging", examples: ["Kafka Streams"] }),
+  ];
+  const ids = (q: string) => groupPalette(ranked, q).flatMap((g) => g.items.map((i) => i.id));
+
+  it("lists exact name or alias hits before a word inside an alias", () => {
+    // CDN comes first in category order, but only through "point of presence".
+    expect(ids("presence")).toEqual(["websocket-server", "cache", "cdn"]);
+  });
+
+  it("lists alias hits before example hits, and example hits before description hits", () => {
+    expect(ids("kafka")).toEqual(["message-queue", "event-stream", "stream-processor", "worker"]);
+    expect(ids("redis")).toEqual(["cache", "kv-store", "geo-index"]);
+    expect(ids("queue")).toEqual(["message-queue", "worker"]);
+  });
+
+  it("lists a word of the name before the same word in an alias", () => {
+    const search: PaletteEntry[] = [
+      entry({ id: "geo-index", name: "Geospatial Index", category: "database", aliases: ["proximity search"] }),
+      entry({ id: "search-index", name: "Search Index", category: "database", aliases: ["full-text search"] }),
+    ];
+    expect(groupPalette(search, "search")[0].items.map((i) => i.id)).toEqual(["search-index", "geo-index"]);
+  });
+
+  it("matches descriptions only from the start of a word", () => {
+    // "ush" is inside "push"; "push" starts a word.
+    expect(ids("ush")).toEqual([]);
+    expect(ids("push")).toEqual(["websocket-server"]);
+  });
+
+  it("keeps each category's components under one heading, groups ordered by their best hit", () => {
+    const groups = groupPalette(ranked, "kafka");
+    expect(groups.map((g) => [g.category, g.items.map((i) => i.id)])).toEqual([
+      ["messaging", ["message-queue", "event-stream", "stream-processor"]],
+      ["compute", ["worker"]],
+    ]);
+  });
+
+  it("puts the best hit first, for Enter to add", () => {
+    expect(groupPalette(ranked, "Presence")[0].items[0].id).toBe("websocket-server");
+    expect(groupPalette(ranked, "  kv ")[0].items[0].id).toBe("kv-store");
+  });
+});
+
 describe("firstSentence", () => {
   it("keeps the first sentence of an intro paragraph", () => {
     expect(firstSentence("Resolves hostnames to IP addresses. Managed DNS also steers traffic.")).toBe(

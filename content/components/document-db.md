@@ -4,7 +4,7 @@ name: Document Database
 category: database
 shortLabel: Document DB
 icon: file-braces
-aliases: [document store, json store, nosql, mongo, document-oriented database]
+aliases: [document store, json store, nosql, mongo, document-oriented database, mongodb]
 examples: [MongoDB, Amazon DocumentDB, Couchbase, Google Firestore, Azure Cosmos DB]
 ---
 

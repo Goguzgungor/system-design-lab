@@ -4,7 +4,7 @@ name: Rate Limiter
 category: edge
 shortLabel: Rate Limiter
 icon: gauge
-aliases: [throttling, throttler, quota, rate limiting, token bucket, leaky bucket]
+aliases: [throttling, throttler, quota, rate limiting, token bucket, leaky bucket, sliding window, fixed window]
 examples: [Redis with Lua token bucket, Envoy global rate limit service, NGINX limit_req, Cloudflare rate limiting, AWS WAF rate-based rules]
 ---
 

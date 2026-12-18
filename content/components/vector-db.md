@@ -4,7 +4,7 @@ name: Vector Database
 category: database
 shortLabel: Vector DB
 icon: chart-scatter
-aliases: [vector store, embedding store, ann index, similarity search, semantic search, knn]
+aliases: [vector store, embedding store, ann index, similarity search, semantic search, knn, rag, embeddings]
 examples: [pgvector, Pinecone, Milvus, Qdrant, Weaviate, FAISS, OpenSearch k-NN]
 ---
 

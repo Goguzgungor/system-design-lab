@@ -4,7 +4,7 @@ name: Coordination Service
 category: compute
 shortLabel: Coordination
 icon: handshake
-aliases: [zookeeper, etcd, consensus, leader election, distributed lock, service discovery, config store]
+aliases: [zookeeper, etcd, consensus, leader election, distributed lock, service discovery, config store, raft, paxos, consul]
 examples: [Apache ZooKeeper, etcd, HashiCorp Consul]
 ---
 
