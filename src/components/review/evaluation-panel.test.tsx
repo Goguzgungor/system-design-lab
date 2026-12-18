@@ -27,18 +27,22 @@ const done: EvaluationSummary = {
 
 const FOLLOW_UPS = <p>FOLLOW-UPS SLOT</p>;
 
-function render(state: EvaluationState, children: ReactNode = FOLLOW_UPS): string {
+function render(state: EvaluationState, children: ReactNode = FOLLOW_UPS, { empty = false } = {}): string {
   return renderToStaticMarkup(
     <EvaluationPanel
       slug="url-shortener"
       attemptId="20261218-100657-dlmu"
       state={state}
       settings={{ evaluatorModel: "opus", feedbackLanguage: "en" }}
+      timeoutMs={300_000}
+      empty={empty}
     >
       {children}
     </EvaluationPanel>,
   );
 }
+
+const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'");
 
 const previous = evaluationResult({ summary: "An earlier, stale summary." });
 
@@ -53,7 +57,7 @@ describe("EvaluationPanel", () => {
     expect(html).not.toContain("FOLLOW-UPS SLOT");
   });
 
-  it("shows progress while running and never the result of an earlier run", () => {
+  it("shows progress while running and never the result of an earlier run as the current one", () => {
     const html = render({ summary: running, result: previous });
     expect(html).toContain('aria-busy="true"');
     expect(html).toMatch(/reviewing your attempt/i);
@@ -62,13 +66,33 @@ describe("EvaluationPanel", () => {
     expect(html).not.toContain("Ask the interviewer");
   });
 
-  it("shows the error with a retry; an earlier result only as the previous evaluation", () => {
+  it("keeps the previous evaluation at hand, collapsed, while a re-run runs", () => {
+    const html = render({ summary: running, result: previous });
+    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>[\s\S]*Previous evaluation/);
+    expect(text(html)).toContain("Previous evaluation64/100");
+  });
+
+  it("shows the error with a retry; an earlier result only as the previous evaluation, collapsed", () => {
     const html = render({ summary: failed, result: previous });
     expect(html).toContain("claude timed out after 5 minutes");
     expect(html).toMatch(button("Try again"));
     expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>[\s\S]*Previous evaluation/);
     expect(html).not.toContain("FOLLOW-UPS SLOT");
-    expect(html.indexOf("An earlier, stale summary.")).toBeGreaterThan(html.indexOf("Previous evaluation"));
+    // Its report is rendered once the details are opened.
+    expect(html).not.toContain("An earlier, stale summary.");
+  });
+
+  it("suggests sonnet (in Settings) or a longer limit after a timeout", () => {
+    const html = render({ summary: failed, result: previous });
+    expect(html).toMatch(/<a[^>]*href="\/settings"[^>]*>Settings<\/a>/);
+    expect(text(html)).toContain("CLAUDE_TIMEOUT_MS");
+  });
+
+  it("warns that an empty attempt has nothing to evaluate before asking the interviewer", () => {
+    expect(text(render({ summary: null }, FOLLOW_UPS, { empty: true }))).toMatch(
+      /Nothing was drawn and every note is blank/,
+    );
+    expect(text(render({ summary: null }))).not.toMatch(/Nothing was drawn/);
   });
 
   it("shows the finished evaluation's report, then the follow-ups", () => {

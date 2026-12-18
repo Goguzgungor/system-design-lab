@@ -18,6 +18,14 @@ export type AttemptStatus = "in-progress" | "finished";
 
 export type Verdict = "strong-no-hire" | "no-hire" | "hire" | "strong-hire";
 
+/** What a successful evaluation run produced, as the lists and progress show it. */
+export interface EvaluationOutcome {
+  score: number;
+  verdict?: Verdict;
+  model?: string;
+  finishedAt: string;
+}
+
 export interface EvaluationSummary {
   status: "running" | "done" | "error";
   startedAt: string;
@@ -26,6 +34,10 @@ export interface EvaluationSummary {
   score?: number;
   verdict?: Verdict;
   model?: string;
+  /** The server process that started a run (see evaluation/run-context.ts): a run of another one died with it. */
+  bootId?: string;
+  /** The latest successful run's outcome, kept while a newer run is running and after it failed. */
+  last?: EvaluationOutcome;
 }
 
 export interface Attempt {
@@ -38,6 +50,8 @@ export interface Attempt {
   /** Last time the drawing was saved (it lives in its own file). */
   sceneSavedAt?: string;
   finishedAt?: string;
+  /** Set at finish: nothing drawn and every note blank. */
+  finishedEmpty?: boolean;
   elapsedSeconds: number;
   notes: Record<NoteSection, string>;
   revealedClarifications: number[];

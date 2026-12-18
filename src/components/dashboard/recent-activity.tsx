@@ -5,7 +5,7 @@ import { DifficultyBadge } from "@/components/questions/difficulty-badge";
 import { StartAttemptButton } from "@/components/questions/start-attempt-button";
 import { RelativeTime } from "@/components/relative-time";
 import { buttonVariants } from "@/components/ui/button";
-import type { AttemptWithQuestion, DashboardStats } from "@/lib/dashboard/stats";
+import type { AttemptWithQuestion, DashboardStats, EvaluatedAttempt } from "@/lib/dashboard/stats";
 import { isOverTimeLimit } from "@/lib/format";
 import { categoryLabel } from "@/lib/labels";
 import { attemptHref, questionHref, reviewHref } from "@/lib/routes";
@@ -132,8 +132,8 @@ function OpenAttempt({ item: { attempt, question }, now }: { item: AttemptWithQu
   );
 }
 
-/** The latest finished evaluations, each linking to its review. */
-export function RecentEvaluations({ items, now }: { items: AttemptWithQuestion[]; now: number }) {
+/** The latest successful evaluations, each linking to its review. */
+export function RecentEvaluations({ items, now }: { items: EvaluatedAttempt[]; now: number }) {
   return (
     <section aria-labelledby="evaluations-heading" className="flex flex-col gap-3">
       <SectionHeading
@@ -161,7 +161,7 @@ export function RecentEvaluations({ items, now }: { items: AttemptWithQuestion[]
         </div>
       ) : (
         <ul className="divide-y overflow-hidden rounded-xl border">
-          {items.map(({ attempt, question }) => (
+          {items.map(({ attempt, question, outcome }) => (
             <li key={attempt.id} className="relative flex items-center gap-3 px-4 py-2.5 text-[13px] hover:bg-muted/40">
               <Link
                 href={reviewHref(question.slug, attempt.id)}
@@ -169,13 +169,9 @@ export function RecentEvaluations({ items, now }: { items: AttemptWithQuestion[]
               >
                 {question.title}
               </Link>
-              {attempt.evaluation?.verdict && <VerdictBadge verdict={attempt.evaluation.verdict} />}
-              {attempt.evaluation?.score !== undefined && <Score score={attempt.evaluation.score} className="w-14 text-right" />}
-              <RelativeTime
-                iso={attempt.evaluation?.finishedAt ?? attempt.updatedAt}
-                now={now}
-                className="w-16 shrink-0 text-right text-muted-foreground"
-              />
+              {outcome.verdict && <VerdictBadge verdict={outcome.verdict} />}
+              <Score score={Math.round(outcome.score)} className="w-14 text-right" />
+              <RelativeTime iso={outcome.finishedAt} now={now} className="w-16 shrink-0 text-right text-muted-foreground" />
             </li>
           ))}
         </ul>

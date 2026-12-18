@@ -2,8 +2,8 @@ import type { EvaluatorStatus } from "./types";
 
 /** A ready CLI stays ready: check it again after a minute. */
 export const AVAILABLE_TTL_MS = 60_000;
-/** A missing or broken one is checked again sooner, so a fresh install or login is picked up quickly. */
-export const UNAVAILABLE_TTL_MS = 10_000;
+/** A missing or broken one is checked again after 2 s: "Check again" after an install sees it. */
+export const UNAVAILABLE_TTL_MS = 2_000;
 
 /**
  * Remembers `claude --version` results per binary, so showing a page does not start a CLI each time.

@@ -21,7 +21,7 @@ import { useNow } from "@/hooks/use-now";
 import { ApiError } from "@/lib/api/attempts-client";
 import { getEvaluationStateRequest, startEvaluationRequest } from "@/lib/api/evaluation-client";
 import { startPolling } from "@/lib/evaluation/poller";
-import type { EvaluationState, FeedbackLanguage } from "@/lib/evaluation/types";
+import type { EvaluationResult as EvaluationResultType, EvaluationState, FeedbackLanguage } from "@/lib/evaluation/types";
 import {
   POLL_INTERVAL_MS,
   elapsedSeconds,
@@ -30,7 +30,7 @@ import {
   pollStep,
   startConflictOutcome,
 } from "@/lib/evaluation/view";
-import { formatDateTime, formatElapsedSeconds } from "@/lib/format";
+import { formatDateTime, formatDuration, formatElapsedSeconds } from "@/lib/format";
 import { feedbackLanguageLabel, verdictLabel } from "@/lib/labels";
 import { EvaluationReport } from "./evaluation-report";
 
@@ -52,6 +52,8 @@ export function EvaluationPanel({
   attemptId,
   state: serverState,
   settings,
+  timeoutMs,
+  empty,
   children,
 }: {
   slug: string;
@@ -60,6 +62,10 @@ export function EvaluationPanel({
   state: EvaluationState;
   /** What a new evaluation would use. */
   settings: { evaluatorModel: string; feedbackLanguage: FeedbackLanguage };
+  /** How long a run may take before the CLI is stopped (`CLAUDE_TIMEOUT_MS`). */
+  timeoutMs: number;
+  /** Nothing drawn and every note blank: starting asks for confirmation first. */
+  empty: boolean;
   children?: ReactNode;
 }) {
   const router = useRouter();
@@ -140,9 +146,10 @@ export function EvaluationPanel({
     }
   }
 
-  /** Run again: confirm first when a result would be replaced. */
-  function rerun() {
-    if (view.current || view.previous) setConfirmOpen(true);
+  // Starting asks first when it would replace a result or evaluate an empty attempt.
+  const replaces = view.current || view.previous ? (view.phase === "done" ? "current" : "previous") : null;
+  function requestStart() {
+    if (replaces || empty) setConfirmOpen(true);
     else void start();
   }
 
@@ -161,7 +168,7 @@ export function EvaluationPanel({
           Interviewer evaluation
         </h2>
         {view.phase === "done" && (
-          <Button variant="outline" size="sm" onClick={rerun} disabled={startDisabled}>
+          <Button variant="outline" size="sm" onClick={requestStart} disabled={startDisabled}>
             {starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
             Run again
           </Button>
@@ -174,8 +181,9 @@ export function EvaluationPanel({
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="max-w-prose">
                 <p className="text-sm">
-                  An AI interviewer grades your diagram and notes against the rubric and this question&apos;s key points,
-                  then asks follow-up questions. {TIMING} You can leave the page meanwhile.
+                  An AI interviewer grades your diagram and notes against the rubric and this question&apos;s key points
+                  (asking clarifying questions counts, as in a real interview), then asks follow-up questions. {TIMING}{" "}
+                  You can leave the page meanwhile.
                 </p>
                 <p className="mt-1.5 text-[13px] text-muted-foreground">
                   Model <span className="font-medium text-foreground">{settings.evaluatorModel}</span>, feedback in{" "}
@@ -184,8 +192,11 @@ export function EvaluationPanel({
                     Change
                   </Link>
                 </p>
+                {empty && (
+                  <p className="mt-2 text-[13px] text-amber-700 dark:text-amber-400">{EMPTY_ATTEMPT_NOTE}</p>
+                )}
               </div>
-              <Button onClick={() => void start()} disabled={startDisabled} className="shrink-0 self-start">
+              <Button onClick={requestStart} disabled={startDisabled} className="shrink-0 self-start">
                 {starting ? <LoaderCircleIcon className="animate-spin" /> : <MessageSquareTextIcon />}
                 Ask the interviewer
               </Button>
@@ -195,7 +206,12 @@ export function EvaluationPanel({
           </>
         )}
 
-        {view.phase === "running" && view.summary && <Running startedAt={view.summary.startedAt} />}
+        {view.phase === "running" && view.summary && (
+          <>
+            <Running startedAt={view.summary.startedAt} timeoutMs={timeoutMs} />
+            {view.previous && <PreviousEvaluation result={view.previous} />}
+          </>
+        )}
 
         {view.phase === "error" && (
           <>
@@ -205,32 +221,25 @@ export function EvaluationPanel({
               <AlertDescription>
                 <div>{view.summary?.error ?? "No reason was recorded."}</div>
                 {/* `claude --version` works without a login, so only a run tells; installing is the status line's. */}
-                {view.summary?.error && <CliErrorFix error={view.summary.error} only="login" className="mt-1" />}
+                {view.summary?.error && (
+                  <CliErrorFix
+                    error={view.summary.error}
+                    only={["login", "timeout"]}
+                    model={view.summary.model}
+                    className="mt-1"
+                  />
+                )}
               </AlertDescription>
             </Alert>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <Button onClick={rerun} disabled={startDisabled}>
+              <Button onClick={requestStart} disabled={startDisabled}>
                 {starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
                 Try again
               </Button>
               {statusLine}
             </div>
             {startErrorNote}
-            {view.previous && (
-              <details className="group rounded-lg border">
-                <summary className="flex cursor-pointer items-center gap-2 px-4 py-2.5 text-[13px] text-muted-foreground select-none hover:text-foreground">
-                  <ChevronRightIcon className="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
-                  <span className="font-medium text-foreground">Previous evaluation</span>
-                  <span className="tabular-nums">
-                    {Math.round(view.previous.score)}/100 · {verdictLabel(view.previous.verdict)} ·{" "}
-                    {formatDateTime(view.previous.createdAt)}
-                  </span>
-                </summary>
-                <div className="border-t px-4 py-4">
-                  <EvaluationReport result={view.previous} />
-                </div>
-              </details>
-            )}
+            {view.previous && <PreviousEvaluation result={view.previous} />}
           </>
         )}
 
@@ -260,15 +269,24 @@ export function EvaluationPanel({
       <Dialog open={confirmOpen} onOpenChange={(open) => !starting && setConfirmOpen(open)}>
         <DialogContent showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>Run the evaluation again?</DialogTitle>
+            <DialogTitle>
+              {empty ? "Evaluate an empty attempt?" : replaces ? "Run the evaluation again?" : "Ask the interviewer?"}
+            </DialogTitle>
             <DialogDescription>
-              A new evaluation with {settings.evaluatorModel} replaces the {view.phase === "done" ? "current" : "previous"}{" "}
-              result and your follow-up answers once it succeeds.
+              {empty && <>{EMPTY_ATTEMPT_NOTE} </>}
+              {replaces && (
+                <>
+                  A new evaluation with {settings.evaluatorModel} replaces the {replaces} result and your follow-up
+                  answers once it succeeds.
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-            <Button onClick={() => void start()}>Run again</Button>
+            <Button onClick={() => void start()}>
+              {empty ? "Evaluate anyway" : replaces ? "Run again" : "Ask the interviewer"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -276,7 +294,31 @@ export function EvaluationPanel({
   );
 }
 
-function Running({ startedAt }: { startedAt: string }) {
+const EMPTY_ATTEMPT_NOTE =
+  "Nothing was drawn and every note is blank, so the interviewer can only say that. Use “Edit as new attempt” to work on it first.";
+
+/** The last successful result while a newer run is running or failed: collapsed, rendered once opened. */
+function PreviousEvaluation({ result }: { result: EvaluationResultType }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="group rounded-lg border" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="flex cursor-pointer items-center gap-2 px-4 py-2.5 text-[13px] text-muted-foreground select-none hover:text-foreground">
+        <ChevronRightIcon className="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
+        <span className="font-medium text-foreground">Previous evaluation</span>
+        <span className="tabular-nums">
+          {Math.round(result.score)}/100 · {verdictLabel(result.verdict)} · {formatDateTime(result.createdAt)}
+        </span>
+      </summary>
+      {open && (
+        <div className="border-t px-4 py-4">
+          <EvaluationReport result={result} />
+        </div>
+      )}
+    </details>
+  );
+}
+
+function Running({ startedAt, timeoutMs }: { startedAt: string; timeoutMs: number }) {
   const now = useNow(true);
   const elapsed = now === null ? null : elapsedSeconds(startedAt, now);
   return (
@@ -295,7 +337,8 @@ function Running({ startedAt }: { startedAt: string }) {
         </p>
         {elapsed !== null && isTakingLong(elapsed) && (
           <p className="mt-2 text-[13px] text-amber-700 dark:text-amber-400">
-            Taking longer than usual. If the server restarted, this resets after 10 minutes; you can retry then.
+            Taking longer than usual. A run is stopped after {formatDuration(timeoutMs / 1000)} (CLAUDE_TIMEOUT_MS); you
+            can then try again, or with sonnet, which is faster.
           </p>
         )}
       </div>

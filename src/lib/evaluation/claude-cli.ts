@@ -42,7 +42,8 @@ export interface RunClaudeResult {
 export const resolveBin = (bin?: string) => bin ?? process.env.CLAUDE_BIN ?? "claude";
 const snippet = (s: string) => s.trim().slice(0, SNIPPET_CHARS);
 
-function defaultTimeoutMs(): number {
+/** How long one CLI run may take: `CLAUDE_TIMEOUT_MS` from the environment, else 5 minutes. */
+export function claudeTimeoutMs(): number {
   const fromEnv = Number(process.env.CLAUDE_TIMEOUT_MS);
   return Number.isInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_TIMEOUT_MS;
 }
@@ -205,17 +206,23 @@ export function buildClaudeArgs(opts: RunClaudeOptions): string[] {
   const args = ["-p", "--safe-mode", "--tools", "", "--output-format", "json", "--model", opts.model];
   args.push("--json-schema", JSON.stringify(opts.jsonSchema));
   if (opts.resumeSessionId) args.push("--resume", opts.resumeSessionId);
-  if (opts.systemPrompt) args.push("--system-prompt", opts.systemPrompt);
+  if (opts.systemPrompt) {
+    args.push("--system-prompt", opts.systemPrompt);
+    // The CLI records a session's system prompt on its first request and, by default, sends that record
+    // on every resume even when new text is passed: "off" sends this one (e.g. a changed feedback language).
+    if (opts.resumeSessionId) args.push("--system-prompt-snapshot", "off");
+  }
   return args;
 }
 
 /**
  * One `claude -p` turn with no tools and a JSON-schema answer. The prompt goes on stdin;
- * `resumeSessionId` continues an earlier session, and `systemPrompt` is sent whenever given (also on
- * resumed turns, so the persona and feedback language always apply). Any failure is a `ClaudeCliError`.
+ * `resumeSessionId` continues an earlier session, and `systemPrompt` is sent whenever given; on a
+ * resumed turn it replaces the session's recorded one (`--system-prompt-snapshot off`), so the current
+ * persona and feedback language apply to follow-up grading. Any failure is a `ClaudeCliError`.
  */
 export async function runClaude(opts: RunClaudeOptions): Promise<RunClaudeResult> {
-  const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs();
+  const timeoutMs = opts.timeoutMs ?? claudeTimeoutMs();
   const started = Date.now();
   const exit = await exec(resolveBin(opts.bin), buildClaudeArgs(opts), { input: opts.prompt, cwd: opts.cwd, timeoutMs });
   if (exit.aborted === "timeout") throw new ClaudeCliError(`timed out after ${describeDuration(timeoutMs)}`);

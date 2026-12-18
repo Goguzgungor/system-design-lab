@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Graph } from "@/lib/content/schema";
-import { directionForBox, drawingSizes, fitScale, INLINE_MIN_SCALE, inlineDirection, inlineScale } from "./fit";
+import {
+  directionForBox,
+  drawingSizes,
+  FIT_COVERAGE,
+  fitScale,
+  INLINE_MIN_SCALE,
+  inlineDirection,
+  inlineScale,
+} from "./fit";
 
 // A chain of six shapes: wide left to right, narrow top to bottom.
 const chain: Graph = {
@@ -55,43 +63,25 @@ describe("directionForBox", () => {
   // A wide left-to-right drawing that is tall when laid out top to bottom.
   const sizes = { LR: { width: 1600, height: 600 }, TB: { width: 800, height: 1300 } };
 
-  it("keeps the current direction when it fits at least as large", () => {
+  it("keeps the authored direction while the other is only somewhat larger", () => {
+    // LR fits at 0.375, TB at 0.54 (1.4×): the re-layout's long crossing edges cost more than that.
+    expect(directionForBox("LR", sizes, { width: 600, height: 700 })).toBe("LR");
+    // LR fits at 0.8 here.
     expect(directionForBox("LR", sizes, { width: 1400, height: 480 })).toBe("LR");
   });
 
-  it("switches when the other direction shows the drawing clearly larger", () => {
-    // LR fits at 0.375, TB at 0.54.
-    expect(directionForBox("LR", sizes, { width: 600, height: 700 })).toBe("TB");
-    // LR fits at 0.8, TB at 0.37.
+  it("switches when the other direction fits whole, legibly, at twice the size or more", () => {
+    // TB authored, in a wide, short box: TB fits at 0.37, LR at 0.8 (2.2×, and labels at 12.8 px).
     expect(directionForBox("TB", sizes, { width: 1400, height: 480 })).toBe("LR");
   });
 
-  it("keeps the current direction, whichever it is, while the other is only a little larger", () => {
-    // TB fits 8 % larger than LR.
-    expect(directionForBox("LR", sizes, { width: 1000, height: 880 })).toBe("LR");
-    expect(directionForBox("TB", sizes, { width: 1000, height: 880 })).toBe("TB");
-    // LR fits 8 % larger than TB.
-    expect(directionForBox("LR", sizes, { width: 1000, height: 750 })).toBe("LR");
-    expect(directionForBox("TB", sizes, { width: 1000, height: 750 })).toBe("TB");
+  it("keeps the authored direction when the other would not fit legibly either", () => {
+    // TB fits at 0.15, LR at 0.325 (2.2×), but LR fitted whole is below the 11 px floor.
+    expect(FIT_COVERAGE * 0.325).toBeLessThan(INLINE_MIN_SCALE);
+    expect(directionForBox("TB", sizes, { width: 600, height: 195 })).toBe("TB");
   });
 
-  it("does not flip back and forth while a pane is resized around the tie", () => {
-    const boxes = [
-      { width: 600, height: 700 }, // TB clearly larger: switch
-      { width: 1000, height: 880 }, // TB a little larger
-      { width: 1000, height: 750 }, // LR a little larger: stay
-      { width: 1400, height: 480 }, // LR clearly larger: switch back
-    ];
-    const seen: string[] = [];
-    let direction: "LR" | "TB" = "LR";
-    for (const box of boxes) {
-      direction = directionForBox(direction, sizes, box);
-      seen.push(direction);
-    }
-    expect(seen).toEqual(["TB", "TB", "TB", "LR"]);
-  });
-
-  it("keeps the current direction for an empty box", () => {
+  it("keeps the authored direction for an empty box", () => {
     expect(directionForBox("TB", sizes, { width: 0, height: 0 })).toBe("TB");
   });
 });

@@ -17,8 +17,11 @@ import {
 
 /** How often the page asks for the status of a running evaluation. */
 export const POLL_INTERVAL_MS = 2000;
-/** A run still going after this long probably died with a server restart (it times out after 5 minutes). */
-export const TAKING_LONG_AFTER_SECONDS = 5 * 60;
+/**
+ * A run still going after this long is slower than usual (sonnet takes under a minute). A run that died
+ * with the server reads as failed at once, so this is only about slowness.
+ */
+export const TAKING_LONG_AFTER_SECONDS = 3 * 60;
 
 export type EvaluationPhase = "never" | "running" | "error" | "done";
 
@@ -96,15 +99,19 @@ export function mergeFollowUps(server: readonly FollowUp[], gradedHere: readonly
   });
 }
 
+export type CliErrorHint = "login" | "install" | "timeout";
+
 /**
- * What the user can do about a CLI error: log in (the CLI starts, but has no valid login or API key) or
- * install it (not found); null when it is something else (a timeout, a bad answer).
+ * What the user can do about a CLI error: log in (the CLI starts, but has no valid login or API key),
+ * install it (the CLI itself was not found: not any "not found", such as a deleted attempt), or use a
+ * faster model or a longer limit (it timed out); null when it is something else (a bad answer).
  */
-export function cliErrorHint(error: string): "login" | "install" | null {
+export function cliErrorHint(error: string): CliErrorHint | null {
   if (/\blog(?:ged)? ?in\b|api[ _-]?key|\bauth\b|oauth|authenticat|unauthori[sz]ed|credential|\b401\b/i.test(error)) {
     return "login";
   }
-  if (/not found|ENOENT/i.test(error)) return "install";
+  if (/claude CLI not found|\bENOENT\b/i.test(error)) return "install";
+  if (/\btimed out after\b/i.test(error)) return "timeout";
   return null;
 }
 
@@ -147,6 +154,23 @@ export function keyPointCoverage(statuses: readonly KeyPointStatus[]): Record<Ke
 
 /** Model aliases offered in Settings. */
 export const EVALUATOR_MODELS = ["opus", "sonnet", "fable"] as const;
+
+/**
+ * What to expect of a model, for choosing one. The CLI documents `fable` only as an alias of a latest
+ * model, so it is described as an alternative rather than with made-up traits.
+ */
+export function evaluatorModelHint(model: string): string {
+  switch (model) {
+    case "opus":
+      return "The deepest review; a run can take a few minutes.";
+    case "sonnet":
+      return "Fast: a run takes under a minute, with a lighter review.";
+    case "fable":
+      return "An alternative model.";
+    default:
+      return "Set by hand in settings.json.";
+  }
+}
 
 /** The offered models, plus the current one when it is something else (set by hand in settings.json). */
 export function evaluatorModelOptions(current: string): string[] {

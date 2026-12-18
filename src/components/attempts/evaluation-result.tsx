@@ -34,21 +34,39 @@ export function Score({ score, className }: { score: number; className?: string 
   );
 }
 
-/** One evaluation's state in a table cell: score and verdict, running, failed, or none yet. */
+/**
+ * One evaluation's state in a table cell: score and verdict, running, failed, or none yet. A re-run that
+ * is running or failed also names the score it would replace ("Evaluation failed · previous 72").
+ * Pass the summary through `settledSummary` first, so a run that died reads as failed.
+ */
 export function EvaluationResult({ evaluation }: { evaluation?: EvaluationSummary }) {
   if (!evaluation) return <span className="text-muted-foreground">Not evaluated</span>;
+  const previous = evaluation.status !== "done" && evaluation.last && (
+    <span
+      className="whitespace-nowrap text-muted-foreground tabular-nums"
+      title={[`Previous evaluation: ${Math.round(evaluation.last.score)}/100`, evaluation.last.verdict && verdictLabel(evaluation.last.verdict)]
+        .filter(Boolean)
+        .join(", ")}
+    >
+      · previous {Math.round(evaluation.last.score)}
+    </span>
+  );
   if (evaluation.status === "running") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground">
         <LoaderCircleIcon className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
         Evaluating
+        {previous}
       </span>
     );
   }
   if (evaluation.status === "error") {
     return (
-      <span className="text-destructive" title={evaluation.error}>
-        Evaluation failed
+      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <span className="text-destructive" title={evaluation.error}>
+          Evaluation failed
+        </span>
+        {previous}
       </span>
     );
   }

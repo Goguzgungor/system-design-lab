@@ -27,8 +27,9 @@ export function difficultyLabel(difficulty: Difficulty): string {
 
 export type QuestionStatus = QuestionProgress["status"];
 
+/** "in-progress" reads "Attempted": attempts, but none finished with something in it (see computeProgress). */
 export function statusLabel(status: QuestionStatus): string {
-  return sentenceCase(status);
+  return status === "in-progress" ? "Attempted" : sentenceCase(status);
 }
 
 /** Options of the question status filter: a status, or "open" (has an open attempt, solved or not). */
@@ -37,12 +38,11 @@ export function statusFilterLabel(filter: QuestionStatus | "open"): string {
 }
 
 /**
- * "N open" beside a status when the status alone hides open work: a solved question being practised again,
- * or an in-progress question with more than one attempt going. Otherwise null.
+ * "N open" beside a status, which doesn't say whether work is open: a solved question being practised
+ * again, or an attempted one (its attempts may all be finished, if empty). Null when nothing is open.
  */
 export function openAttemptsNote(status: QuestionStatus, openAttempts: number): string | null {
-  const hidden = status === "solved" ? openAttempts > 0 : status === "in-progress" && openAttempts > 1;
-  return hidden ? `${openAttempts} open` : null;
+  return status !== "not-started" && openAttempts > 0 ? `${openAttempts} open` : null;
 }
 
 export function verdictLabel(verdict: Verdict): string {

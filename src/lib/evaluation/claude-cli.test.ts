@@ -65,6 +65,20 @@ describe("runClaude", () => {
     expect(r.sessionId).toBe("abc-123");
   });
 
+  it("sends the current system prompt on a resumed turn instead of the session's recorded one", async () => {
+    // By default the CLI reuses the prompt recorded on the session's first request (--system-prompt-snapshot).
+    const r = await runClaude({ ...base, bin: OK, resumeSessionId: "abc-123", systemPrompt: "Answer in Turkish." });
+    const { args } = r.structured as { args: string[] };
+    expect(args.slice(-6)).toEqual([
+      "--resume",
+      "abc-123",
+      "--system-prompt",
+      "Answer in Turkish.",
+      "--system-prompt-snapshot",
+      "off",
+    ]);
+  });
+
   it("uses CLAUDE_BIN when no bin is given", async () => {
     process.env.CLAUDE_BIN = OK;
     expect((await runClaude(base)).sessionId).toBe("fake-session-1");

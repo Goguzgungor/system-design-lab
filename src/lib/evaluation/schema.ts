@@ -92,24 +92,50 @@ export const followUpGradeJsonSchema = object({
 const nonEmpty = z.string().min(1);
 const scoreSchema = z.literal([1, 2, 3, 4]);
 
+/** Code spans, inline or fenced (an unclosed fence runs to the end): their text is never changed. */
+const CODE_SPANS = /(```[\s\S]*?(?:```|$)|`[^`]*`)/;
+/** A literal `\n` that is not part of `\r\n` (a protocol's line ending) or of an escaped `\\n`. */
+const ESCAPED_NEWLINE = /(?<!\\r|\\)\\n/g;
+/** A literal `\n` that starts a paragraph, list item, heading or quote: escaped Markdown. */
+const ESCAPED_MARKDOWN_BREAK = /(?<!\\r|\\)\\n(?:\\n|[-*+] |\d+[.)] |#{1,6} |> )/;
+
+/**
+ * The model sometimes escapes line breaks twice, so its Markdown arrives as one line with literal
+ * `\n` in it. Only text with no real line break is fixed (a `\n` beside real ones is meant), only
+ * when it reads as escaped Markdown (a paragraph or list break, or two or more `\n`), and never
+ * inside code spans or in a `\r\n`: "lines end in `\n`" or `split("\n")` stay as written.
+ */
+export function unescapeNewlines(text: string): string {
+  if (text.includes("\n") || !text.includes("\\n")) return text;
+  // split() with a capture group: even indexes are prose, odd ones are code spans.
+  const parts = text.split(CODE_SPANS);
+  const prose = parts.filter((_, i) => i % 2 === 0);
+  const count = prose.reduce((n, part) => n + (part.match(ESCAPED_NEWLINE)?.length ?? 0), 0);
+  if (count < 2 && !prose.some((part) => ESCAPED_MARKDOWN_BREAK.test(part))) return text;
+  return parts.map((part, i) => (i % 2 === 0 ? part.replace(ESCAPED_NEWLINE, "\n") : part)).join("");
+}
+
+/** A free-text field written by the model (also when read back from a saved file). */
+const modelText = nonEmpty.transform(unescapeNewlines);
+
 /** The model's fields. Unknown keys (e.g. a `score` the model made up) are stripped by zod. */
 function outputShape(keyPoints: z.ZodType<EvaluationOutput["keyPoints"]>) {
   return {
-    summary: nonEmpty,
+    summary: modelText,
     verdict: z.enum(VERDICTS),
     dimensions: z
-      .array(z.object({ id: z.enum(DIMENSION_IDS), score: scoreSchema, justification: nonEmpty }))
+      .array(z.object({ id: z.enum(DIMENSION_IDS), score: scoreSchema, justification: modelText }))
       .length(7),
     keyPoints,
-    strengths: z.array(nonEmpty).min(1).max(5),
-    gaps: z.array(z.object({ title: nonEmpty, detail: nonEmpty, severity: z.enum(GAP_SEVERITIES) })),
-    validAlternatives: z.array(z.object({ title: nonEmpty, detail: nonEmpty })),
-    followUpQuestions: z.array(nonEmpty).min(3).max(5),
+    strengths: z.array(modelText).min(1).max(5),
+    gaps: z.array(z.object({ title: modelText, detail: modelText, severity: z.enum(GAP_SEVERITIES) })),
+    validAlternatives: z.array(z.object({ title: modelText, detail: modelText })),
+    followUpQuestions: z.array(modelText).min(3).max(5),
   };
 }
 
 const keyPointEntry = (id: z.ZodType<string>) =>
-  z.object({ id, status: z.enum(KEY_POINT_STATUSES), reason: nonEmpty });
+  z.object({ id, status: z.enum(KEY_POINT_STATUSES), reason: modelText });
 
 function everyDimensionOnce(out: { dimensions: { id: string }[] }, ctx: z.RefinementCtx): void {
   const seen = new Set(out.dimensions.map((d) => d.id));
@@ -125,7 +151,7 @@ export function evaluationOutputSchemaFor(keyPointIds: readonly string[]) {
   return z.object(outputShape(keyPoints)).superRefine(everyDimensionOnce);
 }
 
-export const followUpGradeSchema = z.object({ score: scoreSchema, feedback: nonEmpty, idealAnswer: nonEmpty });
+export const followUpGradeSchema = z.object({ score: scoreSchema, feedback: modelText, idealAnswer: modelText });
 
 /** Shape of a saved `evaluation.json`, checked on read so a hand-edited file never reaches the UI. */
 export const storedEvaluationSchema = z
@@ -141,7 +167,7 @@ export const storedEvaluationSchema = z
 
 const followUpSchema = z.object({
   index: z.number().int().min(0),
-  question: nonEmpty,
+  question: modelText,
   answer: z.string().optional(),
   grade: followUpGradeSchema.optional(),
   answeredAt: z.string().optional(),

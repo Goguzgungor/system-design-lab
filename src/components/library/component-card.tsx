@@ -7,6 +7,10 @@ import type { ComponentDoc } from "@/lib/content/parse";
 import { lucideIcon } from "@/lib/icons";
 import { componentCategoryLabel } from "@/lib/labels";
 
+/**
+ * A component's card. The library search reads its text from the page; `data-search-skip` marks the
+ * labels every card repeats (category, section headings), which would otherwise match every card.
+ */
 export function ComponentCard({ doc }: { doc: ComponentDoc }) {
   return (
     <article
@@ -23,7 +27,9 @@ export function ComponentCard({ doc }: { doc: ComponentDoc }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h3 className="text-base font-medium">{doc.name}</h3>
-            <Badge variant="outline">{componentCategoryLabel(doc.category)}</Badge>
+            <Badge variant="outline" data-search-skip>
+              {componentCategoryLabel(doc.category)}
+            </Badge>
           </div>
           {doc.aliases.length > 0 && (
             <p className="mt-0.5 text-xs text-muted-foreground">Also: {doc.aliases.join(", ")}</p>
@@ -39,7 +45,7 @@ export function ComponentCard({ doc }: { doc: ComponentDoc }) {
       <div className="mt-3 divide-y border-t">
         {COMPONENT_SECTIONS.map((heading) => (
           <details key={heading} className="group py-2">
-            <summary className="cursor-pointer list-none text-sm font-medium text-muted-foreground select-none hover:text-foreground group-open:text-foreground [&::-webkit-details-marker]:hidden">
+            <summary data-search-skip className="cursor-pointer list-none text-sm font-medium text-muted-foreground select-none hover:text-foreground group-open:text-foreground [&::-webkit-details-marker]:hidden">
               <span className="mr-1.5 inline-block text-xs transition-transform group-open:rotate-90">&#9656;</span>
               {heading}
             </summary>

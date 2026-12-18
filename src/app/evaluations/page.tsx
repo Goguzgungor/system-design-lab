@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { listAttempts } from "@/lib/attempts/store";
 import { getAllQuestions } from "@/lib/content/load";
+import { runContext } from "@/lib/evaluation/run-context";
 import { listEvaluations } from "@/lib/evaluations/list";
 import { reviewHref } from "@/lib/routes";
 
@@ -34,8 +35,8 @@ export default function EvaluationsPage() {
 async function loadRows() {
   await connection();
   const [questions, attempts] = await Promise.all([getAllQuestions(), listAttempts()]);
-  const now = Date.now();
-  return { now, rows: listEvaluations(questions, attempts, now) };
+  const ctx = runContext();
+  return { now: ctx.now, rows: listEvaluations(questions, attempts, ctx) };
 }
 
 async function Evaluations() {
@@ -68,15 +69,17 @@ async function Evaluations() {
             <TableRow className="text-xs hover:bg-transparent [&>th]:h-9 [&>th]:font-medium [&>th]:text-muted-foreground">
               <TableHead className="pl-4">Question</TableHead>
               <TableHead className="w-28">Date</TableHead>
-              <TableHead className="w-36">Score</TableHead>
+              <TableHead className="w-44 xl:w-52">Score</TableHead>
               <TableHead className="w-32">Verdict</TableHead>
-              <TableHead className="w-40 pr-4">Model</TableHead>
+              <TableHead className="w-28 pr-4 xl:w-40">Model</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((row) => {
               const { evaluation } = row;
               const done = evaluation.status === "done";
+              // A re-run that is running or failed: its verdict and model are the previous run's, muted.
+              const last = done ? undefined : evaluation.last;
               return (
                 <TableRow key={`${row.slug}/${row.attemptId}`} className="relative text-[13px]">
                   <TableCell className="truncate pl-4">
@@ -101,11 +104,25 @@ async function Evaluations() {
                   <TableCell>
                     {done && evaluation.verdict ? (
                       <VerdictBadge verdict={evaluation.verdict} />
+                    ) : last?.verdict ? (
+                      <span title="The previous evaluation's verdict" className="opacity-55">
+                        <VerdictBadge verdict={last.verdict} />
+                      </span>
                     ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
                   </TableCell>
-                  <TableCell className="truncate pr-4 text-muted-foreground">{evaluation.model ?? "—"}</TableCell>
+                  <TableCell className="truncate pr-4 text-muted-foreground">
+                    {done ? (
+                      (evaluation.model ?? "—")
+                    ) : last?.model ? (
+                      <span title="The previous evaluation's model" className="opacity-70">
+                        {last.model}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
                 </TableRow>
               );
             })}
