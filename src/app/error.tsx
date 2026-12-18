@@ -11,7 +11,14 @@ export default function ErrorPage({ error, retry }: { error: unknown; retry: () 
     console.error(error);
   }, [error]);
 
-  const message = error instanceof Error ? error.message : null;
+  // A server error reaches the browser without its message in production (only a generic one and a
+  // digest that the server log shows beside the real error); a client error keeps its message.
+  const digest = error instanceof Error && "digest" in error && typeof error.digest === "string" ? error.digest : null;
+  const message = digest
+    ? `Details are in the server log (reference ${digest}).`
+    : error instanceof Error
+      ? error.message
+      : null;
   return (
     <StatusMessage
       title="Something went wrong"
