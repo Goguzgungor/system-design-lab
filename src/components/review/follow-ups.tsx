@@ -5,6 +5,7 @@ import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CliErrorFix } from "@/components/evaluator-status";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { ModelText } from "./model-text";
 import { useNow } from "@/hooks/use-now";
 import { answerFollowUpRequest } from "@/lib/api/evaluation-client";
 import type { FollowUp, FollowUpGrade, RubricScore } from "@/lib/evaluation/types";
@@ -101,17 +102,21 @@ function FollowUpItem({
   const panelId = useId();
   // Answered before this page loaded: collapsed. Just graded: open, to read the feedback.
   const [expanded, setExpanded] = useState(false);
+  const [answeringAgain, setAnsweringAgain] = useState(false);
   const { grade } = followUp;
 
-  if (!grade) {
+  if (!grade || answeringAgain) {
     return (
       <li className="px-4 py-4">
         <Question number={number}>{followUp.question}</Question>
         <AnswerForm
           target={target}
           index={followUp.index}
+          previous={grade ? followUp.answer : undefined}
+          onCancel={grade ? () => setAnsweringAgain(false) : undefined}
           onGraded={(graded) => {
             setExpanded(true);
+            setAnsweringAgain(false);
             onGraded(graded);
           }}
         />
@@ -139,13 +144,39 @@ function FollowUpItem({
         <GradeBadge grade={grade} />
       </button>
       {expanded && (
-        <div id={panelId} className="flex flex-col gap-3.5 px-4 pb-4 pl-16">
-          <AnswerPart title="Your answer">{followUp.answer}</AnswerPart>
-          <AnswerPart title="Feedback">{grade.feedback}</AnswerPart>
-          <AnswerPart title="Ideal answer">{grade.idealAnswer}</AnswerPart>
+        <div id={panelId}>
+          <GradedAnswer followUp={{ ...followUp, grade }} onAnswerAgain={() => setAnsweringAgain(true)} />
         </div>
       )}
     </li>
+  );
+}
+
+/** An answered question, opened: the answer as typed, the interviewer's feedback and ideal answer. */
+export function GradedAnswer({
+  followUp,
+  onAnswerAgain,
+}: {
+  followUp: FollowUp & { grade: FollowUpGrade };
+  onAnswerAgain: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-3.5 px-4 pb-4 pl-16">
+      <AnswerPart title="Your answer">
+        <p className="text-[13px] leading-5 whitespace-pre-line">{followUp.answer}</p>
+      </AnswerPart>
+      <AnswerPart title="Feedback">
+        <ModelText text={followUp.grade.feedback} />
+      </AnswerPart>
+      <AnswerPart title="Ideal answer">
+        <ModelText text={followUp.grade.idealAnswer} />
+      </AnswerPart>
+      <div>
+        <Button type="button" variant="outline" size="sm" onClick={onAnswerAgain}>
+          Answer again
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -174,23 +205,28 @@ function GradeBadge({ grade }: { grade: FollowUpGrade }) {
 function AnswerPart({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
-      <p className="text-xs font-medium text-muted-foreground">{title}</p>
-      <p className="mt-0.5 text-[13px] leading-5 whitespace-pre-line">{children}</p>
+      <p className="mb-0.5 text-xs font-medium text-muted-foreground">{title}</p>
+      {children}
     </div>
   );
 }
 
 /**
  * The answer box. What is typed is kept in the tab's sessionStorage until graded, so a reload keeps it;
- * a failed grading keeps it too, with the server's reason.
+ * a failed grading keeps it too, with the server's reason. Answering a graded question again starts
+ * from the previous answer and can be cancelled; the new grade replaces the old one.
  */
 function AnswerForm({
   target: { slug, attemptId, sessionId },
   index,
+  previous,
+  onCancel,
   onGraded,
 }: {
   target: Target;
   index: number;
+  previous?: string;
+  onCancel?: () => void;
   onGraded: (graded: FollowUp) => void;
 }) {
   const textareaId = useId();
@@ -198,7 +234,7 @@ function AnswerForm({
   // The stored draft is read after hydration (the server has none); typing takes over from it.
   const stored = useSyncExternalStore(neverChanges, () => readFollowUpDraft(sessionStore(), draftKey), () => "");
   const [typed, setTyped] = useState<string | null>(null);
-  const answer = typed ?? stored;
+  const answer = typed ?? (stored || previous || "");
   const [gradingSince, setGradingSince] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const now = useNow(gradingSince !== null);
@@ -245,8 +281,21 @@ function AnswerForm({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Button type="submit" size="sm" disabled={grading || answer.trim() === ""}>
           {grading && <LoaderCircleIcon className="animate-spin" />}
-          Submit answer
+          {previous === undefined ? "Submit answer" : "Submit new answer"}
         </Button>
+        {onCancel && !grading && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              writeFollowUpDraft(sessionStore(), draftKey, "");
+              onCancel();
+            }}
+          >
+            Cancel
+          </Button>
+        )}
         {grading ? (
           <span role="status" className="text-xs text-muted-foreground tabular-nums">
             Grading your answer…{now !== null && ` ${formatElapsedSeconds(Math.max(0, Math.floor((now - gradingSince) / 1000)))}`}

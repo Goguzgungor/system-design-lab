@@ -28,6 +28,32 @@ describe("EvaluationReport", () => {
     expect(html).toContain("sonnet");
   });
 
+  it("renders the summary and the justifications as Markdown", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          summary: "Good **read path**.\n\n- Add a cache",
+          dimensions: evaluationResult().dimensions.map((d) => ({ ...d, justification: "Uses `Redis`." })),
+        })}
+      />,
+    );
+    expect(html).toMatch(/<strong[^>]*>read path<\/strong>/);
+    expect(html).toMatch(/<li[^>]*>Add a cache<\/li>/);
+    expect(html).toMatch(/<code[^>]*>Redis<\/code>/);
+  });
+
+  it("links a gap to the library components it names", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          gaps: [{ title: "No Rate Limiter", detail: "Put a cache in front of the database.", severity: "major" }],
+        })}
+      />,
+    );
+    expect(html).toMatch(/<a[^>]*href="\/components#rate-limiter"[^>]*>Rate Limiter<\/a>/);
+    expect(html).toMatch(/<a[^>]*href="\/components#cache"[^>]*>Cache<\/a>/);
+  });
+
   it("says when there is nothing to list", () => {
     const html = renderToStaticMarkup(
       <EvaluationReport result={evaluationResult({ strengths: [], gaps: [], validAlternatives: [] })} />,

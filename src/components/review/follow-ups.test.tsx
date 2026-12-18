@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { FollowUp } from "@/lib/evaluation/types";
-import { FollowUps } from "./follow-ups";
+import { FollowUps, GradedAnswer } from "./follow-ups";
 
 const followUps: FollowUp[] = [
   { index: 0, question: "How do you handle a hot key?" },
@@ -40,5 +40,24 @@ describe("FollowUps", () => {
 
   it("renders nothing without follow-up questions", () => {
     expect(render([])).toBe("");
+  });
+});
+
+describe("GradedAnswer", () => {
+  const graded = {
+    ...followUps[1],
+    answer: "Fall through.\n*Not* markdown to me.",
+    grade: { score: 2 as const, feedback: "Missing:\n\n- a **stampede** guard", idealAnswer: "Use `singleflight`." },
+  };
+  const html = renderToStaticMarkup(<GradedAnswer followUp={graded} onAnswerAgain={() => {}} />);
+
+  it("renders the feedback and the ideal answer as Markdown, the candidate's answer as typed", () => {
+    expect(html).toMatch(/<li[^>]*>a <strong[^>]*>stampede<\/strong> guard<\/li>/);
+    expect(html).toMatch(/<code[^>]*>singleflight<\/code>/);
+    expect(html).toContain("*Not* markdown to me.");
+  });
+
+  it("offers to answer the question again", () => {
+    expect(html).toMatch(/<button[^>]*>Answer again<\/button>/);
   });
 });

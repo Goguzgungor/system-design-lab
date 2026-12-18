@@ -118,3 +118,57 @@ describe("followUpGradeSchema", () => {
     expect(followUpGradeSchema.safeParse({ score: 0, feedback: "f", idealAnswer: "i" }).success).toBe(false);
   });
 });
+
+describe("double-escaped newlines in the model's text", () => {
+  // What the model sometimes writes: the two characters backslash and n instead of a line break.
+  const escaped = "Good start.\\n\\n- Add a cache\\n- Shard by user";
+  const fixed = "Good start.\n\n- Add a cache\n- Shard by user";
+
+  it("become line breaks in every free-text field of an evaluation", () => {
+    const out = parseEvaluationOutput(
+      {
+        ...valid(),
+        summary: escaped,
+        dimensions: valid().dimensions.map((d) => ({ ...d, justification: escaped })),
+        keyPoints: valid().keyPoints.map((k) => ({ ...k, reason: escaped })),
+        strengths: [escaped],
+        gaps: [{ title: escaped, detail: escaped, severity: "minor" }],
+        validAlternatives: [{ title: escaped, detail: escaped }],
+        followUpQuestions: [escaped, "Q2?", "Q3?"],
+      },
+      IDS,
+    );
+    expect(out.summary).toBe(fixed);
+    expect(out.dimensions.every((d) => d.justification === fixed)).toBe(true);
+    expect(out.keyPoints.every((k) => k.reason === fixed)).toBe(true);
+    expect([out.strengths[0], out.gaps[0].title, out.gaps[0].detail, out.validAlternatives[0].detail]).toEqual([
+      fixed,
+      fixed,
+      fixed,
+      fixed,
+    ]);
+    expect(out.followUpQuestions[0]).toBe(fixed);
+  });
+
+  it("become line breaks in a follow-up grade, also when read back from a saved file", () => {
+    expect(followUpGradeSchema.parse({ score: 3, feedback: escaped, idealAnswer: escaped })).toMatchObject({
+      feedback: fixed,
+      idealAnswer: fixed,
+    });
+    const stored = storedFollowUpsSchema.parse({
+      sessionId: "s",
+      followUps: [{ index: 0, question: "Q?", answer: "a\\nb", grade: { score: 3, feedback: escaped, idealAnswer: "i" } }],
+    });
+    expect(stored.followUps[0].grade?.feedback).toBe(fixed);
+    // The candidate's own answer is theirs: left as typed.
+    expect(stored.followUps[0].answer).toBe("a\\nb");
+  });
+
+  it("are left alone in text that already has real line breaks or none to fix", () => {
+    const mixed = "Use `split('\\n')` here.\nThen batch.";
+    expect(followUpGradeSchema.parse({ score: 3, feedback: mixed, idealAnswer: "One line." })).toMatchObject({
+      feedback: mixed,
+      idealAnswer: "One line.",
+    });
+  });
+});

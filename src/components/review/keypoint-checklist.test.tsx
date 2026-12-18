@@ -44,4 +44,23 @@ describe("KeypointChecklist", () => {
     expect(html).not.toContain("data-status");
     expect(html).not.toContain("Interviewer");
   });
+
+  it("links the components found in the diagram to the library", () => {
+    const html = renderToStaticMarkup(
+      <KeypointChecklist
+        slug="url-shortener"
+        attemptId="20261218-100657-dlmu"
+        keyPoints={keyPoints}
+        selfCheck={{}}
+        hints={{ "kp-a": ["cache"] }}
+      />,
+    );
+    expect(html).toMatch(/Your diagram has:[\s\S]*<a[^>]*href="\/components#cache"[^>]*>[\s\S]*Cache<\/a>/);
+  });
+
+  it("keeps each half of the progress summary on one line", () => {
+    const html = render();
+    expect(html).toMatch(/<span class="[^"]*whitespace-nowrap[^"]*">0 of 1 essential covered<\/span>/);
+    expect(html).toMatch(/<span class="[^"]*whitespace-nowrap[^"]*">0 of 3 in all<\/span>/);
+  });
 });

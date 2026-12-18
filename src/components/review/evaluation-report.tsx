@@ -1,12 +1,16 @@
 import { CheckIcon } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { VerdictBadge } from "@/components/attempts/evaluation-result";
 import type { Verdict } from "@/lib/attempts/types";
+import { COMPONENT_NAME_BY_ID } from "@/lib/content/constants";
 import type { EvaluationResult, GapSeverity, RubricScore } from "@/lib/evaluation/types";
 import { dimensionRows, sortGapsBySeverity } from "@/lib/evaluation/view";
 import { formatDateTime } from "@/lib/format";
 import { gapSeverityLabel, rubricScoreLabel } from "@/lib/labels";
+import { componentHref, componentsMentioned } from "@/lib/review/component-links";
 import { cn } from "@/lib/utils";
+import { ModelText } from "./model-text";
 
 const RING_TONE: Record<Verdict, string> = {
   "strong-hire": "stroke-emerald-500",
@@ -61,6 +65,28 @@ function ReportHeading({ children }: { children: ReactNode }) {
   return <h3 className="text-[13px] font-medium">{children}</h3>;
 }
 
+/** Library components a gap names, to read up on. */
+function ComponentLinks({ text }: { text: string }) {
+  const ids = componentsMentioned(text);
+  if (ids.length === 0) return null;
+  return (
+    <p className="mt-1 text-xs text-muted-foreground">
+      In the library:{" "}
+      {ids.map((id, i) => (
+        <span key={id}>
+          {i > 0 && ", "}
+          <Link
+            href={componentHref(id)}
+            className="font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
+          >
+            {COMPONENT_NAME_BY_ID[id]}
+          </Link>
+        </span>
+      ))}
+    </p>
+  );
+}
+
 /** One evaluation result: score, verdict and summary, the rubric dimensions, strengths, gaps, alternatives. */
 export function EvaluationReport({ result }: { result: EvaluationResult }) {
   const gaps = sortGapsBySeverity(result.gaps);
@@ -75,7 +101,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
               {result.model} · {formatDateTime(result.createdAt)} · took {Math.round(result.durationMs / 1000)} s
             </span>
           </div>
-          <p className="mt-2 max-w-prose text-sm leading-6 whitespace-pre-line text-pretty">{result.summary}</p>
+          <ModelText text={result.summary} className="mt-2 max-w-prose text-sm leading-6 text-pretty" />
         </div>
       </div>
 
@@ -107,7 +133,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                     />
                   ))}
                 </div>
-                <p className="mt-2 text-[13px] leading-5 whitespace-pre-line text-muted-foreground">{d.justification}</p>
+                <ModelText text={d.justification} className="mt-2 text-muted-foreground" />
               </li>
             ))}
           </ul>
@@ -148,6 +174,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                       </span>
                     </div>
                     <p className="mt-0.5 text-muted-foreground">{g.detail}</p>
+                    <ComponentLinks text={`${g.title} ${g.detail}`} />
                   </li>
                 ))}
               </ul>
