@@ -11,6 +11,8 @@ const INDENTED = /^[ \t]/;
  * - Markdown would fold a plain line typed straight after a list into its last item (a lazy
  *   continuation), so a blank line goes before it and the list ends there. Indented lines stay in the
  *   item above them (more on it, or a nested list).
+ * - A list item typed straight after a plain line gets a blank line before it too: Markdown would keep a
+ *   numbered item not starting at 1 in the paragraph above it ("2. Read path" after a plain line).
  * Fenced code blocks are left as they are.
  */
 export function preserveLineBreaks(markdown: string): string {
@@ -36,17 +38,23 @@ export function preserveLineBreaks(markdown: string): string {
       out.push(line);
       return;
     }
-    if (LIST_ITEM.test(line)) inList = true;
-    else if (inList && !INDENTED.test(line)) {
+    if (LIST_ITEM.test(line)) {
+      if (!inList && lines[i - 1]?.trim()) out.push("");
+      inList = true;
+    } else if (inList && !INDENTED.test(line)) {
       inList = false;
       if (lines[i - 1]?.trim()) out.push("");
     }
-    out.push(next?.trim() && !endsList(next, inList) ? `${line.trimEnd()}  ` : line);
+    out.push(next?.trim() && !startsBlock(next, inList) ? `${line.trimEnd()}  ` : line);
   });
   return out.join("\n");
 }
 
-/** Whether `next`, typed after a line of a list (`inList`), is a plain line that ends the list. */
-function endsList(next: string, inList: boolean): boolean {
-  return inList && !LIST_ITEM.test(next) && !INDENTED.test(next) && !FENCE.test(next);
+/**
+ * Whether `next` gets a blank line before it (so the line above needs no hard break): a list item after a
+ * plain line (not in a list) starts a list, and a plain line after a line of a list (`inList`) ends it.
+ */
+function startsBlock(next: string, inList: boolean): boolean {
+  if (LIST_ITEM.test(next)) return !inList;
+  return inList && !INDENTED.test(next) && !FENCE.test(next);
 }

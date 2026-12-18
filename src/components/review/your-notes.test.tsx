@@ -26,6 +26,12 @@ describe("YourNotes", () => {
     expect(html).toMatch(/<p[^>]*>Out of scope: video calls<\/p>/);
   });
 
+  it("keeps a numbered item typed after a plain line a list item", () => {
+    const flows = render({ deepDives: "1. Write path\nclient -> LB\n2. Read path" });
+    expect(flows).toMatch(/<ol[^>]*>\s*<li[^>]*>Write path<\/li>\s*<\/ol>\s*<p[^>]*>client -&gt; LB<\/p>/);
+    expect(flows).toMatch(/<ol start="2"[^>]*>\s*<li[^>]*>Read path<\/li>\s*<\/ol>/);
+  });
+
   it("keeps each typed line on a line of its own", () => {
     expect(html).toMatch(/<p[^>]*>Functional<\/p>/);
     expect(render({ api: "POST /messages\nGET /messages?after=seq" })).toMatch(
