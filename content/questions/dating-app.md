@@ -422,14 +422,14 @@ than a few cells, so a traveler does not keep swiping on their home city.
     deck build does not issue one lookup per candidate, and explains the false-positive
     trade-off.
   weight: 2
-  signals: [cache]
+  signals: [cache, kv-store]
 - id: precomputed-decks
   title: Decks are prepared ahead of swiping
   description: >
     Builds a ranked batch of candidates ahead of time, refills it in the background,
     and hydrates cards in bulk so swiping never waits on retrieval and ranking.
   weight: 2
-  signals: [cache, worker]
+  signals: [cache, worker, kv-store]
 - id: two-sided-ranking
   title: Ranking optimizes mutual interest and fair exposure
   description: >

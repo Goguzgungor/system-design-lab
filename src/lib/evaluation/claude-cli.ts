@@ -10,7 +10,8 @@ export class ClaudeCliError extends Error {
   }
 }
 
-export const DEFAULT_TIMEOUT_MS = 300_000;
+/** 10 minutes: an opus evaluation (the default model) takes about 4-5 minutes. */
+export const DEFAULT_TIMEOUT_MS = 600_000;
 const VERSION_TIMEOUT_MS = 15_000;
 const SNIPPET_CHARS = 300;
 /** stdout and stderr together; a real result is a few tens of KB. */
@@ -26,7 +27,7 @@ export interface RunClaudeOptions {
   jsonSchema: object;
   model: string;
   resumeSessionId?: string;
-  /** Defaults to `CLAUDE_TIMEOUT_MS` from the environment, else 5 minutes. */
+  /** Defaults to `CLAUDE_TIMEOUT_MS` from the environment, else 10 minutes. */
   timeoutMs?: number;
   cwd: string;
   bin?: string;
@@ -42,7 +43,7 @@ export interface RunClaudeResult {
 export const resolveBin = (bin?: string) => bin ?? process.env.CLAUDE_BIN ?? "claude";
 const snippet = (s: string) => s.trim().slice(0, SNIPPET_CHARS);
 
-/** How long one CLI run may take: `CLAUDE_TIMEOUT_MS` from the environment, else 5 minutes. */
+/** How long one CLI run may take: `CLAUDE_TIMEOUT_MS` from the environment, else 10 minutes. */
 export function claudeTimeoutMs(): number {
   const fromEnv = Number(process.env.CLAUDE_TIMEOUT_MS);
   return Number.isInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_TIMEOUT_MS;

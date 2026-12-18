@@ -484,7 +484,7 @@ surge and notifications fall behind.
     ring or radius expansion, partitioned by geography; not a relational table scanned
     or rewritten on every ping.
   weight: 3
-  signals: [geo-index]
+  signals: [geo-index, kv-store]
 - id: eta-based-matching
   title: Matching on road ETA with an explicit dispatch policy
   description: >

@@ -70,10 +70,11 @@ describe("attempts", () => {
     await expect(deleteAttempt("url-shortener", "../..")).rejects.toThrow();
   });
 
-  it("duplicates notes and scene but resets state", async () => {
+  it("duplicates notes, scene and the revealed clarifying questions but resets state", async () => {
     const src = await createAttempt("url-shortener");
     await updateAttempt("url-shortener", src.id, {
       notes: { ...src.notes, api: "POST /urls" },
+      revealedClarifications: [0, 3],
       elapsedSeconds: 99,
       selfCheck: { k: true },
     });
@@ -88,6 +89,8 @@ describe("attempts", () => {
     const copy = await createAttempt("url-shortener", { fromAttemptId: src.id });
     expect(copy.id).not.toBe(src.id);
     expect(copy.notes.api).toBe("POST /urls");
+    // The grader counts the questions asked: an iteration keeps them rather than starting at 0 asked.
+    expect(copy.revealedClarifications).toEqual([0, 3]);
     expect(copy.status).toBe("in-progress");
     expect(copy.elapsedSeconds).toBe(0);
     expect(copy.selfCheck).toEqual({});

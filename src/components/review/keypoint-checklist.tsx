@@ -9,12 +9,14 @@ import { patchAttemptRequest } from "@/lib/api/attempts-client";
 import { CATEGORY_STYLE } from "@/lib/canvas/styles";
 import { COMPONENT_CATEGORY_BY_ID, COMPONENT_NAME_BY_ID, type ComponentId } from "@/lib/content/constants";
 import type { KeyPoint } from "@/lib/content/schema";
+import { shownEvidence } from "@/lib/evaluation/evidence";
 import type { EvaluationResult, KeyPointStatus } from "@/lib/evaluation/types";
 import { keyPointCoverage } from "@/lib/evaluation/view";
 import { keyPointStatusLabel, keyPointWeightLabel } from "@/lib/labels";
 import { componentHref } from "@/lib/review/component-links";
 import { createLatestSync, selfCheckProgress } from "@/lib/review/self-check";
 import { cn } from "@/lib/utils";
+import { EvidenceQuote } from "./evidence-quote";
 
 const STATUS_TONE: Record<KeyPointStatus, string> = {
   covered: "bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
@@ -22,10 +24,18 @@ const STATUS_TONE: Record<KeyPointStatus, string> = {
   missing: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
 };
 
-/** The interviewer's assessment of one key point, beside the owner's own tick. */
-function Assessment({ status, reason }: { status: KeyPointStatus; reason: string }) {
+/** The interviewer's assessment of one key point, with the candidate's words it rests on, beside the owner's own tick. */
+function Assessment({
+  status,
+  reason,
+  evidence,
+}: {
+  status: KeyPointStatus;
+  reason: string;
+  evidence: { evidence?: string; verbatim?: boolean };
+}) {
   return (
-    <p className="mt-2 flex items-start gap-2 text-[13px] leading-5">
+    <div className="mt-2 flex items-start gap-2 text-[13px] leading-5">
       <span
         data-status={status}
         title="The interviewer's assessment"
@@ -36,8 +46,12 @@ function Assessment({ status, reason }: { status: KeyPointStatus; reason: string
       >
         {keyPointStatusLabel(status)}
       </span>
-      <span className="text-muted-foreground">{reason}</span>
-    </p>
+      <div className="min-w-0">
+        <p className="text-muted-foreground">{reason}</p>
+        {/* "Not found" only beside a missing status; beside covered or partial it would contradict it. */}
+        <EvidenceQuote shown={shownEvidence(evidence, status === "missing")} className="mt-1" />
+      </div>
+    </div>
   );
 }
 
@@ -196,6 +210,7 @@ export function KeypointChecklist({
                     <Assessment
                       status={assessment?.status ?? "missing"}
                       reason={assessment?.reason ?? "Not assessed by the interviewer."}
+                      evidence={assessment ?? {}}
                     />
                   )}
                 </div>

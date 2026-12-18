@@ -137,7 +137,7 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
             slug={slug}
             fromAttemptId={attempt.id}
             variant="outline"
-            title="Start a new attempt from a copy of this diagram and these notes"
+            title="Start a new attempt from a copy of this diagram, these notes and the clarifying questions you revealed"
           >
             Edit as new attempt
           </StartAttemptButton>

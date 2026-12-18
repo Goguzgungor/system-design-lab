@@ -1,12 +1,18 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import { evaluationResult } from "@/lib/evaluation/__fixtures__/evaluation-result";
 import { DIMENSIONS, type EvaluationState } from "@/lib/evaluation/types";
 import { EvaluationPanel } from "./evaluation-panel";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }) }));
+// A static render has no clock (useNow ticks in an effect); a test sets one to see the running time.
+const clock = vi.hoisted(() => ({ now: null as number | null }));
+vi.mock("@/hooks/use-now", () => ({ useNow: (active: boolean) => (active ? clock.now : null) }));
+afterEach(() => {
+  clock.now = null;
+});
 
 const startedAt = "2026-12-18T10:00:00.000Z";
 const running: EvaluationSummary = { status: "running", startedAt };
@@ -14,7 +20,7 @@ const failed: EvaluationSummary = {
   status: "error",
   startedAt,
   finishedAt: "2026-12-18T10:01:00.000Z",
-  error: "claude timed out after 5 minutes",
+  error: "claude timed out after 10 minutes",
 };
 const done: EvaluationSummary = {
   status: "done",
@@ -27,14 +33,18 @@ const done: EvaluationSummary = {
 
 const FOLLOW_UPS = <p>FOLLOW-UPS SLOT</p>;
 
-function render(state: EvaluationState, children: ReactNode = FOLLOW_UPS, { empty = false } = {}): string {
+function render(
+  state: EvaluationState,
+  children: ReactNode = FOLLOW_UPS,
+  { empty = false, model = "opus" } = {},
+): string {
   return renderToStaticMarkup(
     <EvaluationPanel
       slug="url-shortener"
       attemptId="20261218-100657-dlmu"
       state={state}
-      settings={{ evaluatorModel: "opus", feedbackLanguage: "en" }}
-      timeoutMs={300_000}
+      settings={{ evaluatorModel: model, feedbackLanguage: "en" }}
+      timeoutMs={600_000}
       empty={empty}
     >
       {children}
@@ -74,7 +84,7 @@ describe("EvaluationPanel", () => {
 
   it("shows the error with a retry; an earlier result only as the previous evaluation, collapsed", () => {
     const html = render({ summary: failed, result: previous });
-    expect(html).toContain("claude timed out after 5 minutes");
+    expect(html).toContain("claude timed out after 10 minutes");
     expect(html).toMatch(button("Try again"));
     expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>[\s\S]*Previous evaluation/);
     expect(html).not.toContain("FOLLOW-UPS SLOT");
@@ -109,6 +119,17 @@ describe("EvaluationPanel", () => {
     expect(render({ summary: null })).toMatch(timing);
     expect(render({ summary: running })).toMatch(timing);
     expect(render({ summary: running })).not.toMatch(/one to three minutes|a minute or three/);
+  });
+
+  it("calls a run slow after three minutes with sonnet, after six with opus, by the run's model when known", () => {
+    const slow = /Taking longer than usual/;
+    clock.now = Date.parse(startedAt) + 4 * 60_000;
+    expect(text(render({ summary: running }, FOLLOW_UPS, { model: "sonnet" }))).toMatch(slow);
+    expect(text(render({ summary: running }))).not.toMatch(slow);
+    // The run's own model wins over the settings (changed since it started).
+    expect(text(render({ summary: { ...running, model: "sonnet" } }))).toMatch(slow);
+    clock.now = Date.parse(startedAt) + 6 * 60_000;
+    expect(text(render({ summary: running }))).toMatch(/Taking longer than usual\. A run is stopped after 10 min/);
   });
 
   it("tells how to log in when a run failed for want of a login", () => {

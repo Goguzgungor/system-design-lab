@@ -17,6 +17,8 @@ import type { Question } from "@/lib/content/parse";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
 import { getSettings } from "@/lib/settings";
 import { ClaudeCliError, runClaude } from "./claude-cli";
+import { backShortcomings } from "./backing";
+import { candidateText, markVerbatim } from "./evidence";
 import { buildEvaluationPrompt, buildFollowUpPrompt, buildSystemPrompt } from "./prompt";
 import { renderEvaluationMarkdown } from "./render";
 import {
@@ -176,9 +178,10 @@ async function runEvaluation(
     const settings = await getSettings();
     model = settings.evaluatorModel;
     const keyPointIds = question.keyPoints.map((k) => k.id);
+    const graphText = isEmptyGraph(graph) ? "" : graphToText(graph);
     const prompt = buildEvaluationPrompt({
       question,
-      graphText: isEmptyGraph(graph) ? "" : graphToText(graph),
+      graphText,
       canvasElements: liveElementCount(elements),
       notes: attempt.notes,
       elapsedSeconds: attempt.elapsedSeconds,
@@ -191,7 +194,15 @@ async function runEvaluation(
       model: settings.evaluatorModel,
       cwd: await evaluatorCwd(),
     });
-    const output = validated(() => parseEvaluationOutput(run.structured, keyPointIds));
+    // Quotes are checked against what the model was shown, so only the candidate's words read as theirs;
+    // a shortcoming no key point or gap backs is beyond the bar, so it is dropped (and recorded).
+    const output = backShortcomings(
+      markVerbatim(
+        validated(() => parseEvaluationOutput(run.structured, keyPointIds)),
+        candidateText(graphText, attempt.notes),
+      ),
+      question.keyPoints,
+    );
     const result: EvaluationResult = {
       ...output,
       score: computeScore(output.dimensions, question.keyPoints, output.keyPoints),

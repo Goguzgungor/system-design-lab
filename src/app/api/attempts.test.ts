@@ -114,13 +114,14 @@ describe("attempt API", () => {
     expect((await one.PATCH(req("PATCH", { selfCheck: { k: true } }), ctx(SLUG, a.id))).status).toBe(200);
   });
 
-  it("create from an earlier attempt copies notes and scene", async () => {
+  it("create from an earlier attempt copies notes, scene and revealed clarifying questions", async () => {
     const a = await create();
-    await one.PATCH(req("PATCH", { notes: { api: "copied" } }), ctx(SLUG, a.id));
+    await one.PATCH(req("PATCH", { notes: { api: "copied" }, revealedClarifications: [1] }), ctx(SLUG, a.id));
     await scene.PUT(req("PUT", sc), ctx(SLUG, a.id));
     const res = await list.POST(req("POST", { fromAttemptId: a.id }), ctx(SLUG));
     const b: Attempt = await res.json();
     expect(b.notes.api).toBe("copied");
+    expect(b.revealedClarifications).toEqual([1]);
     expect(await (await scene.GET(req("GET"), ctx(SLUG, b.id))).json()).toEqual(sc);
     expect((await list.POST(req("POST", { fromAttemptId: "20260101-000000-abcd" }), ctx(SLUG))).status).toBe(404);
   });

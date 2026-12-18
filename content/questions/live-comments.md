@@ -336,7 +336,7 @@ Because deletes travel the same ordered path as comments, a delete can never ove
     A recent-comments buffer serves joining viewers; reconnecting clients send the last
     seen id; subscribe-then-snapshot plus deduplication by id avoids gaps and duplicates.
   weight: 2
-  signals: [cache]
+  signals: [cache, kv-store]
 - id: connection-resilience
   title: Reconnect storms, deploys and slow consumers
   description: >
@@ -364,7 +364,7 @@ Because deletes travel the same ordered path as comments, a delete can never ove
     Comments are stored by stream with time bucketing, plus extra sharding for very busy
     streams, so no partition grows without bound or becomes a write hotspot.
   weight: 1
-  signals: [wide-column-db]
+  signals: [wide-column-db, sharded-db]
 ```
 
 ## Trade-offs and Alternatives

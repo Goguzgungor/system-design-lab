@@ -326,7 +326,7 @@ Idempotency covers each hop. A retried reserve call fails the script's buyer che
     update or a single serialized consumer), never read-then-write, and a durable store
     enforces the hard cap so a cache failover cannot cause overselling.
   weight: 3
-  signals: [cache, sql-db]
+  signals: [cache, sql-db, kv-store]
 - id: early-load-shedding
   title: Shed the spike before it reaches the inventory
   description: >

@@ -10,6 +10,8 @@ import { formatDateTime } from "@/lib/format";
 import { gapSeverityLabel, rubricScoreLabel } from "@/lib/labels";
 import { componentHref, componentsMentioned } from "@/lib/review/component-links";
 import { cn } from "@/lib/utils";
+import { shownEvidence } from "@/lib/evaluation/evidence";
+import { EvidenceQuote } from "./evidence-quote";
 import { ModelText } from "./model-text";
 
 const RING_TONE: Record<Verdict, string> = {
@@ -87,7 +89,11 @@ function ComponentLinks({ text }: { text: string }) {
   );
 }
 
-/** One evaluation result: score, verdict and summary, the rubric dimensions, strengths, gaps, alternatives. */
+/**
+ * One evaluation result: score, verdict and summary, the rubric dimensions (with what held each back and
+ * the key point or gap that backs it), strengths, gaps (with the candidate's words they rest on), depth
+ * beyond the bar and alternatives.
+ */
 export function EvaluationReport({ result }: { result: EvaluationResult }) {
   const gaps = sortGapsBySeverity(result.gaps);
   return (
@@ -134,6 +140,22 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                   ))}
                 </div>
                 <ModelText text={d.justification} className="mt-2 text-muted-foreground" />
+                {/* Only shortcomings a key point or a gap backs are saved; older evaluations have none. */}
+                {d.shortcomings.length > 0 && (
+                  <div className="mt-1.5 text-xs leading-5">
+                    <p className="font-medium text-foreground/80">Held back by</p>
+                    <ul className="mt-0.5 flex flex-col gap-0.5">
+                      {d.shortcomings.map((s, i) => (
+                        <li key={i} className="flex gap-1.5 text-muted-foreground">
+                          <span aria-hidden>·</span>
+                          <span>
+                            {s.what} <span className="text-muted-foreground/80">({s.basisLabel ?? s.basis})</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -174,6 +196,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                       </span>
                     </div>
                     <p className="mt-0.5 text-muted-foreground">{g.detail}</p>
+                    <EvidenceQuote shown={shownEvidence(g, true)} className="mt-1.5" />
                     <ComponentLinks text={`${g.title} ${g.detail}`} />
                   </li>
                 ))}
@@ -182,6 +205,27 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
               <p className="text-[13px] text-muted-foreground">None noted.</p>
             )}
           </div>
+
+          {/* Evaluations saved before this list existed have none; an empty list needs no heading. */}
+          {result.beyondTheBar?.length ? (
+            <div className="flex flex-col gap-2.5">
+              <div>
+                <ReportHeading>Beyond the bar</ReportHeading>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Depth from the reference that this interview doesn&rsquo;t expect at this level. Worth learning;
+                  not counted against your score.
+                </p>
+              </div>
+              <ul className="flex flex-col gap-3">
+                {result.beyondTheBar.map((b, i) => (
+                  <li key={i} className="text-[13px] leading-5">
+                    <span className="font-medium">{b.title}</span>
+                    <p className="mt-0.5 text-muted-foreground">{b.detail}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           <div className="flex flex-col gap-2.5">
             <ReportHeading>Valid alternatives</ReportHeading>

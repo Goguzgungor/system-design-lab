@@ -103,7 +103,7 @@ Set them in the shell that starts the server; there is no `.env` loading of its 
 | `DATA_DIR` | `./data` | Where attempts, evaluations and `settings.json` live |
 | `CONTENT_DIR` | `./content` | Where the question and component Markdown lives |
 | `CLAUDE_BIN` | `claude` | Path or name of the Claude Code CLI |
-| `CLAUDE_TIMEOUT_MS` | `300000` | Per-call timeout of the CLI (5 minutes); positive integer |
+| `CLAUDE_TIMEOUT_MS` | `600000` | Per-call timeout of the CLI (10 minutes; an opus evaluation takes about 4-5); positive integer |
 
 The tests use fake CLIs, so they never call the real one.
 
@@ -206,7 +206,7 @@ docs describe; read `node_modules/next/dist/docs/` before changing Next code
   sure `claude` is on the PATH of the shell that started the server, or set
   `CLAUDE_BIN` to its full path. If it is installed but fails with a login message,
   run `claude` once in a terminal and log in. `claude --version` should work.
-- **Evaluation times out.** The default limit is 5 minutes; raise `CLAUDE_TIMEOUT_MS`
+- **Evaluation times out.** The default limit is 10 minutes; raise `CLAUDE_TIMEOUT_MS`
   and restart the server.
 - **An evaluation stays "running" after the server restarted.** It should not: a run
   started by a previous server process shows as failed at once, and a run older than

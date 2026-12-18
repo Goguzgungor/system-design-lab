@@ -452,7 +452,7 @@ generators. No single rule catches them all, so the defenses are layered:
     scalable store; fetching, parsing and indexing communicate through durable logs
     or queues, so each stage scales and fails independently.
   weight: 2
-  signals: [object-storage, event-stream, wide-column-db]
+  signals: [object-storage, event-stream, wide-column-db, message-queue]
 - id: crash-recovery
   title: Recovery from node failures without losing the frontier
   description: >

@@ -167,9 +167,18 @@ describe("elapsedSeconds", () => {
     expect(elapsedSeconds("not a date", start)).toBe(0);
   });
 
-  it("calls a run long after three minutes, before the CLI's default 5-minute timeout", () => {
-    expect(isTakingLong(179)).toBe(false);
-    expect(isTakingLong(180)).toBe(true);
+  it("calls a sonnet or haiku run long after three minutes (they take under one)", () => {
+    for (const model of ["sonnet", "haiku", " Sonnet ", "sonnet[1m]"]) {
+      expect(isTakingLong(179, model)).toBe(false);
+      expect(isTakingLong(180, model)).toBe(true);
+    }
+  });
+
+  it("gives opus (about 4-5 minutes), fable, full model names and unknown models six, within the 10-minute timeout", () => {
+    for (const model of ["opus", "opus[1m]", "fable", "claude-sonnet-4-6", "claude-haiku-4-5", "my-model", undefined]) {
+      expect(isTakingLong(359, model)).toBe(false);
+      expect(isTakingLong(360, model)).toBe(true);
+    }
   });
 });
 
@@ -178,7 +187,22 @@ describe("dimensionRows", () => {
     const r = result();
     const rows = dimensionRows({ dimensions: [...r.dimensions].reverse() });
     expect(rows.map((d) => d.label)).toEqual(DIMENSIONS.map((d) => d.label));
-    expect(rows[0]).toEqual({ id: "requirements", label: "Requirements & scope", score: 1, justification: "Why requirements." });
+    // Saved before shortcomings were asked for: none to list.
+    expect(rows[0]).toEqual({
+      id: "requirements",
+      label: "Requirements & scope",
+      score: 1,
+      justification: "Why requirements.",
+      shortcomings: [],
+    });
+  });
+
+  it("carries each dimension's backed shortcomings", () => {
+    const s = { what: "No fencing", basis: "kp-a", basisLabel: "Key point: A" };
+    const rows = dimensionRows({
+      dimensions: result().dimensions.map((d) => ({ ...d, shortcomings: d.id === "reliability" ? [s] : [] })),
+    });
+    expect(rows.find((d) => d.id === "reliability")?.shortcomings).toEqual([s]);
   });
 });
 

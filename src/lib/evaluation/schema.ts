@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   DIMENSIONS,
   GAP_SEVERITIES,
+  GENERAL_GAP,
   KEY_POINT_STATUSES,
   VERDICTS,
   type EvaluationOutput,
@@ -16,38 +17,39 @@ function object<P extends Record<string, object>>(properties: P) {
   return { type: "object", additionalProperties: false, required: Object.keys(properties), properties } as const;
 }
 
+/** Written before the judgement it supports; empty is how the model says it found nothing. */
+const evidence = (about: string) =>
+  ({
+    type: "string",
+    description:
+      `The candidate's own words or diagram element ${about}, quoted verbatim and short (a phrase or a line). ` +
+      "An empty string only after searching every notes section and the whole diagram and finding nothing.",
+  }) as const;
+
 /**
  * JSON Schema passed to `claude --json-schema` for an evaluation of one question (fields computed in
  * code are left out). Key point ids are limited to the question's, one entry per key point.
+ *
+ * The properties are in the order the judgement should be made: evidence and key points first, then
+ * what is missing and what is beyond the bar, then the scores, the verdict and the summary last. Models
+ * tend to write fields in schema order, and the instructions list them in the same order, but nothing
+ * enforces it.
  */
 export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
   return object({
-    summary: text("2-4 sentences: the overall assessment, as you would tell the hiring committee."),
-    verdict: {
-      type: "string",
-      enum: VERDICTS,
-      description: "Hiring signal for a candidate at the level this question's difficulty targets.",
-    },
-    dimensions: {
-      type: "array",
-      minItems: 7,
-      maxItems: 7,
-      description: "Exactly one entry per rubric dimension, each id once.",
-      items: object({
-        id: { type: "string", enum: DIMENSION_IDS },
-        score: rubricScore("1 = missing, 2 = weak, 3 = solid, 4 = excellent."),
-        justification: text("One paragraph citing the candidate's specific components, connections or notes."),
-      }),
-    },
     keyPoints: {
       type: "array",
       minItems: keyPointIds.length,
       maxItems: keyPointIds.length,
-      description: "Exactly one entry per key point of the reference, each id once.",
+      description:
+        "Exactly one entry per key point of the reference, each id once. What a key point's description asks for is at the bar.",
       items: object({
         id: { type: "string", enum: keyPointIds, description: "A key point id from the reference solution." },
+        evidence: evidence("that bear on this key point"),
         status: { type: "string", enum: KEY_POINT_STATUSES },
-        reason: text("The evidence in the candidate's design or notes, or what is missing."),
+        reason: text(
+          "Why this status: starts from what the evidence gives and names only what is still open, consistent with the evidence.",
+        ),
       }),
     },
     strengths: {
@@ -58,11 +60,29 @@ export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
     },
     gaps: {
       type: "array",
-      description: "Ordered by importance, most important first.",
+      description:
+        "What this interview expects at this level that is missing or wrong, most important first. Anything a key point's description asks for is expected: when missing it belongs here, never in beyondTheBar. Something no key point and no rubric dimension's description asks for is not a gap.",
       items: object({
+        keyPoint: {
+          type: "string",
+          enum: [...keyPointIds, GENERAL_GAP],
+          description: `The id of the key point whose description asks for what is missing, or "${GENERAL_GAP}" for interview craft that a rubric dimension's description asks for.`,
+        },
         title: text("Short name of the gap."),
-        detail: text("What is missing or wrong and why it matters at scale."),
+        evidence: evidence("that this gap is about"),
+        detail: text(
+          "Starts from what the evidence gives and names only what it leaves open (never calls the quoted thing missing or unspecified), and why that matters at scale.",
+        ),
         severity: { type: "string", enum: GAP_SEVERITIES },
+      }),
+    },
+    beyondTheBar: {
+      type: "array",
+      description:
+        "Depth from the reference that no key point's description and no rubric dimension's description asks for, that a strong candidate would not be expected to give in this interview's time at this level, and that this candidate did not give. Worth learning: never cited as a shortcoming in a justification, a key point reason or the summary, and never lowers a score or the verdict. Empty when there is none.",
+      items: object({
+        title: text("The reference detail."),
+        detail: text("What it adds, and why it is beyond what this interview expects."),
       }),
     },
     validAlternatives: {
@@ -73,12 +93,46 @@ export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
         detail: text("Why it is valid here and what it trades off against the reference approach."),
       }),
     },
+    dimensions: {
+      type: "array",
+      minItems: 7,
+      maxItems: 7,
+      description: "Exactly one entry per rubric dimension, each id once.",
+      items: object({
+        id: { type: "string", enum: DIMENSION_IDS },
+        shortcomings: {
+          type: "array",
+          description:
+            "What holds this dimension's score down, each backed by a key point or a gap. Empty when nothing does.",
+          items: object({
+            what: text("What is lacking, in the candidate's terms."),
+            basis: {
+              type: "string",
+              minLength: 1,
+              description:
+                `Exactly a key point id from the reference, or exactly the title of one of your gaps (for interview craft, the title of the "${GENERAL_GAP}" gap you wrote for it; "${GENERAL_GAP}" alone backs nothing). A shortcoming with neither is beyond the bar and does not belong here.`,
+            },
+          }),
+        },
+        score: rubricScore("1 = missing, 2 = weak, 3 = solid, 4 = excellent; reflects only the shortcomings listed."),
+        justification: text(
+          "One paragraph citing the candidate's specific components, connections or notes, in the candidate's terms; mentions only the shortcomings listed.",
+        ),
+      }),
+    },
     followUpQuestions: {
       type: "array",
       minItems: 3,
       maxItems: 5,
       items: text("A follow-up question you would ask next, probing the weakest or most interesting part of this design."),
     },
+    verdict: {
+      type: "string",
+      enum: VERDICTS,
+      description:
+        "Hiring signal for a candidate at the level this question's difficulty targets, judged against what this interview expects.",
+    },
+    summary: text("2-4 sentences: the overall assessment, as you would tell the hiring committee."),
   });
 }
 
@@ -117,25 +171,70 @@ export function unescapeNewlines(text: string): string {
 
 /** A free-text field written by the model (also when read back from a saved file). */
 const modelText = nonEmpty.transform(unescapeNewlines);
+/** A quote of the candidate's words: kept as quoted, without surrounding space; may be empty. */
+const evidenceText = z.string().transform((s) => s.trim());
+const titledText = z.object({ title: modelText, detail: modelText });
 
-/** The model's fields. Unknown keys (e.g. a `score` the model made up) are stripped by zod. */
-function outputShape(keyPoints: z.ZodType<EvaluationOutput["keyPoints"]>) {
+/**
+ * The fields added after evaluations were first saved: required of the model (as in the JSON schema),
+ * optional when reading a saved file, so older evaluations stay readable.
+ */
+const shortcoming = z.object({ what: modelText, basis: z.string().trim().min(1) });
+const LATER_FIELDS = {
+  model: { evidence: evidenceText, shortcomings: z.array(shortcoming), beyondTheBar: z.array(titledText) },
+  stored: {
+    evidence: evidenceText.optional(),
+    // The label is computed in code when the backing is checked (`backShortcomings`), never by the model.
+    shortcomings: z.array(shortcoming.extend({ basisLabel: z.string().optional() })).optional(),
+    beyondTheBar: z.array(titledText).optional(),
+  },
+} as const;
+type LaterFields = (typeof LATER_FIELDS)[keyof typeof LATER_FIELDS];
+
+/**
+ * The model's fields. Unknown keys (e.g. a `score` the model made up) are stripped by zod. `gapKeyPoint`:
+ * what a gap may be tied to.
+ */
+function outputShape(
+  ids: { keyPoint: z.ZodType<string>; gapKeyPoint: z.ZodType<string | undefined> },
+  later: LaterFields,
+) {
   return {
     summary: modelText,
     verdict: z.enum(VERDICTS),
     dimensions: z
-      .array(z.object({ id: z.enum(DIMENSION_IDS), score: scoreSchema, justification: modelText }))
+      .array(
+        z.object({
+          id: z.enum(DIMENSION_IDS),
+          shortcomings: later.shortcomings,
+          score: scoreSchema,
+          justification: modelText,
+        }),
+      )
       .length(7),
-    keyPoints,
+    keyPoints: z.array(
+      z.object({
+        id: ids.keyPoint,
+        evidence: later.evidence,
+        status: z.enum(KEY_POINT_STATUSES),
+        reason: modelText,
+      }),
+    ),
     strengths: z.array(modelText).min(1).max(5),
-    gaps: z.array(z.object({ title: modelText, detail: modelText, severity: z.enum(GAP_SEVERITIES) })),
-    validAlternatives: z.array(z.object({ title: modelText, detail: modelText })),
+    gaps: z.array(
+      z.object({
+        keyPoint: ids.gapKeyPoint,
+        title: modelText,
+        evidence: later.evidence,
+        detail: modelText,
+        severity: z.enum(GAP_SEVERITIES),
+      }),
+    ),
+    beyondTheBar: later.beyondTheBar,
+    validAlternatives: z.array(titledText),
     followUpQuestions: z.array(modelText).min(3).max(5),
   };
 }
-
-const keyPointEntry = (id: z.ZodType<string>) =>
-  z.object({ id, status: z.enum(KEY_POINT_STATUSES), reason: modelText });
 
 function everyDimensionOnce(out: { dimensions: { id: string }[] }, ctx: z.RefinementCtx): void {
   const seen = new Set(out.dimensions.map((d) => d.id));
@@ -147,16 +246,36 @@ function everyDimensionOnce(out: { dimensions: { id: string }[] }, ctx: z.Refine
 
 /** Zod mirror of `evaluationJsonSchemaFor`, used to validate `structured_output`. */
 export function evaluationOutputSchemaFor(keyPointIds: readonly string[]) {
-  const keyPoints = z.array(keyPointEntry(z.enum(keyPointIds as [string, ...string[]]))).length(keyPointIds.length);
-  return z.object(outputShape(keyPoints)).superRefine(everyDimensionOnce);
+  const shape = outputShape(
+    {
+      keyPoint: z.enum(keyPointIds as [string, ...string[]]),
+      gapKeyPoint: z.enum([GENERAL_GAP, ...keyPointIds]),
+    },
+    LATER_FIELDS.model,
+  );
+  return z.object({ ...shape, keyPoints: shape.keyPoints.length(keyPointIds.length) }).superRefine(everyDimensionOnce);
 }
 
 export const followUpGradeSchema = z.object({ score: scoreSchema, feedback: modelText, idealAnswer: modelText });
 
+/**
+ * Whether a quote is verbatim is computed in code (`markVerbatim`) before saving: read back from a saved
+ * file, never taken from the model (the model's schema has no such field, so zod strips it).
+ */
+const storedShape = outputShape({ keyPoint: z.string(), gapKeyPoint: z.string().optional() }, LATER_FIELDS.stored);
+const quoteCheck = { verbatim: z.boolean().optional() };
+
 /** Shape of a saved `evaluation.json`, checked on read so a hand-edited file never reaches the UI. */
 export const storedEvaluationSchema = z
   .object({
-    ...outputShape(z.array(keyPointEntry(z.string()))),
+    ...storedShape,
+    keyPoints: z.array(storedShape.keyPoints.element.extend(quoteCheck)),
+    gaps: z.array(storedShape.gaps.element.extend(quoteCheck)),
+    // Recorded by `backShortcomings` for debugging the grader; never shown.
+    unbackedShortcomings: z
+      .array(z.object({ dimension: z.enum(DIMENSION_IDS), what: modelText, basis: z.string() }))
+      .optional(),
+    unexplainedScores: z.array(z.object({ dimension: z.enum(DIMENSION_IDS), score: scoreSchema })).optional(),
     score: z.number().min(0).max(100),
     model: nonEmpty,
     sessionId: nonEmpty,

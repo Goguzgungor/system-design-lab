@@ -117,11 +117,45 @@ describe("startEvaluation", () => {
     const result = await readJson<EvaluationResult>(path.join(dirOf, "evaluation.json"));
     expect(result).toMatchObject({ score: 46, model: "sonnet", sessionId: "fake-session-1", verdict: "hire" });
     expect(result.keyPoints.map((k) => k.id)).toEqual(["point-1", "point-2", "point-3", "point-4", "point-5", "point-6"]);
+    // The fake quotes "Redis" (drawn in the diagram) for covered points and paraphrases partial ones.
+    expect(result.keyPoints.map((k) => [k.evidence, k.verbatim])).toEqual([
+      ["Redis", true],
+      ["Notes on point-2", false],
+      ["", undefined],
+      ["Redis", true],
+      ["Notes on point-5", false],
+      ["", undefined],
+    ]);
+    expect(result.gaps[0]).toMatchObject({ keyPoint: "point-2", evidence: "shorten urls and redirect", verbatim: true });
+    expect(result.beyondTheBar).toEqual([{ title: "Shard sizing", detail: "Reference-only arithmetic." }]);
+    // The fake backs two of the first dimension's shortcomings (a key point id, a gap title) and not the
+    // third (a beyond-the-bar title): that one is dropped and recorded.
+    expect(result.dimensions[0].shortcomings).toEqual([
+      { what: "No read replicas", basis: "point-2", basisLabel: "Key point: Point 2" },
+      { what: "Single database", basis: "No replication", basisLabel: "Gap: No replication" },
+    ]);
+    expect(result.unbackedShortcomings).toEqual([
+      { dimension: "requirements", what: "No shard sizing", basis: "Shard sizing" },
+    ]);
+    // The fake scores 1, 2, 3, 4, 1, 2, 3 and lists shortcomings only for the first dimension.
+    expect(result.unexplainedScores).toEqual([
+      { dimension: "estimation", score: 2 },
+      { dimension: "api-data-model", score: 3 },
+      { dimension: "scalability", score: 1 },
+      { dimension: "reliability", score: 2 },
+      { dimension: "tradeoffs", score: 3 },
+    ]);
     expect(await getEvaluation(SLUG, a.id)).toEqual(result);
 
     const md = await fs.readFile(path.join(dirOf, "evaluation.md"), "utf8");
     expect(md).toContain("Design a URL Shortener");
     expect(md).toContain("46/100");
+    expect(md).toContain("You wrote: “shorten urls and redirect”");
+    expect(md).toContain("Interviewer's paraphrase: Notes on point-2");
+    expect(md).toContain("## Beyond the bar");
+    expect(md).toContain("No read replicas (Key point: Point 2); Single database (Gap: No replication)");
+    expect(md).not.toContain("No shard sizing");
+    expect(md).not.toMatch(/unexplained|unbacked/i);
 
     const followUps = await readJson<{ sessionId: string; followUps: FollowUp[] }>(path.join(dirOf, "followups.json"));
     expect(followUps).toEqual({

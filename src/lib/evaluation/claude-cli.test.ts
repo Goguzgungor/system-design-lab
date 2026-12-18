@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClaudeCliError, checkClaude, runClaude } from "./claude-cli";
+import { ClaudeCliError, DEFAULT_TIMEOUT_MS, checkClaude, claudeTimeoutMs, runClaude } from "./claude-cli";
+import { deadRunError } from "./stale";
 
 const fixtures = path.resolve(import.meta.dirname, "__fixtures__");
 const OK = path.join(fixtures, "fake-claude-ok.mjs");
@@ -149,6 +150,29 @@ describe("runClaude", () => {
     const err = await runClaude({ ...base, bin: MISSING }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ClaudeCliError);
     expect((err as Error).message).toMatch(/claude CLI not found/);
+  });
+});
+
+describe("claudeTimeoutMs", () => {
+  it("defaults to 10 minutes, room for an opus evaluation (about 4-5 minutes)", () => {
+    expect(DEFAULT_TIMEOUT_MS).toBe(10 * 60_000);
+    expect(claudeTimeoutMs()).toBe(10 * 60_000);
+  });
+
+  it("takes CLAUDE_TIMEOUT_MS when it is a positive integer", () => {
+    process.env.CLAUDE_TIMEOUT_MS = "900000";
+    expect(claudeTimeoutMs()).toBe(900_000);
+    for (const bad of ["0", "-5", "1.5", "ten"]) {
+      process.env.CLAUDE_TIMEOUT_MS = bad;
+      expect(claudeTimeoutMs()).toBe(DEFAULT_TIMEOUT_MS);
+    }
+  });
+
+  it("moves the stale-run cutoff with it: a 9-minute run is still live under the default", () => {
+    const startedAt = "2026-12-18T10:00:00.000Z";
+    const running = { status: "running", startedAt, bootId: "b" } as const;
+    const ctx = { bootId: "b", now: Date.parse(startedAt) + 9 * 60_000, timeoutMs: claudeTimeoutMs() };
+    expect(deadRunError(running, ctx)).toBeNull();
   });
 });
 

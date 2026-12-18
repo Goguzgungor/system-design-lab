@@ -475,7 +475,7 @@ the queue drains.
     order, stored durably, and served from a structure that answers top-N and own rank
     quickly, such as a sorted set or a periodically recomputed cached ranking.
   weight: 2
-  signals: [cache, event-stream]
+  signals: [cache, event-stream, kv-store]
 ```
 
 ## Trade-offs and Alternatives

@@ -54,6 +54,94 @@ describe("EvaluationReport", () => {
     expect(html).toMatch(/<a[^>]*href="\/components#cache"[^>]*>Cache<\/a>/);
   });
 
+  it("quotes the candidate's words under a gap, or says nothing was found", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          gaps: [
+            {
+              title: "Coarse cursor",
+              evidence: "(user_id, device_id) -> last_delivered_seq",
+              verbatim: true,
+              detail: "d",
+              severity: "major",
+            },
+            { title: "No push", evidence: "", detail: "d", severity: "minor" },
+          ],
+        })}
+      />,
+    );
+    expect(html).toMatch(/You wrote:[\s\S]*“\(user_id, device_id\) -&gt; last_delivered_seq”/);
+    expect(html).toContain("Not found in your notes or diagram.");
+  });
+
+  it("shows a quote that is not word for word in the candidate's text as a paraphrase, without quote marks", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          gaps: [{ title: "Unfenced", evidence: "the counter has an owner", verbatim: false, detail: "d", severity: "major" }],
+        })}
+      />,
+    );
+    expect(html).toContain("Interviewer&#x27;s paraphrase:");
+    expect(html).toContain("the counter has an owner");
+    expect(html).not.toContain("You wrote");
+    expect(html).not.toContain("“the counter has an owner”");
+  });
+
+  it("lists depth beyond the bar apart from the gaps, saying it did not lower the score", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({ beyondTheBar: [{ title: "joined_seq column", detail: "Reference-only detail." }] })}
+      />,
+    );
+    expect(html).toContain("Beyond the bar");
+    expect(html).toContain("joined_seq column");
+    expect(html).toContain("Reference-only detail.");
+    expect(html).toMatch(/not counted against your score/);
+    expect(html.indexOf("Gaps")).toBeLessThan(html.indexOf("Beyond the bar"));
+  });
+
+  it("lists what held a dimension back, each with the key point or gap that backs it", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          dimensions: evaluationResult().dimensions.map((d) =>
+            d.id === "reliability"
+              ? {
+                  ...d,
+                  shortcomings: [
+                    { what: "No fencing of the seq owner", basis: "kp-a", basisLabel: "Key point: Ordered sends" },
+                    { what: "No failover", basis: "No replication", basisLabel: "Gap: No replication" },
+                  ],
+                }
+              : { ...d, shortcomings: [] },
+          ),
+        })}
+      />,
+    );
+    expect(html.split("Held back by").length - 1).toBe(1);
+    expect(html).toContain("No fencing of the seq owner");
+    expect(html).toContain("Key point: Ordered sends");
+    expect(html).toContain("Gap: No replication");
+    expect(html.indexOf("Why reliability.")).toBeLessThan(html.indexOf("No fencing of the seq owner"));
+  });
+
+  it("renders an evaluation saved before evidence, the beyond-the-bar list and shortcomings existed", () => {
+    // evaluationResult() has none of them: no evidence on gaps, no beyondTheBar, no shortcomings.
+    const html = renderToStaticMarkup(<EvaluationReport result={evaluationResult()} />);
+    expect(html).toContain("No replication");
+    expect(html).not.toContain("You wrote");
+    expect(html).not.toContain("Not found in your notes or diagram.");
+    expect(html).not.toContain("Beyond the bar");
+    expect(html).not.toContain("Held back by");
+  });
+
+  it("leaves the beyond-the-bar section out when it is empty", () => {
+    const html = renderToStaticMarkup(<EvaluationReport result={evaluationResult({ beyondTheBar: [] })} />);
+    expect(html).not.toContain("Beyond the bar");
+  });
+
   it("says when there is nothing to list", () => {
     const html = renderToStaticMarkup(
       <EvaluationReport result={evaluationResult({ strengths: [], gaps: [], validAlternatives: [] })} />,
