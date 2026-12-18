@@ -49,7 +49,11 @@ export interface SaveQueue<T> {
    * `SaveRejectedError` while the newest change stays rejected.
    */
   flush(): Promise<void>;
-  flushWithBeacon(): void;
+  /**
+   * For a page going away: hands the unsaved payload to the beacon. True when nothing needed sending or
+   * the beacon took it; false when it refused (a normal save is started instead, which may not finish).
+   */
+  flushWithBeacon(): boolean;
   readonly state: SaveState;
   /** Why the last save failed, while `state` is "error". */
   readonly error: SaveError | null;
@@ -188,9 +192,13 @@ export function createSaveQueue<T>({
     flushWithBeacon() {
       // A save still in flight may be cut off by the unload, so it is re-sent too.
       const entry = pending ?? inFlight?.entry;
-      if (!entry || entry.seq <= storedSeq || entry.seq <= beaconedSeq) return;
-      if (beacon(entry.payload)) beaconedSeq = entry.seq;
-      else flush().catch(() => {});
+      if (!entry || entry.seq <= storedSeq || entry.seq <= beaconedSeq) return true;
+      if (beacon(entry.payload)) {
+        beaconedSeq = entry.seq;
+        return true;
+      }
+      flush().catch(() => {});
+      return false;
     },
 
     get state() {

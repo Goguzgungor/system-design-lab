@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckIcon, CloudAlertIcon, LoaderCircleIcon } from "lucide-react";
+import { CheckIcon, CloudAlertIcon, LoaderCircleIcon, RotateCwIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,8 +40,8 @@ export function SaveStatus({
     state !== "error"
       ? "Saves automatically. Ctrl/⌘ S saves now."
       : rejected
-        ? `The server rejected the last change: ${error.message}. Your next edit is saved again.`
-        : `Couldn't reach the server${error ? ` (${error.message})` : ""}; trying again every few seconds.`;
+        ? `Not saved: ${error.message.replace(/\.$/, "")}. Your next edit is tried again.`
+        : `Couldn't reach the server${error ? ` (${error.message})` : ""}; trying again every few seconds. Keep this tab open until it is back.`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -71,22 +71,57 @@ export function SaveStatus({
   );
 }
 
-/** The Finish button and its confirmation. `onFinish` resolves to false when finishing failed. */
-export function FinishDialog({ onFinish }: { onFinish: () => Promise<boolean> }) {
+/**
+ * Shown instead of the save status once another tab saved a newer drawing: this tab's drawing is no
+ * longer saved (its notes still are) until the page is reloaded.
+ */
+export function SceneConflictNotice() {
+  return (
+    <div role="status" className="flex items-center gap-2 text-[12px] whitespace-nowrap text-amber-700 dark:text-amber-400">
+      <CloudAlertIcon aria-hidden className="size-3.5" />
+      Changed in another tab — reload to continue
+      <Button size="xs" variant="outline" onClick={() => window.location.reload()}>
+        <RotateCwIcon />
+        Reload
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * The Finish button and its confirmation. `onFinish` resolves to false when finishing failed. `isEmpty`
+ * is asked when the dialog opens: an empty attempt (nothing drawn, no notes) gets a warning, as it
+ * doesn't count towards solving the question.
+ */
+export function FinishDialog({ onFinish, isEmpty }: { onFinish: () => Promise<boolean>; isEmpty: () => boolean }) {
   const [open, setOpen] = useState(false);
+  const [empty, setEmpty] = useState(false);
   const [finishing, setFinishing] = useState(false);
   return (
     <Dialog open={open} onOpenChange={(next) => !finishing && setOpen(next)}>
-      <Button size="sm" onClick={() => setOpen(true)}>
+      <Button
+        size="sm"
+        onClick={() => {
+          setEmpty(isEmpty());
+          setOpen(true);
+        }}
+      >
         Finish
       </Button>
       <DialogContent showCloseButton={!finishing}>
         <DialogHeader>
-          <DialogTitle>Finish this attempt?</DialogTitle>
-          <DialogDescription>
-            Your design and notes are saved and become read-only. Next you compare them with the reference
-            solution.
-          </DialogDescription>
+          <DialogTitle>{empty ? "Finish an empty attempt?" : "Finish this attempt?"}</DialogTitle>
+          {empty ? (
+            <DialogDescription>
+              You haven&apos;t drawn anything or written notes. Finish anyway? An empty attempt doesn&apos;t
+              count as solving the question.
+            </DialogDescription>
+          ) : (
+            <DialogDescription>
+              Your design and notes are saved and become read-only. Next you compare them with the reference
+              solution.
+            </DialogDescription>
+          )}
         </DialogHeader>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={finishing} />}>Keep working</DialogClose>
@@ -100,7 +135,7 @@ export function FinishDialog({ onFinish }: { onFinish: () => Promise<boolean> })
             }}
           >
             {finishing && <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" />}
-            Finish attempt
+            {empty ? "Finish anyway" : "Finish attempt"}
           </Button>
         </DialogFooter>
       </DialogContent>

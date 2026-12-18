@@ -1,4 +1,5 @@
 import type { AttemptPatch } from "@/lib/api/attempts-client";
+import { sceneSavedSince } from "@/lib/attempts/scene-version";
 import { NOTE_SECTIONS, type StoredScene } from "@/lib/attempts/types";
 
 /**
@@ -13,10 +14,17 @@ export interface UnsavedDraft {
   savedAt: number;
   scene: StoredScene | null;
   attempt: AttemptPatch | null;
+  /** The `sceneSavedAt` the drawing was based on (null: none); missing in drafts from older pages. */
+  sceneBase?: string | null;
+  /** The tab that wrote the draft (see `Attempt.sceneSavedBy`); its own later saves don't make it stale. */
+  tabId?: string;
 }
 
-/** A reload or a restored tab happens within this; an older draft is ignored. */
-export const DRAFT_MAX_AGE_MS = 10 * 60_000;
+/**
+ * An older draft is ignored. Long enough for a server that stays down a while (the page then shows an
+ * error) to come back; `withoutStaleParts` keeps a draft from reverting anything saved since.
+ */
+export const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
 type ReadStorage = Pick<Storage, "getItem">;
 type WriteStorage = Pick<Storage, "setItem" | "removeItem">;
@@ -68,16 +76,24 @@ export function saveDraft(storage: WriteStorage, key: string, draft: UnsavedDraf
 export interface ServerSavedAt {
   attemptSavedAt: string;
   sceneSavedAt: string | null;
+  /** The tab that saved the drawing (see `Attempt.sceneSavedBy`). */
+  sceneSavedBy?: string | null;
 }
 
 /**
  * The parts of a draft that are newer than what the server has. A part the server stored again after the
  * draft was written (the draft's own beacon, the normal save confirming it after all, another tab) is
- * dropped: applying it would put older content over newer. Null when no part is left.
+ * dropped: applying it would put older content over newer. So is a drawing another tab replaced after
+ * the draft's base, even before the draft was written: that tab was out of date ("changed in another
+ * tab"), and reloading it must show the newer drawing. Null when no part is left.
  */
 export function withoutStaleParts(draft: UnsavedDraft, server: ServerSavedAt): UnsavedDraft | null {
   const savedSince = (iso: string | null) => iso !== null && Date.parse(iso) > draft.savedAt;
-  const scene = savedSince(server.sceneSavedAt) ? null : draft.scene;
+  const replacedByAnotherTab =
+    draft.sceneBase !== undefined &&
+    sceneSavedSince(server.sceneSavedAt, draft.sceneBase) &&
+    (server.sceneSavedBy ?? undefined) !== draft.tabId;
+  const scene = savedSince(server.sceneSavedAt) || replacedByAnotherTab ? null : draft.scene;
   const attempt = savedSince(server.attemptSavedAt) ? null : draft.attempt;
   return scene || attempt ? { ...draft, scene, attempt } : null;
 }
@@ -93,10 +109,18 @@ export function readDraft(storage: ReadStorage, key: string, now: number): Unsav
     return null;
   }
   if (!isRecord(value) || typeof value.savedAt !== "number" || now - value.savedAt > DRAFT_MAX_AGE_MS) return null;
-  const { scene, attempt } = value;
+  const { scene, attempt, sceneBase, tabId } = value;
   if (scene !== null && !isScene(scene)) return null;
   if (attempt !== null && !isAttemptPatch(attempt)) return null;
-  return { savedAt: value.savedAt, scene, attempt };
+  if (sceneBase !== undefined && sceneBase !== null && typeof sceneBase !== "string") return null;
+  if (tabId !== undefined && typeof tabId !== "string") return null;
+  return {
+    savedAt: value.savedAt,
+    scene,
+    attempt,
+    ...(sceneBase !== undefined ? { sceneBase } : {}),
+    ...(tabId !== undefined ? { tabId } : {}),
+  };
 }
 
 export function clearDraft(storage: WriteStorage, key: string): void {

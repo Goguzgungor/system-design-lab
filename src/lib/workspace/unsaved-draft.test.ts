@@ -42,10 +42,25 @@ describe("unsaved drafts", () => {
     expect(readDraft(storage, draftKey("url-shortener", "20261218-000000-zzzz"), 2_000)).toBeNull();
   });
 
-  it("ignores a draft older than the reload window", () => {
+  it("ignores a draft older than a week, and keeps a younger one (the staleness guard prevents reverts)", () => {
     const storage = fakeStorage();
     saveDraft(storage, key, { savedAt: 1_000, scene, attempt });
+    expect(DRAFT_MAX_AGE_MS).toBe(7 * 24 * 60 * 60_000);
+    expect(readDraft(storage, key, 1_000 + 6 * 24 * 60 * 60_000)).not.toBeNull();
     expect(readDraft(storage, key, 1_000 + DRAFT_MAX_AGE_MS + 1)).toBeNull();
+  });
+
+  it("keeps what the drawing was based on and which tab wrote it", () => {
+    const storage = fakeStorage();
+    const draft: UnsavedDraft = { savedAt: 1_000, scene, attempt: null, sceneBase: null, tabId: "tab-a" };
+    saveDraft(storage, key, draft);
+    expect(readDraft(storage, key, 2_000)).toEqual(draft);
+    saveDraft(storage, key, { ...draft, sceneBase: "2026-12-18T10:00:00.000Z" });
+    expect(readDraft(storage, key, 2_000)?.sceneBase).toBe("2026-12-18T10:00:00.000Z");
+    storage.setItem(key, JSON.stringify({ ...draft, sceneBase: 5 }));
+    expect(readDraft(storage, key, 2_000)).toBeNull();
+    storage.setItem(key, JSON.stringify({ ...draft, tabId: 5 }));
+    expect(readDraft(storage, key, 2_000)).toBeNull();
   });
 
   it("ignores anything that isn't a draft", () => {
@@ -100,6 +115,35 @@ describe("withoutStaleParts", () => {
     expect(
       withoutStaleParts(draft, { attemptSavedAt: "2026-12-18T09:59:59.000Z", sceneSavedAt: "2026-12-18T10:00:01.000Z" }),
     ).toEqual({ ...draft, scene: null });
+  });
+
+  describe("a drawing another tab replaced", () => {
+    const based: UnsavedDraft = { ...draft, sceneBase: "2026-12-18T09:00:00.000Z", tabId: "tab-a" };
+    const server = (sceneSavedBy: string | null, sceneSavedAt = "2026-12-18T09:30:00.000Z") => ({
+      attemptSavedAt: "2026-12-18T09:00:00.000Z",
+      sceneSavedAt,
+      sceneSavedBy,
+    });
+
+    it("drops the drawing when another tab saved one after the draft's base, even before the draft was written", () => {
+      // The out-of-date tab was refused ("changed in another tab") and reloaded: its drawing must not come back.
+      expect(withoutStaleParts(based, server("tab-b"))).toEqual({ ...based, scene: null });
+      expect(withoutStaleParts(based, server(null))).toEqual({ ...based, scene: null });
+      expect(withoutStaleParts({ ...based, sceneBase: null }, server("tab-b"))).toEqual({
+        ...based,
+        sceneBase: null,
+        scene: null,
+      });
+    });
+
+    it("keeps it when the newer drawing is this tab's own (its beacon) or nothing newer is stored", () => {
+      expect(withoutStaleParts(based, server("tab-a"))).toEqual(based);
+      expect(withoutStaleParts(based, server("tab-b", "2026-12-18T09:00:00.000Z"))).toEqual(based);
+    });
+
+    it("judges a draft without a base (written by an older page) by its time alone", () => {
+      expect(withoutStaleParts(draft, server("tab-b"))).toEqual(draft);
+    });
   });
 
   it("is null when nothing in the draft is newer than the server", () => {

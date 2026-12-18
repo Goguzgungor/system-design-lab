@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  getAttemptRequest,
   patchAttemptKeepalive,
   patchAttemptRequest,
   saveSceneRequest,
   sendSceneBeacon,
 } from "@/lib/api/attempts-client";
-import type { StoredScene } from "@/lib/attempts/types";
+import type { Attempt, StoredScene } from "@/lib/attempts/types";
 import type { AttemptFields } from "@/lib/workspace/attempt-patch";
 import { createSaveQueues, isPermanentFailure } from "./save-queues";
 
@@ -16,7 +17,13 @@ vi.mock("@/lib/api/attempts-client", async (importOriginal) => ({
   sendSceneBeacon: vi.fn(),
   patchAttemptRequest: vi.fn(),
   patchAttemptKeepalive: vi.fn(),
+  getAttemptRequest: vi.fn(),
 }));
+
+const SAVED_AT = "2026-12-18T10:00:00.000Z";
+const LATER = "2026-12-18T10:05:00.000Z";
+const sceneChanged = () => new ApiError("scene-changed", 409);
+const serverAttempt = (fields: Partial<Attempt>) => ({ status: "in-progress", ...fields }) as Attempt;
 
 const initial: AttemptFields = {
   notes: { requirements: "", estimation: "", api: "", dataModel: "", deepDives: "" },
@@ -27,7 +34,7 @@ const scene: StoredScene = { elements: [{ id: "a" }], appState: {}, files: {} };
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.mocked(saveSceneRequest).mockResolvedValue(undefined);
+  vi.mocked(saveSceneRequest).mockResolvedValue(LATER);
   vi.mocked(patchAttemptRequest).mockResolvedValue({} as never);
   vi.mocked(sendSceneBeacon).mockReturnValue(true);
   vi.mocked(patchAttemptKeepalive).mockReturnValue(true);
@@ -46,6 +53,124 @@ describe("isPermanentFailure", () => {
     expect(isPermanentFailure(new ApiError("Request Timeout", 408))).toBe(false);
     expect(isPermanentFailure(new ApiError("Internal Server Error", 500))).toBe(false);
     expect(isPermanentFailure(new TypeError("Failed to fetch"))).toBe(false);
+  });
+
+  it("is true for a data file the server can't read: retrying gets the same answer", () => {
+    expect(isPermanentFailure(new ApiError("Corrupt data file data/x/attempt.json", 500, "corrupt-file"))).toBe(true);
+  });
+});
+
+describe("createSaveQueues: a drawing changed in another tab", () => {
+  const queuesFor = (options: Parameters<typeof createSaveQueues>[3] = {}) =>
+    createSaveQueues("url-shortener", "20261218-043415-e9vr", initial, {
+      sceneSavedAt: SAVED_AT,
+      tabId: "tab-a",
+      ...options,
+    });
+
+  it("sends the drawing with what it is based on, then bases the next save on the time the server returns", async () => {
+    const queues = queuesFor();
+    queues.scene.push(scene);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(saveSceneRequest).toHaveBeenLastCalledWith("url-shortener", "20261218-043415-e9vr", scene, {
+      baseSceneSavedAt: SAVED_AT,
+      tabId: "tab-a",
+    });
+
+    queues.scene.push({ ...scene, appState: { scrollX: 5 } });
+    queues.scene.flushWithBeacon();
+    expect(sendSceneBeacon).toHaveBeenLastCalledWith(
+      "url-shortener",
+      "20261218-043415-e9vr",
+      { ...scene, appState: { scrollX: 5 } },
+      { baseSceneSavedAt: LATER, tabId: "tab-a" },
+    );
+  });
+
+  it("stops saving the drawing on a scene-changed 409: tells listeners once, keeps it unsaved, sends nothing more", async () => {
+    vi.mocked(saveSceneRequest).mockRejectedValue(sceneChanged());
+    const queues = queuesFor();
+    const listener = vi.fn();
+    const finished = vi.fn();
+    queues.onSceneConflict(listener);
+    queues.onFinishedElsewhere(finished);
+
+    queues.scene.push(scene);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(finished).not.toHaveBeenCalled();
+    expect(queues.sceneConflict).toBe(true);
+    expect(queues.unsaved()).toEqual({ scene, attempt: null });
+
+    const panned = { ...scene, appState: { scrollX: 99 } };
+    queues.scene.push(panned);
+    queues.scene.flushWithBeacon();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await queues.scene.flush();
+    expect(saveSceneRequest).toHaveBeenCalledTimes(1);
+    expect(sendSceneBeacon).not.toHaveBeenCalled();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(queues.unsaved()).toEqual({ scene: panned, attempt: null });
+  });
+
+  it("keeps saving the notes after a drawing conflict", async () => {
+    vi.mocked(saveSceneRequest).mockRejectedValue(sceneChanged());
+    const queues = queuesFor();
+    queues.scene.push(scene);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    queues.attempt.push({ ...initial, notes: { ...initial.notes, api: "GET /feed" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(patchAttemptRequest).toHaveBeenCalledWith("url-shortener", "20261218-043415-e9vr", {
+      notes: { api: "GET /feed" },
+    });
+  });
+
+  it("on a check, a newer drawing from another tab is a conflict when nothing is unsaved here", async () => {
+    vi.mocked(getAttemptRequest).mockResolvedValue(serverAttempt({ sceneSavedAt: LATER, sceneSavedBy: "tab-b" }));
+    const queues = queuesFor();
+    const listener = vi.fn();
+    queues.onSceneConflict(listener);
+    await queues.checkForChanges();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(queues.sceneConflict).toBe(true);
+    // No drawing of this tab's to keep.
+    expect(queues.unsaved()).toBeNull();
+  });
+
+  it("on a check, ignores this tab's own newer drawing, an unchanged one, and one this tab is about to save", async () => {
+    const queues = queuesFor();
+    vi.mocked(getAttemptRequest).mockResolvedValue(serverAttempt({ sceneSavedAt: LATER, sceneSavedBy: "tab-a" }));
+    await queues.checkForChanges();
+    vi.mocked(getAttemptRequest).mockResolvedValue(serverAttempt({ sceneSavedAt: SAVED_AT, sceneSavedBy: "tab-b" }));
+    await queues.checkForChanges();
+    queues.scene.push(scene);
+    vi.mocked(getAttemptRequest).mockResolvedValue(serverAttempt({ sceneSavedAt: LATER, sceneSavedBy: "tab-b" }));
+    await queues.checkForChanges();
+    expect(queues.sceneConflict).toBe(false);
+  });
+
+  it("on a check, reports an attempt finished elsewhere", async () => {
+    vi.mocked(getAttemptRequest).mockResolvedValue(serverAttempt({ status: "finished" }));
+    const queues = queuesFor();
+    const finished = vi.fn();
+    queues.onFinishedElsewhere(finished);
+    await queues.checkForChanges();
+    expect(finished).toHaveBeenCalledTimes(1);
+    expect(queues.sceneConflict).toBe(false);
+  });
+
+  it("saves as the tab a restored draft came from, so that tab's beacon isn't taken for another tab", async () => {
+    const queues = queuesFor();
+    queues.continueAs("tab-before-reload");
+    expect(queues.sceneOrigin()).toEqual({ sceneBase: SAVED_AT, tabId: "tab-before-reload" });
+    queues.scene.push(scene);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(saveSceneRequest).toHaveBeenLastCalledWith("url-shortener", "20261218-043415-e9vr", scene, {
+      baseSceneSavedAt: SAVED_AT,
+      tabId: "tab-before-reload",
+    });
+    expect(queues.sceneOrigin()).toEqual({ sceneBase: LATER, tabId: "tab-before-reload" });
   });
 });
 
