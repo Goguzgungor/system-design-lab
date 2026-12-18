@@ -5,11 +5,19 @@ import { useEffect, useId, useMemo, useState, type DragEvent, type MouseEvent, t
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { componentSkeleton } from "@/lib/canvas/skeletons";
-import { CATEGORY_STYLE, shapeFor, SIZE_FOR } from "@/lib/canvas/styles";
+import { CATEGORY_STYLE, shapeFor } from "@/lib/canvas/styles";
 import { cn } from "@/lib/utils";
+import { newComponentSize, newComponentSkeleton } from "@/lib/workspace/new-component";
 import { groupPalette, type PaletteEntry } from "@/lib/workspace/palette";
-import { dropPosition, insertionPoint, viewportCenter, visibleLeftEdge, type Point } from "@/lib/workspace/scene";
+import {
+  dropPosition,
+  insertionPoint,
+  revealScrollX,
+  viewportCenter,
+  visibleBounds,
+  visibleLeftEdge,
+  type Point,
+} from "@/lib/workspace/scene";
 import type { CanvasHandle } from "./canvas";
 
 export interface PaletteComponent extends PaletteEntry {
@@ -22,10 +30,13 @@ const DARK_CANVAS_FILTER = "dark:[filter:invert(93%)_hue-rotate(180deg)]";
 
 /**
  * Screen pixels from the canvas's left edge that Excalidraw's properties panel covers while a shape is
- * selected or a tool is active (its 200 px island plus margins). New shapes are placed right of it, where
- * they can be clicked, renamed and connected.
+ * selected or a tool is active (its 200 px island plus margins). A new shape is selected, so it is
+ * shown right of it, where it can be clicked, renamed and connected.
  */
 const PROPERTIES_PANEL_INSET = 240;
+
+/** How long the view takes to move a dropped shape out from under the properties panel. */
+const REVEAL_MS = 200;
 
 /** Drag data naming the dragged component, read by the canvas drop handler below. */
 const COMPONENT_DRAG_TYPE = "application/x-sdl-component";
@@ -49,7 +60,7 @@ function Swatch({ component }: { component: PaletteComponent }) {
 
 /** Adds the component with its top-left corner at `at`, selected, as one undoable step. */
 function insert({ api, lib }: CanvasHandle, component: PaletteComponent, at: Point): void {
-  const added = lib.convertToExcalidrawElements([componentSkeleton(component, at)]);
+  const added = lib.convertToExcalidrawElements([newComponentSkeleton(component, at)]);
   api.updateScene({
     elements: [...api.getSceneElementsIncludingDeleted(), ...added],
     appState: { selectedElementIds: { [added[0].id]: true } },
@@ -57,37 +68,61 @@ function insert({ api, lib }: CanvasHandle, component: PaletteComponent, at: Poi
   });
 }
 
-/** Adds a component in the middle of the visible canvas right of the properties panel, clear of other shapes. */
+/**
+ * Adds a component in the middle of the visible canvas right of the properties panel, clear of
+ * everything drawn, inside the view where there is room.
+ */
 function insertAtCenter(canvas: CanvasHandle, component: PaletteComponent): void {
   const appState = canvas.api.getAppState();
-  const size = SIZE_FOR(shapeFor(component.category));
   const at = insertionPoint(
     viewportCenter(appState, PROPERTIES_PANEL_INSET),
-    size,
+    newComponentSize(component),
     canvas.api.getSceneElements(),
-    visibleLeftEdge(appState, PROPERTIES_PANEL_INSET),
+    {
+      minX: visibleLeftEdge(appState, PROPERTIES_PANEL_INSET),
+      visible: visibleBounds(appState, PROPERTIES_PANEL_INSET),
+    },
   );
   insert(canvas, component, at);
 }
 
+/** Moves the view sideways to `scrollX`, briefly animated (a view change: nothing to undo). */
+function panTo({ api, lib }: CanvasHandle, scrollX: number): void {
+  const from = api.getAppState().scrollX;
+  const set = (x: number) => api.updateScene({ appState: { scrollX: x }, captureUpdate: lib.CaptureUpdateAction.NEVER });
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    set(scrollX);
+    return;
+  }
+  const start = performance.now();
+  const step = (now: number) => {
+    const t = Math.min(1, (now - start) / REVEAL_MS);
+    set(from + (scrollX - from) * (1 - (1 - t) ** 3));
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 /**
- * Adds a component centred on the drop point; dropped under the properties panel, it moves right of the
- * panel, to a spot clear of the shapes there.
+ * Adds a component where it was dropped, centred on the pointer (moved only off something already
+ * there). Dropped where the properties panel (shown for the new, selected shape) would cover it, the
+ * view moves just enough to show it instead.
  */
 function insertAtPointer(canvas: CanvasHandle, component: PaletteComponent, event: globalThis.DragEvent): void {
   const appState = canvas.api.getAppState();
   const at = dropPosition(
     canvas.lib.viewportCoordsToSceneCoords(event, appState),
-    SIZE_FOR(shapeFor(component.category)),
+    newComponentSize(component),
     canvas.api.getSceneElements(),
-    visibleLeftEdge(appState, PROPERTIES_PANEL_INSET),
   );
   insert(canvas, component, at);
+  const scrollX = revealScrollX(at.x, appState, PROPERTIES_PANEL_INSET);
+  if (scrollX !== null) panTo(canvas, scrollX);
 }
 
 /** Drag data that makes Excalidraw drop the component as a library item, centred on the pointer. */
 function libraryDragData({ lib }: CanvasHandle, component: PaletteComponent): [type: string, data: string] {
-  const elements = lib.convertToExcalidrawElements([componentSkeleton(component, { x: 0, y: 0 })]);
+  const elements = lib.convertToExcalidrawElements([newComponentSkeleton(component, { x: 0, y: 0 })]);
   return [
     lib.MIME_TYPES.excalidrawlib,
     lib.serializeLibraryAsJSON([{ id: component.id, status: "published", created: Date.now(), elements }]),
@@ -96,17 +131,26 @@ function libraryDragData({ lib }: CanvasHandle, component: PaletteComponent): [t
 
 /**
  * The component palette beside the canvas: the fixed components grouped by category, searchable by
- * name, alias, example product or category. Drag one onto the canvas or click it to add it in the
- * middle of the view; either way it lands right of Excalidraw's properties panel. The hover card links
- * to the component's page in the library.
+ * name, alias, example product, category or description, best hits first. Drag one onto the canvas
+ * to drop it there, or click it to add it in the middle of the view, clear of what is drawn; either
+ * way it shows right of Excalidraw's properties panel. The hover card links to the component's page
+ * in the library. `hidden` takes it off the screen, keeping its search for when it comes back.
  */
-export function Palette({ components, canvas }: { components: PaletteComponent[]; canvas: CanvasHandle | null }) {
+export function Palette({
+  components,
+  canvas,
+  hidden = false,
+}: {
+  components: PaletteComponent[];
+  canvas: CanvasHandle | null;
+  hidden?: boolean;
+}) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupPalette(components, query), [components, query]);
   const first = groups[0]?.items[0];
   const headingId = useId();
 
-  // Drops are placed here rather than by Excalidraw (which would put them under its panel at the left
+  // Drops are placed here rather than by Excalidraw (which would leave them under its panel at the left
   // edge). Capture phase: the event never reaches Excalidraw's own drop handler.
   useEffect(() => {
     if (!canvas) return;
@@ -143,7 +187,10 @@ export function Palette({ components, canvas }: { components: PaletteComponent[]
   }
 
   return (
-    <aside aria-label="Components" className="flex h-full w-44 shrink-0 flex-col border-l bg-background">
+    <aside
+      aria-label="Components"
+      className={cn("flex h-full w-44 shrink-0 flex-col border-l bg-background", hidden && "hidden")}
+    >
       <div className="border-b p-2">
         <InputGroup className="h-7">
           <InputGroupAddon>
