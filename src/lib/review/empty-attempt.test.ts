@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { isEmptyAttempt } from "./empty-attempt";
+import { hasDrawnElements, isEmptyAttempt } from "./empty-attempt";
 
 const blank = { requirements: "", estimation: "", api: "", dataModel: "", deepDives: "" };
+
+describe("hasDrawnElements", () => {
+  it("counts only elements that are not deleted", () => {
+    expect(hasDrawnElements(undefined)).toBe(false);
+    expect(hasDrawnElements([])).toBe(false);
+    // The review shows "Nothing was drawn" for a scene of deleted elements, not a blank pane.
+    expect(hasDrawnElements([{ id: "a", isDeleted: true }, { id: "b", isDeleted: true }])).toBe(false);
+    expect(hasDrawnElements([{ id: "a", isDeleted: true }, { id: "b" }])).toBe(true);
+  });
+});
 
 describe("isEmptyAttempt", () => {
   it("is an attempt with nothing on the canvas and only blank notes", () => {

@@ -307,7 +307,8 @@ function AnswerForm({
       {error && (
         <div role="alert" className="flex flex-col gap-0.5">
           <p className="text-[13px] text-destructive">Couldn&apos;t grade your answer: {error}</p>
-          <CliErrorFix error={error} />
+          {/* Graded with the evaluation's model, not the one in Settings: no advice on picking a model. */}
+          <CliErrorFix error={error} only={["login", "install"]} />
         </div>
       )}
     </form>

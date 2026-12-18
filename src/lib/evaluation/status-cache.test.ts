@@ -24,10 +24,10 @@ describe("createStatusCache", () => {
     expect(check).toHaveBeenCalledTimes(2);
   });
 
-  it("checks an unavailable CLI again after 10 seconds, so a fresh install is picked up quickly", async () => {
+  it("checks an unavailable CLI again after 2 seconds, so Check again after an install sees it", async () => {
     const { cache, check, advance } = setup([missing, ready]);
     expect(await cache.get("claude")).toEqual(missing);
-    advance(9_999);
+    advance(1_999);
     expect(await cache.get("claude")).toEqual(missing);
     advance(1);
     expect(await cache.get("claude")).toEqual(ready);

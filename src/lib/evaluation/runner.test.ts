@@ -175,7 +175,8 @@ describe("startEvaluation", () => {
     const a = await finishedAttempt();
     await startEvaluation(SLUG, a.id);
     const failed = await settled(a.id);
-    expect(failed).toMatchObject({ status: "error", error: expect.stringMatching(/timed out/) });
+    // The model that ran is kept, so the advice can name it.
+    expect(failed).toMatchObject({ status: "error", error: expect.stringMatching(/timed out/), model: "opus" });
 
     process.env.CLAUDE_BIN = path.join(fixtures, "fake-claude-ok.mjs");
     delete process.env.CLAUDE_TIMEOUT_MS;

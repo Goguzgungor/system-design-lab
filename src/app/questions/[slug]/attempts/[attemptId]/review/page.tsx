@@ -141,9 +141,9 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
         </div>
       </header>
 
-      <ReviewNav />
+      <ReviewNav attemptId={attempt.id} />
 
-      <div {...reviewSection("evaluation", "mt-6")}>
+      <div {...reviewSection(attempt.id, "evaluation", "mt-6")}>
         <EvaluationPanel
           slug={slug}
           attemptId={attempt.id}
@@ -164,12 +164,12 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
         </EvaluationPanel>
       </div>
 
-      <div {...reviewSection("compare", "mt-10")}>
+      <div {...reviewSection(attempt.id, "compare", "mt-10")}>
         <DiagramCompare scene={scene} graph={question.graph} />
       </div>
 
       <div className="mt-12 grid items-start gap-x-10 gap-y-12 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <div {...reviewSection("key-points")}>
+        <div {...reviewSection(attempt.id, "key-points")}>
           <KeypointChecklist
             // Next keeps a left page alive and may show it again with fresh server data: a self-check
             // changed since (in another tab) starts the list over from the stored ticks.
@@ -182,12 +182,12 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
             evaluation={current && { keyPoints: current.keyPoints }}
           />
         </div>
-        <div {...reviewSection("notes")}>
+        <div {...reviewSection(attempt.id, "notes")}>
           <YourNotes notes={attempt.notes} />
         </div>
       </div>
 
-      <div {...reviewSection("reference", "mt-14")}>
+      <div {...reviewSection(attempt.id, "reference", "mt-14")}>
         <ReferenceSolution
           problem={question.sections.Problem}
           clarifyingQuestions={question.clarifyingQuestions}

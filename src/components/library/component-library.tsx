@@ -1,16 +1,16 @@
 "use client";
 
 import { SearchIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
-import { filterItems } from "@/lib/components/filter";
+import { filterItems, searchTextOf } from "@/lib/components/filter";
 import type { ComponentCategory } from "@/lib/content/constants";
 
 export interface LibraryItem {
   id: string;
   category: ComponentCategory;
-  /** Lower-cased text the search matches against. */
-  searchText: string;
+  /** Lower-cased search terms (see searchTermsOf); the card's own text is read from the page. */
+  terms: string;
   /** Pre-rendered on the server. */
   card: ReactNode;
 }
@@ -20,11 +20,48 @@ interface Props {
   categories: { id: ComponentCategory; label: string }[];
 }
 
+/** The text a card shows, without the labels every card repeats (marked `data-search-skip`). */
+function shownText(card: Element): string {
+  const walker = document.createTreeWalker(card, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) =>
+      node instanceof HTMLElement && "searchSkip" in node.dataset ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  let text = "";
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue;
+  }
+  return text;
+}
+
+/**
+ * The component cards by category, with a search over each card's terms and text. Every card stays
+ * in the page (a search hides the others), so the cards' text is read from it once, at the first
+ * search, instead of being sent a second time for the search.
+ */
 export function ComponentLibrary({ items, categories }: Props) {
   const [query, setQuery] = useState("");
+  // Card id → the text it shows; null until the first search.
+  const [shown, setShown] = useState<Map<string, string> | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const needle = query.trim();
-  const visible = filterItems(items, query);
+  const searchable = useMemo(
+    () => items.map((item) => ({ ...item, searchText: searchTextOf(item.terms, shown?.get(item.id) ?? "") })),
+    [items, shown],
+  );
+  const visible = filterItems(searchable, query);
+  const visibleIds = new Set(visible.map((i) => i.id));
+
+  function search(next: string) {
+    if (!shown && next.trim()) {
+      const texts = new Map<string, string>();
+      for (const card of listRef.current?.querySelectorAll<HTMLElement>("[data-library-item]") ?? []) {
+        texts.set(card.dataset.libraryItem ?? "", shownText(card));
+      }
+      setShown(texts);
+    }
+    setQuery(next);
+  }
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -58,7 +95,7 @@ export function ComponentLibrary({ items, categories }: Props) {
             ref={inputRef}
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => search(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 setQuery("");
@@ -96,28 +133,37 @@ export function ComponentLibrary({ items, categories }: Props) {
         </p>
       )}
 
-      {categories.map((c) => {
-        const inCategory = visible.filter((i) => i.category === c.id);
-        if (inCategory.length === 0) return null;
-        return (
-          <section key={c.id} id={`category-${c.id}`} aria-labelledby={`heading-${c.id}`} className="scroll-mt-40">
-            <h2
-              id={`heading-${c.id}`}
-              className="mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase"
+      <div ref={listRef} className="contents">
+        {categories.map((c) => {
+          const inCategory = items.filter((i) => i.category === c.id);
+          const shownCount = inCategory.filter((i) => visibleIds.has(i.id)).length;
+          if (inCategory.length === 0) return null;
+          return (
+            <section
+              key={c.id}
+              id={`category-${c.id}`}
+              aria-labelledby={`heading-${c.id}`}
+              hidden={shownCount === 0}
+              className="scroll-mt-40"
             >
-              {c.label}
-              <span className="ml-2 font-normal">{inCategory.length}</span>
-            </h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              {inCategory.map((i) => (
-                <div key={i.id} className="min-w-0">
-                  {i.card}
-                </div>
-              ))}
-            </div>
-          </section>
-        );
-      })}
+              <h2
+                id={`heading-${c.id}`}
+                className="mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase"
+              >
+                {c.label}
+                <span className="ml-2 font-normal">{shownCount}</span>
+              </h2>
+              <div className="grid gap-3 md:grid-cols-2">
+                {inCategory.map((i) => (
+                  <div key={i.id} data-library-item={i.id} hidden={!visibleIds.has(i.id)} className="min-w-0">
+                    {i.card}
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }

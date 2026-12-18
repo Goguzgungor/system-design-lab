@@ -53,7 +53,7 @@ export function EvaluationResult({ evaluation }: { evaluation?: EvaluationSummar
   );
   if (evaluation.status === "running") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground">
         <LoaderCircleIcon className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
         Evaluating
         {previous}
@@ -62,7 +62,7 @@ export function EvaluationResult({ evaluation }: { evaluation?: EvaluationSummar
   }
   if (evaluation.status === "error") {
     return (
-      <span className="inline-flex items-center gap-1.5">
+      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span className="text-destructive" title={evaluation.error}>
           Evaluation failed
         </span>

@@ -8,16 +8,18 @@ import type { Graph } from "@/lib/content/schema";
 import {
   designView,
   initialLayout,
-  opensAgain,
+  keepCenter,
   paneBox,
   referenceGeometry,
   referenceView,
+  sameView,
   startView,
   STRIP_SIZE,
   VIEW_MARGIN,
   type Bounds,
   type Focus,
   type Layout,
+  viewChange,
   type View,
   visibleShapes,
 } from "./compare-view";
@@ -230,21 +232,51 @@ describe("initialLayout", () => {
   });
 });
 
-describe("opensAgain", () => {
+describe("viewChange", () => {
   const elements = [{ id: "a" }];
   const opened = { elements, width: 560, height: 718, key: "TB" };
 
   it("leaves a panned or zoomed view alone when the page re-renders with equal data", () => {
     // A refresh brings a new but equal graph: the scene, the pane's size and the direction stay.
-    expect(opensAgain(opened, { elements, width: 560, height: 718, key: "TB" })).toBe(false);
+    expect(viewChange(opened, { elements, width: 560, height: 718, key: "TB" }, true)).toBeNull();
+    expect(viewChange(opened, { elements, width: 560, height: 718, key: "TB" }, false)).toBeNull();
   });
 
-  it("opens again for a new scene, a new pane size or a new direction", () => {
-    expect(opensAgain(null, opened)).toBe(true);
-    expect(opensAgain(opened, { ...opened, elements: [{ id: "a" }] })).toBe(true);
-    expect(opensAgain(opened, { ...opened, width: 1134 })).toBe(true);
-    expect(opensAgain(opened, { ...opened, height: 586 })).toBe(true);
-    expect(opensAgain(opened, { ...opened, key: "LR" })).toBe(true);
+  it("opens again for a new scene or a new direction, moved or not", () => {
+    expect(viewChange(null, opened, false)).toBe("open");
+    expect(viewChange(opened, { ...opened, elements: [{ id: "a" }] }, true)).toBe("open");
+    expect(viewChange(opened, { ...opened, key: "LR" }, true)).toBe("open");
+  });
+
+  it("opens again at a new pane size unless the owner moved the view, which it then keeps", () => {
+    expect(viewChange(opened, { ...opened, width: 1134 }, false)).toBe("open");
+    expect(viewChange(opened, { ...opened, height: 586 }, false)).toBe("open");
+    expect(viewChange(opened, { ...opened, width: 1134 }, true)).toBe("keep");
+  });
+});
+
+describe("keepCenter", () => {
+  it("keeps the point at the middle of the pane, and the zoom, when the pane is resized", () => {
+    const view = { zoom: 0.5, scrollX: 100, scrollY: -40 };
+    const from = { width: 560, height: 718 };
+    const to = { width: 1134, height: 600 };
+    const kept = keepCenter(view, from, to);
+    expect(kept.zoom).toBe(0.5);
+    // Screen = (scene + scroll) × zoom, so the scene point at the middle is size / 2 / zoom − scroll.
+    const middle = (v: { zoom: number; scrollX: number; scrollY: number }, s: Size) => ({
+      x: s.width / 2 / v.zoom - v.scrollX,
+      y: s.height / 2 / v.zoom - v.scrollY,
+    });
+    expect(middle(kept, to)).toEqual(middle(view, from));
+  });
+});
+
+describe("sameView", () => {
+  it("ignores rounding noise but not a pan or a zoom", () => {
+    const view = { zoom: 0.6875, scrollX: 120.25, scrollY: -30 };
+    expect(sameView(view, { ...view, scrollX: 120.25 + 1e-9 })).toBe(true);
+    expect(sameView(view, { ...view, scrollX: 121 })).toBe(false);
+    expect(sameView(view, { ...view, zoom: 0.7 })).toBe(false);
   });
 });
 

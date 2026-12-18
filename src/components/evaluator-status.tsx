@@ -45,7 +45,28 @@ const Code = ({ children }: { children: ReactNode }) => (
 );
 const Cli = () => <Code>claude</Code>;
 
-function FixText({ hint }: { hint: CliErrorHint }) {
+/** What to do after a run with `model` (unknown: undefined) ran out of time. */
+function TimeoutText({ model }: { model?: string }) {
+  const longer = (
+    <>
+      start the app with a higher <Code>CLAUDE_TIMEOUT_MS</Code>
+    </>
+  );
+  if (model === "sonnet") return <>Sonnet ran out of time: try again, or {longer}.</>;
+  const why =
+    model === "opus" ? "Opus can take several minutes" : model ? `The run with ${model} ran out of time` : "The run ran out of time";
+  return (
+    <>
+      {why}: switch the model to sonnet in{" "}
+      <Link href="/settings" className="font-medium text-foreground underline underline-offset-4 hover:no-underline">
+        Settings
+      </Link>{" "}
+      for a faster run, or {longer}.
+    </>
+  );
+}
+
+function FixText({ hint, model }: { hint: CliErrorHint; model?: string }) {
   if (hint === "login") {
     return (
       <>
@@ -53,17 +74,7 @@ function FixText({ hint }: { hint: CliErrorHint }) {
       </>
     );
   }
-  if (hint === "timeout") {
-    return (
-      <>
-        Opus can take several minutes: switch the model to sonnet in{" "}
-        <Link href="/settings" className="font-medium text-foreground underline underline-offset-4 hover:no-underline">
-          Settings
-        </Link>{" "}
-        for a faster run, or start the app with a higher <Code>CLAUDE_TIMEOUT_MS</Code>.
-      </>
-    );
-  }
+  if (hint === "timeout") return <TimeoutText model={model} />;
   return (
     <>
       Install Claude Code (or set CLAUDE_BIN to its path), then run <Cli /> once in a terminal to log in.
@@ -74,21 +85,24 @@ function FixText({ hint }: { hint: CliErrorHint }) {
 /**
  * How to fix a CLI error, when it is one the user can fix: log in, install the CLI, or give a slow run
  * more room. `only` limits it to some kinds (e.g. not installing, where the status line covers that).
+ * `model` is the model of the failed run, named in the timeout advice.
  */
 export function CliErrorFix({
   error,
   only,
+  model,
   className,
 }: {
   error: string;
   only?: readonly CliErrorHint[];
+  model?: string;
   className?: string;
 }) {
   const hint = cliErrorHint(error);
   if (!hint || (only && !only.includes(hint))) return null;
   return (
     <p className={cn("text-[13px] text-muted-foreground", className)}>
-      <FixText hint={hint} />
+      <FixText hint={hint} model={model} />
     </p>
   );
 }
@@ -139,7 +153,7 @@ export function EvaluatorStatusLine({
         <p className="font-medium text-destructive">The evaluator can&apos;t run: {error}</p>
         <p className="mt-0.5 text-muted-foreground">
           <FixText hint={cliErrorHint(error) === "login" ? "login" : "install"} />{" "}
-          {/* After installing or logging in; the server checks a missing CLI again after 10 seconds. */}
+          {/* After installing or logging in; the server checks a missing CLI again after 2 seconds. */}
           <RetryButton onClick={onRetry}>Check again</RetryButton>
         </p>
       </div>

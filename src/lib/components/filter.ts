@@ -3,9 +3,6 @@ interface Searchable {
   shortLabel: string;
   aliases: string[];
   examples: string[];
-  /** The card's text (intro and sections), so "consistent hashing" finds the cards that explain it. */
-  intro?: string;
-  sections?: Record<string, string>;
 }
 
 /** Lower case, Markdown emphasis and code marks dropped, every run of whitespace one space. */
@@ -17,10 +14,18 @@ function normalise(text: string): string {
     .trim();
 }
 
-/** Lower-cased text the library search matches against: name, short label, aliases, examples and the card's text. */
-export function searchTextOf(doc: Searchable): string {
-  const body = [doc.intro ?? "", ...Object.values(doc.sections ?? {})];
-  return [doc.name, doc.shortLabel, ...doc.aliases, ...doc.examples, ...body].map(normalise).join("\n");
+/** A component's search terms, lower-cased: name, short label, aliases and examples. Small: sent with each card. */
+export function searchTermsOf(doc: Searchable): string {
+  return [doc.name, doc.shortLabel, ...doc.aliases, ...doc.examples].map(normalise).join("\n");
+}
+
+/**
+ * What the library search matches against: the terms and the text the card shows (its intro and
+ * sections, read from the page rather than sent twice), so "consistent hashing" finds the cards that
+ * explain it.
+ */
+export function searchTextOf(terms: string, shownText: string): string {
+  return `${terms}\n${normalise(shownText)}`;
 }
 
 /** Items whose search text contains the trimmed, case-insensitive query; all items for a blank query. */

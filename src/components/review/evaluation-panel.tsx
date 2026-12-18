@@ -222,7 +222,12 @@ export function EvaluationPanel({
                 <div>{view.summary?.error ?? "No reason was recorded."}</div>
                 {/* `claude --version` works without a login, so only a run tells; installing is the status line's. */}
                 {view.summary?.error && (
-                  <CliErrorFix error={view.summary.error} only={["login", "timeout"]} className="mt-1" />
+                  <CliErrorFix
+                    error={view.summary.error}
+                    only={["login", "timeout"]}
+                    model={view.summary.model}
+                    className="mt-1"
+                  />
                 )}
               </AlertDescription>
             </Alert>

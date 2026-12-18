@@ -167,11 +167,14 @@ async function runEvaluation(
   startedAt: string,
   last: EvaluationOutcome | undefined,
 ): Promise<void> {
+  // Kept on a failed run too, so the advice after a timeout can name the model that ran.
+  let model: string | undefined;
   try {
     const attempt = await requireAttempt(slug, id);
     const elements = (await getScene(slug, id))?.elements ?? [];
     const graph = extractGraph(elements);
     const settings = await getSettings();
+    model = settings.evaluatorModel;
     const keyPointIds = question.keyPoints.map((k) => k.id);
     const prompt = buildEvaluationPrompt({
       question,
@@ -220,6 +223,7 @@ async function runEvaluation(
       startedAt,
       finishedAt: new Date().toISOString(),
       error,
+      ...(model && { model }),
       ...(last && { last }),
     };
     await setEvaluationSummary(slug, id, failed).catch((e: unknown) =>
@@ -237,9 +241,13 @@ export async function getEvaluation(slug: string, id: string): Promise<Evaluatio
  * this process reads as failed: its run died with an earlier server (or could not record its end).
  */
 export async function getEvaluationState(slug: string, id: string): Promise<EvaluationState> {
+  const key = jobKey(slug, id);
+  // The job is looked for both before and after the read: one that ends while attempt.json is read
+  // (its final write lands just after) or starts meanwhile is alive, not dead.
+  const hadJob = state.running.has(key);
   const attempt = await requireAttempt(slug, id);
   let summary = attempt.evaluation ?? null;
-  if (summary?.status === "running" && !state.running.has(jobKey(slug, id))) {
+  if (summary?.status === "running" && !hadJob && !state.running.has(key)) {
     summary = failedRun(summary, summary.bootId === runContext().bootId ? STALE_RUN_ERROR : DEAD_RUN_ERROR);
   }
   const result = await getEvaluation(slug, id);

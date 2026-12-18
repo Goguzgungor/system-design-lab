@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { REVIEW_SECTIONS, type ReviewSection } from "@/lib/review/sections";
+import { REVIEW_SECTIONS, reviewSectionId, type ReviewSection } from "@/lib/review/sections";
 import { cn } from "@/lib/utils";
 
 /** Space kept above a section scrolled to, below the nav (scroll-mt-16 on the sections). */
@@ -12,15 +12,28 @@ function sectionsOf(nav: HTMLElement | null): HTMLElement[] {
   return [...(nav?.parentElement?.querySelectorAll<HTMLElement>("[data-review-section]") ?? [])];
 }
 
+/** Scrolls `section` of the nav's page to the top (below the nav) and focuses it. */
+function scrollToSection(nav: HTMLElement | null, id: ReviewSection, smooth: boolean): boolean {
+  const section = sectionsOf(nav).find((s) => s.dataset.reviewSection === id);
+  if (!section) return false;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  section.scrollIntoView({ block: "start", behavior: smooth && !reduce ? "smooth" : "auto" });
+  section.focus({ preventScroll: true });
+  return true;
+}
+
 /**
  * The review page's sections as a bar that stays at the top: a long page (an evaluation, the
  * comparison, key points, notes, the reference) is one click from each part. The section in view is
- * marked. Sections are looked up inside this page only (see reviewSection in lib/review/sections).
+ * marked. Sections are looked up inside this page only (see reviewSection in lib/review/sections);
+ * their links name the attempt, and a page opened from one starts at its section.
  */
-export function ReviewNav() {
+export function ReviewNav({ attemptId }: { attemptId: string }) {
   const navRef = useRef<HTMLElement>(null);
   // The section last jumped to: of sections side by side (key points and notes), it is the one marked.
   const pickedRef = useRef<ReviewSection | null>(null);
+  // Whether a linked section was looked for (once: a page shown again by Back keeps its scroll).
+  const arrivedRef = useRef(false);
   const [current, setCurrent] = useState<ReviewSection | null>(null);
 
   useEffect(() => {
@@ -42,6 +55,11 @@ export function ReviewNav() {
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(update);
     };
+    if (!arrivedRef.current) {
+      arrivedRef.current = true;
+      const linked = REVIEW_SECTIONS.find(({ id }) => window.location.hash === `#${reviewSectionId(attemptId, id)}`);
+      if (linked && scrollToSection(nav, linked.id, false)) pickedRef.current = linked.id;
+    }
     update();
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
@@ -50,16 +68,14 @@ export function ReviewNav() {
       window.removeEventListener("resize", onScroll);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [attemptId]);
 
   function go(id: ReviewSection) {
-    const section = sectionsOf(navRef.current).find((s) => s.dataset.reviewSection === id);
-    if (!section) return;
+    if (!scrollToSection(navRef.current, id, true)) return;
     pickedRef.current = id;
     setCurrent(id);
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
-    section.focus({ preventScroll: true });
+    // The address names the section, as a followed link's would: it can be copied from there.
+    window.history.replaceState(null, "", `#${reviewSectionId(attemptId, id)}`);
   }
 
   return (
@@ -71,9 +87,11 @@ export function ReviewNav() {
       {REVIEW_SECTIONS.map(({ id, label }) => (
         <a
           key={id}
-          href={`#${id}`}
+          href={`#${reviewSectionId(attemptId, id)}`}
           aria-current={current === id ? "location" : undefined}
           onClick={(event) => {
+            // A modified click opens the link elsewhere, as links do.
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             go(id);
           }}

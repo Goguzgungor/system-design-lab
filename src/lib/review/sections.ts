@@ -10,10 +10,22 @@ export const REVIEW_SECTIONS = [
 export type ReviewSection = (typeof REVIEW_SECTIONS)[number]["id"];
 
 /**
- * Props for a review section's wrapper: a target of the in-page nav, focusable when jumped to, and
- * scrolled to below the sticky nav. A data attribute rather than an id: Next keeps a review left with
- * Back in the document (hidden), and its ids would repeat this one's.
+ * A review section's element id, the target of a link to it ("…/review#notes-<attempt id>"). It names
+ * the attempt: Next keeps a review left with Back in the document (hidden), and plain ids would repeat.
  */
-export function reviewSection(id: ReviewSection, className = "") {
-  return { "data-review-section": id, tabIndex: -1, className: `scroll-mt-16 outline-none ${className}`.trim() };
+export function reviewSectionId(attemptId: string, id: ReviewSection): string {
+  return `${id}-${attemptId}`;
+}
+
+/**
+ * Props for a review section's wrapper: a target of the in-page nav and of links (see
+ * reviewSectionId), focusable when jumped to, and scrolled to below the sticky nav.
+ */
+export function reviewSection(attemptId: string, id: ReviewSection, className = "") {
+  return {
+    id: reviewSectionId(attemptId, id),
+    "data-review-section": id,
+    tabIndex: -1,
+    className: `scroll-mt-16 outline-none ${className}`.trim(),
+  };
 }

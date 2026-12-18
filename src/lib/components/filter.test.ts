@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { filterItems, searchTextOf } from "./filter";
+import { filterItems, searchTermsOf, searchTextOf } from "./filter";
 
 const docs = [
   { name: "Load Balancer", shortLabel: "LB", aliases: ["ALB", "reverse proxy"], examples: ["NGINX", "HAProxy"] },
   { name: "Event Stream", shortLabel: "Stream", aliases: ["log"], examples: ["Apache Kafka"] },
 ];
-const items = docs.map((d) => ({ name: d.name, searchText: searchTextOf(d) }));
+const items = docs.map((d) => ({ name: d.name, searchText: searchTermsOf(d) }));
 const names = (q: string) => filterItems(items, q).map((i) => i.name);
 
 describe("filterItems", () => {
@@ -30,16 +30,16 @@ describe("filterItems", () => {
     expect(names("zzz")).toEqual([]);
   });
 
-  it("matches the card's text too, across line breaks and Markdown", () => {
-    const withBody = [
-      {
-        ...docs[0],
-        intro: "Spreads requests over servers.",
-        sections: { "When to use": "Use **consistent\nhashing** to keep sessions sticky.", "Trade-offs": "", "Interview tips": "" },
-      },
-      { ...docs[1], intro: "An append-only log.", sections: { "When to use": "", "Trade-offs": "", "Interview tips": "" } },
-    ].map((d) => ({ name: d.name, searchText: searchTextOf(d) }));
-    expect(filterItems(withBody, "consistent hashing").map((i) => i.name)).toEqual(["Load Balancer"]);
-    expect(filterItems(withBody, "append-only  LOG").map((i) => i.name)).toEqual(["Event Stream"]);
+  it("matches the text a card shows too, across line breaks and Markdown marks", () => {
+    // The card's text as the page renders it (read from the page, not sent a second time).
+    const shown = [
+      "Spreads requests over servers.\nUse consistent\nhashing to keep sessions sticky.",
+      "An append-only `log`.",
+    ];
+    const withText = docs.map((d, i) => ({ name: d.name, searchText: searchTextOf(searchTermsOf(d), shown[i]) }));
+    expect(filterItems(withText, "consistent hashing").map((i) => i.name)).toEqual(["Load Balancer"]);
+    expect(filterItems(withText, "append-only  LOG").map((i) => i.name)).toEqual(["Event Stream"]);
+    // Before the page's text is read, the terms still match.
+    expect(filterItems(withText, "kafka").map((i) => i.name)).toEqual(["Event Stream"]);
   });
 });

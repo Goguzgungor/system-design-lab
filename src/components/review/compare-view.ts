@@ -203,15 +203,26 @@ export interface OpenedView {
 }
 
 /**
- * Whether a pane opens its view again: only for a new scene, a new size or a new key. Anything else
- * (a re-render, or fresh but equal server data after a refresh) leaves the owner's pan and zoom.
+ * What a pane does with its view: "open" opens it again (a new scene or key, or a new size of a view
+ * the owner has not `moved`); "keep" keeps the owner's pan and zoom at a new size (see keepCenter,
+ * e.g. on Focus or Show both); null leaves it (a re-render, or fresh but equal data after a refresh).
  */
-export function opensAgain(opened: OpenedView | null, next: OpenedView): boolean {
-  return (
-    !opened ||
-    opened.elements !== next.elements ||
-    opened.width !== next.width ||
-    opened.height !== next.height ||
-    opened.key !== next.key
-  );
+export function viewChange(opened: OpenedView | null, next: OpenedView, moved: boolean): "open" | "keep" | null {
+  if (!opened || opened.elements !== next.elements || opened.key !== next.key) return "open";
+  if (opened.width === next.width && opened.height === next.height) return null;
+  return moved ? "keep" : "open";
+}
+
+/** `view` for a pane resized from `from` to `to`: the same zoom, and the same point in the middle. */
+export function keepCenter(view: View, from: Size, to: Size): View {
+  return {
+    zoom: view.zoom,
+    scrollX: view.scrollX + (to.width - from.width) / 2 / view.zoom,
+    scrollY: view.scrollY + (to.height - from.height) / 2 / view.zoom,
+  };
+}
+
+/** Whether two views are the same, give or take rounding (a pan or a zoom is not). */
+export function sameView(a: View, b: View): boolean {
+  return Math.abs(a.zoom - b.zoom) < 1e-6 && Math.abs(a.scrollX - b.scrollX) < 1e-3 && Math.abs(a.scrollY - b.scrollY) < 1e-3;
 }

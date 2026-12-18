@@ -52,6 +52,16 @@ describe("CliErrorFix", () => {
     const html = renderToStaticMarkup(<CliErrorFix error="timed out after 5 minutes" />);
     expect(html).toMatch(/<a[^>]*href="\/settings"[^>]*>Settings<\/a>/);
     expect(text(html)).toMatch(/sonnet[\s\S]*CLAUDE_TIMEOUT_MS/);
+    expect(text(html)).not.toContain("Opus");
+  });
+
+  it("names the model that ran out of time", () => {
+    const opus = text(renderToStaticMarkup(<CliErrorFix error="timed out after 5 minutes" model="opus" />));
+    expect(opus).toMatch(/^Opus can take several minutes: switch the model to sonnet in Settings/);
+    const sonnet = text(renderToStaticMarkup(<CliErrorFix error="timed out after 5 minutes" model="sonnet" />));
+    expect(sonnet).toBe("Sonnet ran out of time: try again, or start the app with a higher CLAUDE_TIMEOUT_MS.");
+    const other = text(renderToStaticMarkup(<CliErrorFix error="timed out after 5 minutes" model="fable" />));
+    expect(other).toMatch(/^The run with fable ran out of time: switch the model to sonnet/);
   });
 
   it("adds nothing to other errors, or to kinds it was not asked for", () => {

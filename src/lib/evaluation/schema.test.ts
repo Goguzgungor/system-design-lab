@@ -5,6 +5,7 @@ import {
   parseEvaluationOutput,
   storedEvaluationSchema,
   storedFollowUpsSchema,
+  unescapeNewlines,
 } from "./schema";
 import { DIMENSIONS } from "./types";
 
@@ -170,5 +171,34 @@ describe("double-escaped newlines in the model's text", () => {
       feedback: mixed,
       idealAnswer: "One line.",
     });
+  });
+});
+
+describe("unescapeNewlines", () => {
+  it("unescapes text that reads as escaped Markdown: a paragraph break or list lines", () => {
+    expect(unescapeNewlines("Good.\\n\\nNext.")).toBe("Good.\n\nNext.");
+    expect(unescapeNewlines("Gaps:\\n- cache\\n- queue")).toBe("Gaps:\n- cache\n- queue");
+    expect(unescapeNewlines("Steps:\\n1. shard")).toBe("Steps:\n1. shard");
+    expect(unescapeNewlines("Gaps:\\n* cache")).toBe("Gaps:\n* cache");
+    // Two or more line breaks outside code.
+    expect(unescapeNewlines("One.\\nTwo.\\nThree.")).toBe("One.\nTwo.\nThree.");
+  });
+
+  it("leaves a single literal backslash-n in prose alone", () => {
+    expect(unescapeNewlines("Lines end in \\n on Unix.")).toBe("Lines end in \\n on Unix.");
+  });
+
+  it("never touches a backslash-n inside code", () => {
+    const inline = "Split with `line.split(\"\\n\")` first.\\n\\nThen count.";
+    expect(unescapeNewlines(inline)).toBe("Split with `line.split(\"\\n\")` first.\n\nThen count.");
+    expect(unescapeNewlines("Use `a\\nb` and `c\\nd`.")).toBe("Use `a\\nb` and `c\\nd`.");
+    const fenced = "Example:\\n\\n```js\\nconst s = \"a\\nb\";\\n```";
+    // The fence is code: its own escapes stay (it reads as a one-line code span then).
+    expect(unescapeNewlines(fenced)).toBe("Example:\n\n```js\\nconst s = \"a\\nb\";\\n```");
+  });
+
+  it("never touches \\r\\n", () => {
+    expect(unescapeNewlines("RESP frames end in \\r\\n.")).toBe("RESP frames end in \\r\\n.");
+    expect(unescapeNewlines("Ends in \\r\\n.\\n\\n- next")).toBe("Ends in \\r\\n.\n\n- next");
   });
 });

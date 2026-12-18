@@ -113,7 +113,7 @@ export function AttemptsTable({
               <TableHead className="w-24 pl-4">Attempt</TableHead>
               <TableHead className="w-24">Started</TableHead>
               <TableHead className="w-20">Time</TableHead>
-              <TableHead className="w-28">Status</TableHead>
+              <TableHead className="w-36">Status</TableHead>
               <TableHead>Evaluation</TableHead>
               <TableHead className="w-32 pr-3 text-right">
                 <span className="sr-only">Actions</span>
@@ -148,7 +148,7 @@ export function AttemptsTable({
                     {finished && attempt.finishedEmpty ? (
                       // Doesn't make the question solved (see computeProgress).
                       <span
-                        className="inline-flex items-center gap-1.5"
+                        className="inline-flex flex-wrap items-center gap-x-1.5"
                         title="Nothing drawn and no notes: doesn't count towards Solved"
                       >
                         <StatusIcon status="in-progress" />
