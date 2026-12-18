@@ -1,0 +1,180 @@
+"use client";
+
+import { Maximize2Icon, TriangleAlertIcon } from "lucide-react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useResolvedTheme } from "@/hooks/use-theme";
+import { layoutGraph, referenceSkeletons } from "@/lib/canvas/layout";
+import { parseGraphBlock } from "@/lib/content/parse";
+import type { Graph } from "@/lib/content/schema";
+import type { ResolvedTheme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
+
+const EXPORT_PADDING = 16;
+/** Opened larger, labels stay readable: below this scale the dialog scrolls instead of shrinking. */
+const EXPANDED_MIN_SCALE = 0.7;
+
+interface RenderedSvg {
+  markup: string;
+  width: number;
+  height: number;
+}
+
+type ParsedGraph = { graph: Graph; errors?: undefined } | { graph?: undefined; errors: string[] };
+
+function parse(graph: Graph | string): ParsedGraph {
+  if (typeof graph !== "string") return { graph };
+  const result = parseGraphBlock(graph, 2);
+  return result.value ? { graph: result.value } : { errors: result.errors };
+}
+
+async function renderSvg(graph: Graph, theme: ResolvedTheme): Promise<RenderedSvg> {
+  const [{ convertToExcalidrawElements, exportToSvg }] = await Promise.all([
+    import("@excalidraw/excalidraw"),
+    // Excalifont comes from an @font-face in globals.css. Loading it first makes the label
+    // measurement (and wrapping) inside convertToExcalidrawElements match the rendered text.
+    document.fonts.load("16px Excalifont"),
+  ]);
+  const svg = await exportToSvg({
+    elements: convertToExcalidrawElements(referenceSkeletons(graph)),
+    appState: { exportBackground: false, exportWithDarkMode: theme === "dark" },
+    files: null,
+    exportPadding: EXPORT_PADDING,
+    // The SVG is inlined into the page, so it uses the page's Excalifont: no font download from
+    // Excalidraw's CDN and no subsetting worker (which cannot start under a bundler).
+    skipInliningFonts: true,
+  });
+  const width = Number(svg.getAttribute("width"));
+  const height = Number(svg.getAttribute("height"));
+  // Sized by CSS from the viewBox.
+  svg.removeAttribute("width");
+  svg.removeAttribute("height");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  return { markup: svg.outerHTML, width, height };
+}
+
+/** Fits the available width, never upscaled, never below `minScale` (the container scrolls then). */
+function sizeStyle(width: number, height: number, minScale = 0): CSSProperties {
+  return {
+    width: "100%",
+    maxWidth: `${width}px`,
+    ...(minScale > 0 ? { minWidth: `${Math.round(width * minScale)}px` } : {}),
+    aspectRatio: `${width} / ${height}`,
+  };
+}
+
+/**
+ * Read-only reference diagram for a `graph` block, drawn in Excalidraw's hand-drawn style and
+ * following the app theme. Inline it always fits as an overview; "Enlarge" (or a click on the
+ * drawing) opens it at a readable size. A YAML string is validated first; invalid input shows
+ * the validation errors instead.
+ */
+export function GraphDiagram({ graph, className }: { graph: Graph | string; className?: string }) {
+  const parsed = useMemo(() => parse(graph), [graph]);
+  if (!parsed.graph) return <DiagramError className={className} details={parsed.errors} />;
+  return <Diagram graph={parsed.graph} className={className} />;
+}
+
+type RenderState =
+  | { graph: Graph; svg: RenderedSvg; error?: undefined }
+  | { graph: Graph; svg?: undefined; error: string };
+
+function Diagram({ graph, className }: { graph: Graph; className?: string }) {
+  const theme = useResolvedTheme();
+  const [state, setState] = useState<RenderState | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const estimate = useMemo(() => {
+    const { width, height } = layoutGraph(graph);
+    return { width: width + 2 * EXPORT_PADDING, height: height + 2 * EXPORT_PADDING };
+  }, [graph]);
+
+  useEffect(() => {
+    let cancelled = false;
+    renderSvg(graph, theme).then(
+      (svg) => {
+        if (!cancelled) setState({ graph, svg });
+      },
+      (error: unknown) => {
+        if (!cancelled) setState({ graph, error: error instanceof Error ? error.message : String(error) });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [graph, theme]);
+
+  // After a theme switch the previous drawing stays up until the new one is ready.
+  const current = state?.graph === graph ? state : null;
+  if (current?.error !== undefined) return <DiagramError className={className} details={[current.error]} />;
+  const svg = current?.svg;
+  const title = graph.title ?? "Architecture diagram";
+
+  return (
+    <figure data-slot="graph-diagram" className={cn("my-5 overflow-hidden rounded-lg border bg-card", className)}>
+      <div className="p-3">
+        {svg ? (
+          <div
+            role="img"
+            aria-label={title}
+            title="Click to enlarge"
+            className="mx-auto cursor-zoom-in [&>svg]:block [&>svg]:size-full"
+            style={sizeStyle(svg.width, svg.height)}
+            onClick={() => setExpanded(true)}
+            dangerouslySetInnerHTML={{ __html: svg.markup }}
+          />
+        ) : (
+          <div role="img" aria-label={title} aria-busy="true">
+            <Skeleton className="mx-auto rounded-md" style={sizeStyle(estimate.width, estimate.height)} />
+          </div>
+        )}
+      </div>
+      <figcaption className="flex min-h-9 items-center gap-2 border-t py-1 pr-1.5 pl-3 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate">{graph.title}</span>
+        <Dialog open={expanded} onOpenChange={setExpanded}>
+          <DialogTrigger render={<Button variant="ghost" size="xs" disabled={!svg} className="text-muted-foreground" />}>
+            <Maximize2Icon />
+            Enlarge
+          </DialogTrigger>
+          {svg && (
+            <DialogContent className="flex max-h-[92vh] flex-col gap-3 sm:max-w-[min(96vw,1800px)]">
+              <DialogTitle className="pr-8">{title}</DialogTitle>
+              <div className="min-h-0 overflow-auto rounded-lg border bg-card p-3">
+                <div
+                  className="mx-auto [&>svg]:block [&>svg]:size-full"
+                  style={sizeStyle(svg.width, svg.height, EXPANDED_MIN_SCALE)}
+                  dangerouslySetInnerHTML={{ __html: svg.markup }}
+                />
+              </div>
+            </DialogContent>
+          )}
+        </Dialog>
+      </figcaption>
+    </figure>
+  );
+}
+
+function DiagramError({ details, className }: { details: string[]; className?: string }) {
+  return (
+    <div
+      data-slot="graph-diagram-error"
+      role="alert"
+      className={cn(
+        "my-5 flex gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm",
+        className,
+      )}
+    >
+      <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <div className="min-w-0">
+        <p className="font-medium text-destructive">This diagram could not be drawn</p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-4 font-mono text-xs text-muted-foreground">
+          {details.map((detail, index) => (
+            <li key={index}>{detail}</li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}

@@ -12,8 +12,20 @@ interface Box {
   height: number;
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** Rough size of an arrow label (Excalifont, 14px), so the layout leaves room for it between shapes. */
+function edgeLabelSize(label: string): { width: number; height: number } {
+  return { width: Math.ceil(label.length * 7.5) + 12, height: 24 };
+}
+
 export function layoutGraph(graph: Graph): {
   nodes: Record<string, Box>;
+  /** Routed polyline per edge (same order as `graph.edges`), from the source boundary to the target boundary. */
+  edges: Point[][];
   width: number;
   height: number;
 } {
@@ -25,7 +37,9 @@ export function layoutGraph(graph: Graph): {
     sizes[n.id] = SIZE_FOR(shapeFor(COMPONENT_CATEGORY_BY_ID[n.type]));
     g.setNode(n.id, { ...sizes[n.id] });
   }
-  for (const e of graph.edges) g.setEdge(e.from, e.to);
+  for (const e of graph.edges) {
+    g.setEdge(e.from, e.to, e.label ? { ...edgeLabelSize(e.label), labelpos: "c" } : {});
+  }
   layout(g);
 
   const nodes: Record<string, Box> = {};
@@ -39,11 +53,16 @@ export function layoutGraph(graph: Graph): {
     width = Math.max(width, box.x + w);
     height = Math.max(height, box.y + h);
   }
-  return { nodes, width, height };
+  const edges = graph.edges.map((e) => g.edge(e.from, e.to).points.map(({ x, y }: Point) => ({ x, y })));
+  for (const p of edges.flat()) {
+    width = Math.max(width, p.x);
+    height = Math.max(height, p.y);
+  }
+  return { nodes, edges, width, height };
 }
 
 export function referenceSkeletons(graph: Graph): ExcalidrawElementSkeleton[] {
-  const { nodes } = layoutGraph(graph);
+  const { nodes, edges } = layoutGraph(graph);
   const out: ExcalidrawElementSkeleton[] = [];
   for (const n of graph.nodes) {
     const name = COMPONENT_NAME_BY_ID[n.type];
@@ -52,11 +71,21 @@ export function referenceSkeletons(graph: Graph): ExcalidrawElementSkeleton[] {
     const { x, y } = nodes[n.id];
     out.push(componentSkeleton({ id: n.type, name }, { x, y }, { elementId: `ref-${n.id}`, label }));
   }
-  for (const e of graph.edges) {
+  graph.edges.forEach((e, i) => {
+    // Binding alone does not move an arrow, so it follows the routed polyline explicitly.
+    const route = edges[i];
+    const { x, y } = route[0];
+    const points = route.map((p) => [p.x - x, p.y - y]);
+    const xs = points.map((p) => p[0]);
+    const ys = points.map((p) => p[1]);
     out.push({
       type: "arrow",
-      x: 0,
-      y: 0,
+      x,
+      y,
+      points,
+      width: Math.max(...xs) - Math.min(...xs),
+      height: Math.max(...ys) - Math.min(...ys),
+      roundness: { type: 2 },
       start: { id: `ref-${e.from}` },
       end: { id: `ref-${e.to}` },
       endArrowhead: "arrow",
@@ -64,6 +93,6 @@ export function referenceSkeletons(graph: Graph): ExcalidrawElementSkeleton[] {
       ...(e.style === "dashed" ? { strokeStyle: "dashed" } : {}),
       ...(e.label ? { label: { text: e.label, fontSize: 14 } } : {}),
     } as ExcalidrawElementSkeleton);
-  }
+  });
   return out;
 }

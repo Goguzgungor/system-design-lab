@@ -4,10 +4,24 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * Excalidraw's hand-drawn font (Latin subset). Reference diagrams are exported to inline SVG
+ * without embedded fonts, so their text uses this face; it also lets labels be measured before export.
+ */
+@font-face {
+  font-family: Excalifont;
+  src: url("../../node_modules/@excalidraw/excalidraw/dist/prod/fonts/Excalifont/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.woff2")
+    format("woff2");
+  font-display: swap;
+  unicode-range: U+20-7e, U+a0-a3, U+a5-a6, U+a8-ab, U+ad-b1, U+b4, U+b6-b8, U+ba-ff, U+131, U+152-153, U+2bc, U+2c6,
+    U+2da, U+2dc, U+304, U+308, U+2013-2014, U+2018-201a, U+201c-201e, U+2020, U+2022, U+2024-2026, U+2030,
+    U+2039-203a, U+20ac, U+2122, U+2212;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
+  --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
