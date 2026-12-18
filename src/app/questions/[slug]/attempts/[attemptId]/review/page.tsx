@@ -7,7 +7,10 @@ import { Suspense, type ReactNode } from "react";
 import { EvaluationResult } from "@/components/attempts/evaluation-result";
 import { DifficultyBadge } from "@/components/questions/difficulty-badge";
 import { StartAttemptButton } from "@/components/questions/start-attempt-button";
+import { RefreshOnReturn } from "@/components/refresh-on-return";
 import { DiagramCompare } from "@/components/review/diagram-compare";
+import { EvaluationPanel } from "@/components/review/evaluation-panel";
+import { FollowUps } from "@/components/review/follow-ups";
 import { KeypointChecklist } from "@/components/review/keypoint-checklist";
 import { ReferenceSolution } from "@/components/review/reference-solution";
 import { pickReferenceSections } from "@/components/review/reference-tabs";
@@ -17,8 +20,11 @@ import { getAttempt, getScene, isValidAttemptId, listAttempts } from "@/lib/atte
 import { extractGraph } from "@/lib/canvas/extract";
 import { keyPointHints } from "@/lib/canvas/signals";
 import { getQuestion } from "@/lib/content/load";
+import { getEvaluationState, getFollowUps } from "@/lib/evaluation/runner";
+import { evaluationView } from "@/lib/evaluation/view";
 import { formatDateTime, formatDuration, isOverTimeLimit } from "@/lib/format";
 import { attemptHref, questionHref } from "@/lib/routes";
+import { getSettings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 
 /** Content is the same for every request. */
@@ -49,13 +55,21 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
   const question = await loadQuestion(slug);
   if (!question || !isValidAttemptId(attemptId)) notFound();
 
-  // The attempt, its drawing and its siblings (for its number) are read per request.
+  // The attempt, its drawing, its siblings (for its number) and its evaluation are read per request.
   await connection();
   const attempt = await getAttempt(slug, attemptId);
   if (!attempt) notFound();
   // Only a finished attempt has a review; an open one carries on in the workspace.
   if (attempt.status !== "finished") redirect(attemptHref(slug, attemptId));
-  const [scene, attempts] = await Promise.all([getScene(slug, attemptId), listAttempts(slug)]);
+  const [scene, attempts, evaluation, settings] = await Promise.all([
+    getScene(slug, attemptId),
+    listAttempts(slug),
+    getEvaluationState(slug, attemptId),
+    getSettings(),
+  ]);
+  // Only the latest run's result counts, once that run is done.
+  const { current } = evaluationView(evaluation);
+  const followUps = current ? await getFollowUps(slug, attemptId) : [];
 
   // Newest first, so the first attempt ever made is number 1.
   const index = attempts.findIndex((a) => a.id === attempt.id);
@@ -120,7 +134,19 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
         </div>
       </header>
 
-      {/* Evaluation panel: added here in a later step (the AI interviewer's feedback). */}
+      <div className="mt-8">
+        <EvaluationPanel slug={slug} attemptId={attempt.id} state={evaluation} settings={settings}>
+          {current && (
+            <FollowUps
+              key={current.sessionId}
+              slug={slug}
+              attemptId={attempt.id}
+              sessionId={current.sessionId}
+              followUps={followUps}
+            />
+          )}
+        </EvaluationPanel>
+      </div>
 
       <div className="mt-8">
         <DiagramCompare scene={scene} graph={question.graph} />
@@ -136,6 +162,7 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
           keyPoints={question.keyPoints}
           selfCheck={attempt.selfCheck}
           hints={hints}
+          evaluation={current && { keyPoints: current.keyPoints }}
         />
         <YourNotes notes={attempt.notes} />
       </div>
@@ -148,6 +175,10 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
           followUpQuestions={question.followUpQuestions}
         />
       </div>
+
+      {/* Back (or Change → Settings → Back) shows this page again: re-read the evaluation, its follow-ups,
+          the self-check and the settings, which may have changed elsewhere meanwhile. */}
+      <RefreshOnReturn />
     </>
   );
 }

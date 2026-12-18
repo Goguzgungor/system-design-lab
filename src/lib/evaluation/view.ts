@@ -1,0 +1,155 @@
+import type { EvaluationSummary } from "@/lib/attempts/types";
+import { verdictLabel } from "@/lib/labels";
+import {
+  DIMENSIONS,
+  GAP_SEVERITIES,
+  KEY_POINT_STATUSES,
+  type DimensionId,
+  type EvaluationResult,
+  type EvaluationState,
+  type FollowUp,
+  type GapSeverity,
+  type KeyPointStatus,
+  type RubricScore,
+} from "./types";
+
+/** How the review page shows an attempt's evaluation (browser-safe helpers). */
+
+/** How often the page asks for the status of a running evaluation. */
+export const POLL_INTERVAL_MS = 2000;
+/** A run still going after this long probably died with a server restart (it times out after 5 minutes). */
+export const TAKING_LONG_AFTER_SECONDS = 5 * 60;
+
+export type EvaluationPhase = "never" | "running" | "error" | "done";
+
+export interface EvaluationView {
+  phase: EvaluationPhase;
+  summary: EvaluationSummary | null;
+  /** The latest run's result: only when that run is done (and its file could be read). */
+  current?: EvaluationResult;
+  /** A result left from an earlier run while the latest is running or failed; never to be shown as current. */
+  previous?: EvaluationResult;
+}
+
+/** The latest summary's status decides what is shown; a result only counts as current once that run is done. */
+export function evaluationView({ summary, result }: EvaluationState): EvaluationView {
+  if (!summary) return { phase: "never", summary: null };
+  if (summary.status === "done") return result ? { phase: "done", summary, current: result } : { phase: "done", summary };
+  const phase = summary.status;
+  return result ? { phase, summary, previous: result } : { phase, summary };
+}
+
+export interface PollStep {
+  /** Poll again: the run is still going. */
+  continue: boolean;
+  /** Re-render the page's server parts (the header's score, the key points' assessments, the follow-ups). */
+  refresh: boolean;
+  toast: { tone: "success" | "error"; title: string; description?: string } | null;
+  /** The run (by its start time) whose end has been announced. */
+  announced: string | null;
+}
+
+/**
+ * What to do with one poll's answer while following a run: keep going while it runs; once it ended,
+ * refresh the page and announce the outcome, once per run (`announced` carries over between polls).
+ */
+export function pollStep(next: EvaluationState, announced: string | null): PollStep {
+  const { summary } = next;
+  if (summary?.status === "running") return { continue: true, refresh: false, toast: null, announced };
+  if (!summary || announced === summary.startedAt) return { continue: false, refresh: true, toast: null, announced };
+  const toast: PollStep["toast"] =
+    summary.status === "done"
+      ? {
+          tone: "success",
+          title: "The interviewer's evaluation is ready",
+          ...(summary.score !== undefined &&
+            summary.verdict && { description: `${summary.score}/100 · ${verdictLabel(summary.verdict)}` }),
+        }
+      : { tone: "error", title: "The evaluation failed", ...(summary.error && { description: summary.error }) };
+  return { continue: false, refresh: true, toast, announced: summary.startedAt };
+}
+
+/**
+ * Starting was refused with a conflict (409): show the server's latest state, and follow it without an
+ * error when a run is going (started meanwhile, e.g. in another tab); otherwise say why it didn't start.
+ */
+export function startConflictOutcome(
+  latest: EvaluationState | null,
+  message: string,
+): { state: EvaluationState | null; startError: string | null } {
+  return { state: latest, startError: latest?.summary?.status === "running" ? null : message };
+}
+
+const answeredAtMs = (f: FollowUp) => (f.answeredAt ? Date.parse(f.answeredAt) : Number.NaN);
+
+/**
+ * The server's follow-ups (they may have been answered elsewhere), with the answers graded on this page
+ * kept where the server data is older: the newer answer wins.
+ */
+export function mergeFollowUps(server: readonly FollowUp[], gradedHere: readonly FollowUp[]): FollowUp[] {
+  const local = new Map(gradedHere.map((f) => [f.index, f]));
+  return server.map((s) => {
+    const l = local.get(s.index);
+    if (!l?.grade) return s;
+    if (!s.grade) return l;
+    return answeredAtMs(l) > answeredAtMs(s) ? l : s;
+  });
+}
+
+/**
+ * What the user can do about a CLI error: log in (the CLI starts, but has no valid login or API key) or
+ * install it (not found); null when it is something else (a timeout, a bad answer).
+ */
+export function cliErrorHint(error: string): "login" | "install" | null {
+  if (/\blog(?:ged)? ?in\b|api[ _-]?key|\bauth\b|oauth|authenticat|unauthori[sz]ed|credential|\b401\b/i.test(error)) {
+    return "login";
+  }
+  if (/not found|ENOENT/i.test(error)) return "install";
+  return null;
+}
+
+/** Critical first, then major, then minor; the evaluator's order within a severity. */
+export function sortGapsBySeverity<T extends { severity: GapSeverity }>(gaps: readonly T[]): T[] {
+  return [...gaps].sort((a, b) => GAP_SEVERITIES.indexOf(a.severity) - GAP_SEVERITIES.indexOf(b.severity));
+}
+
+/** Whole seconds from `startedAt` to `now`; 0 for a start in the future or an unreadable date. */
+export function elapsedSeconds(startedAt: string, now: number): number {
+  const start = Date.parse(startedAt);
+  if (Number.isNaN(start)) return 0;
+  return Math.max(0, Math.floor((now - start) / 1000));
+}
+
+export function isTakingLong(seconds: number): boolean {
+  return seconds >= TAKING_LONG_AFTER_SECONDS;
+}
+
+export interface DimensionRow {
+  id: DimensionId;
+  label: string;
+  score: RubricScore;
+  justification: string;
+}
+
+/** The scored dimensions in rubric order, with their labels. */
+export function dimensionRows({ dimensions }: Pick<EvaluationResult, "dimensions">): DimensionRow[] {
+  return DIMENSIONS.flatMap(({ id, label }) => {
+    const scored = dimensions.find((d) => d.id === id);
+    return scored ? [{ id, label, score: scored.score, justification: scored.justification }] : [];
+  });
+}
+
+export function keyPointCoverage(statuses: readonly KeyPointStatus[]): Record<KeyPointStatus, number> {
+  const counts = Object.fromEntries(KEY_POINT_STATUSES.map((s) => [s, 0])) as Record<KeyPointStatus, number>;
+  for (const s of statuses) counts[s] += 1;
+  return counts;
+}
+
+/** Model aliases offered in Settings. */
+export const EVALUATOR_MODELS = ["opus", "sonnet", "fable"] as const;
+
+/** The offered models, plus the current one when it is something else (set by hand in settings.json). */
+export function evaluatorModelOptions(current: string): string[] {
+  const offered: readonly string[] = EVALUATOR_MODELS;
+  return offered.includes(current) ? [...offered] : [...offered, current];
+}

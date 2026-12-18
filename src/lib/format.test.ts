@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDateTime, formatDuration, formatRelativeTime, isOverTimeLimit } from "./format";
+import { formatDateTime, formatDuration, formatElapsedSeconds, formatRelativeTime, isOverTimeLimit } from "./format";
 
 const now = new Date(2026, 11, 18, 14, 0, 0).getTime();
 const ago = (ms: number) => new Date(now - ms).toISOString();
@@ -45,5 +45,15 @@ describe("isOverTimeLimit", () => {
     expect(isOverTimeLimit(35 * 60, 35)).toBe(false);
     expect(isOverTimeLimit(35 * 60 + 1, 35)).toBe(true);
     expect(isOverTimeLimit(0, 35)).toBe(false);
+  });
+});
+
+describe("formatElapsedSeconds", () => {
+  it("formats a running time in seconds, then minutes and seconds", () => {
+    expect(formatElapsedSeconds(0)).toBe("0 s");
+    expect(formatElapsedSeconds(59)).toBe("59 s");
+    expect(formatElapsedSeconds(60)).toBe("1 min 0 s");
+    expect(formatElapsedSeconds(125)).toBe("2 min 5 s");
+    expect(formatElapsedSeconds(3725)).toBe("62 min 5 s");
   });
 });

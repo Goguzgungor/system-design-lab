@@ -1,0 +1,54 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { CliErrorFix, EvaluatorStatusLine, type EvaluatorCheck } from "./evaluator-status";
+
+const line = (check: EvaluatorCheck) => renderToStaticMarkup(<EvaluatorStatusLine check={check} onRetry={() => {}} />);
+const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'");
+const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+
+describe("EvaluatorStatusLine", () => {
+  it("says it is checking", () => {
+    expect(text(line({ state: "checking" }))).toContain("Checking Claude Code…");
+  });
+
+  it("says when the check itself failed, with a retry, instead of checking forever", () => {
+    const html = line({ state: "failed", error: "Failed to fetch" });
+    expect(text(html)).toContain("Couldn't check Claude Code: Failed to fetch");
+    expect(html).toMatch(/<button[^>]*>Retry<\/button>/);
+    expect(text(html)).not.toContain("Checking");
+  });
+
+  it("shows the version when ready", () => {
+    expect(text(line({ state: "checked", status: { available: true, version: "2.1.3 (Claude Code)" } }))).toContain(
+      "Claude Code 2.1.3 is ready",
+    );
+  });
+
+  it("says why it can't run and how to fix it, once", () => {
+    const html = line({ state: "checked", status: { available: false, error: 'claude CLI not found (tried "claude")' } });
+    const t = text(html);
+    expect(html).toContain('role="alert"');
+    expect(t).toContain("The evaluator can't run: claude CLI not found (tried &quot;claude&quot;)");
+    expect(count(t, "Install Claude Code")).toBe(1);
+    expect(t).toContain("run claude once in a terminal to log in");
+  });
+
+  it("asks to log in when that is the problem", () => {
+    const t = text(line({ state: "checked", status: { available: false, error: "claude --version failed: Not logged in" } }));
+    expect(t).toContain("Run claude in a terminal once to log in, then try again.");
+    expect(t).not.toContain("Install");
+  });
+});
+
+describe("CliErrorFix", () => {
+  it("adds the login fix to a run that failed for want of a login", () => {
+    const html = renderToStaticMarkup(<CliErrorFix error="claude exited with code 1: Invalid API key · Please run /login" />);
+    expect(text(html)).toBe("Run claude in a terminal once to log in, then try again.");
+    expect(html).toContain("<code");
+  });
+
+  it("adds nothing to other errors, or to kinds it was not asked for", () => {
+    expect(renderToStaticMarkup(<CliErrorFix error="timed out after 5 minutes" />)).toBe("");
+    expect(renderToStaticMarkup(<CliErrorFix error='claude CLI not found (tried "x")' only="login" />)).toBe("");
+  });
+});

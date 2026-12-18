@@ -2,6 +2,7 @@ import type { QuestionProgress } from "@/lib/attempts/progress";
 import type { Verdict } from "@/lib/attempts/types";
 import type { ComponentCategory, Difficulty, QuestionCategory } from "@/lib/content/constants";
 import type { KeyPoint } from "@/lib/content/schema";
+import type { FeedbackLanguage, GapSeverity, KeyPointStatus, RubricScore } from "@/lib/evaluation/types";
 
 /** Display names derived from ids; the single place UI copy for these enums comes from. */
 
@@ -53,4 +54,32 @@ const WEIGHT_LABELS: Record<KeyPoint["weight"], string> = { 3: "Essential", 2: "
 /** How much a key point matters (its weight, 3 to 1). */
 export function keyPointWeightLabel(weight: KeyPoint["weight"]): string {
   return WEIGHT_LABELS[weight];
+}
+
+const RUBRIC_SCORE_LABELS: Record<RubricScore, string> = { 1: "Missing", 2: "Weak", 3: "Solid", 4: "Excellent" };
+
+/** A rubric dimension's score, 1 to 4. */
+export function rubricScoreLabel(score: RubricScore): string {
+  return RUBRIC_SCORE_LABELS[score];
+}
+
+/** A follow-up answer's grade, 1 to 4 (1 also covers a wrong answer). */
+export function followUpGradeLabel(score: RubricScore): string {
+  return score === 1 ? "Missing or wrong" : RUBRIC_SCORE_LABELS[score];
+}
+
+/** The evaluator's assessment of a key point. */
+export function keyPointStatusLabel(status: KeyPointStatus): string {
+  return sentenceCase(status);
+}
+
+export function gapSeverityLabel(severity: GapSeverity): string {
+  return sentenceCase(severity);
+}
+
+const FEEDBACK_LANGUAGE_LABELS: Record<FeedbackLanguage, string> = { en: "English", tr: "Türkçe" };
+
+/** A feedback language by its own name. */
+export function feedbackLanguageLabel(language: FeedbackLanguage): string {
+  return FEEDBACK_LANGUAGE_LABELS[language];
 }

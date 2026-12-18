@@ -42,6 +42,12 @@ export function formatDuration(seconds: number): string {
   return `${Math.floor(seconds / 60)} min`;
 }
 
+/** A running time to the second: "42 s", "2 min 5 s". */
+export function formatElapsedSeconds(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
 /** Whether an attempt has used more than its question's time limit (to the second, not the shown minute). */
 export function isOverTimeLimit(elapsedSeconds: number, timeLimitMinutes: number): boolean {
   return elapsedSeconds > timeLimitMinutes * 60;

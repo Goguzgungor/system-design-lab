@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+import type { EvaluationSummary } from "@/lib/attempts/types";
+import { evaluationResult as result } from "./__fixtures__/evaluation-result";
+import { DIMENSIONS, type FollowUp } from "./types";
+import {
+  cliErrorHint,
+  dimensionRows,
+  elapsedSeconds,
+  evaluationView,
+  evaluatorModelOptions,
+  isTakingLong,
+  keyPointCoverage,
+  mergeFollowUps,
+  pollStep,
+  sortGapsBySeverity,
+  startConflictOutcome,
+} from "./view";
+
+const startedAt = "2026-12-18T10:00:00.000Z";
+const running: EvaluationSummary = { status: "running", startedAt };
+const failed: EvaluationSummary = { status: "error", startedAt, finishedAt: "2026-12-18T10:01:00.000Z", error: "boom" };
+const done: EvaluationSummary = { status: "done", startedAt, finishedAt: "2026-12-18T10:02:00.000Z", score: 64, verdict: "hire" };
+
+describe("pollStep", () => {
+  it("keeps polling a running evaluation, quietly", () => {
+    expect(pollStep({ summary: running }, null)).toEqual({ continue: true, refresh: false, toast: null, announced: null });
+  });
+
+  it("stops at a finished run, refreshes the page and announces the result once", () => {
+    const first = pollStep({ summary: done, result: result() }, null);
+    expect(first).toEqual({
+      continue: false,
+      refresh: true,
+      toast: { tone: "success", title: "The interviewer's evaluation is ready", description: "64/100 · Hire" },
+      announced: startedAt,
+    });
+    expect(pollStep({ summary: done }, first.announced)).toEqual({
+      continue: false,
+      refresh: true,
+      toast: null,
+      announced: startedAt,
+    });
+  });
+
+  it("announces a failed run with its reason", () => {
+    expect(pollStep({ summary: failed }, "2026-12-18T09:00:00.000Z")).toEqual({
+      continue: false,
+      refresh: true,
+      toast: { tone: "error", title: "The evaluation failed", description: "boom" },
+      announced: startedAt,
+    });
+  });
+
+  it("stops without a toast when the evaluation is gone", () => {
+    expect(pollStep({ summary: null }, null)).toEqual({ continue: false, refresh: true, toast: null, announced: null });
+  });
+});
+
+describe("startConflictOutcome", () => {
+  it("follows a run started elsewhere (another tab) instead of reporting the conflict", () => {
+    const latest = { summary: running, result: result() };
+    expect(startConflictOutcome(latest, "already running")).toEqual({ state: latest, startError: null });
+  });
+
+  it("shows the latest state and the conflict when nothing is running", () => {
+    const latest = { summary: done, result: result() };
+    expect(startConflictOutcome(latest, "A follow-up answer is being graded")).toEqual({
+      state: latest,
+      startError: "A follow-up answer is being graded",
+    });
+    expect(startConflictOutcome(null, "conflict")).toEqual({ state: null, startError: "conflict" });
+  });
+});
+
+describe("mergeFollowUps", () => {
+  const q = (index: number, answeredAt?: string): FollowUp =>
+    answeredAt
+      ? { index, question: `Q${index}`, answer: `A${index}@${answeredAt}`, grade: { score: 3, feedback: "f", idealAnswer: "i" }, answeredAt }
+      : { index, question: `Q${index}` };
+
+  it("takes the server's follow-ups, including ones answered elsewhere", () => {
+    const server = [q(0, "2026-12-18T10:05:00.000Z"), q(1)];
+    expect(mergeFollowUps(server, [])).toEqual(server);
+  });
+
+  it("keeps an answer graded here that the server data does not have yet", () => {
+    const local = q(1, "2026-12-18T10:06:00.000Z");
+    expect(mergeFollowUps([q(0), q(1)], [local])).toEqual([q(0), local]);
+  });
+
+  it("keeps whichever answer is newer when both have one", () => {
+    const older = q(0, "2026-12-18T10:05:00.000Z");
+    const newer = q(0, "2026-12-18T10:07:00.000Z");
+    expect(mergeFollowUps([newer], [older])).toEqual([newer]);
+    expect(mergeFollowUps([older], [newer])).toEqual([newer]);
+  });
+});
+
+describe("cliErrorHint", () => {
+  it("asks to log in when the CLI says it is not logged in", () => {
+    expect(cliErrorHint("claude exited with code 1: Invalid API key · Please run /login")).toBe("login");
+    expect(cliErrorHint("Not logged in")).toBe("login");
+    expect(cliErrorHint("Authentication failed (401)")).toBe("login");
+    expect(cliErrorHint("OAuth token has expired")).toBe("login");
+  });
+
+  it("asks to install it when it can't be found", () => {
+    expect(cliErrorHint('claude CLI not found (tried "claude")')).toBe("install");
+  });
+
+  it("has nothing to add otherwise", () => {
+    expect(cliErrorHint("timed out after 5 minutes")).toBeNull();
+    expect(cliErrorHint("claude's answer does not match the expected format: author missing")).toBeNull();
+  });
+});
+
+describe("evaluationView", () => {
+  it("is never run without a summary", () => {
+    expect(evaluationView({ summary: null })).toEqual({ phase: "never", summary: null });
+  });
+
+  it("shows the result as current only when the latest run is done", () => {
+    const r = result();
+    expect(evaluationView({ summary: done, result: r })).toEqual({ phase: "done", summary: done, current: r });
+  });
+
+  it("keeps a result left from an earlier run as previous while running or after a failure, never as current", () => {
+    const r = result();
+    expect(evaluationView({ summary: running, result: r })).toEqual({ phase: "running", summary: running, previous: r });
+    expect(evaluationView({ summary: failed, result: r })).toEqual({ phase: "error", summary: failed, previous: r });
+    expect(evaluationView({ summary: failed })).toEqual({ phase: "error", summary: failed });
+  });
+
+  it("is done without a current result when the stored result could not be read", () => {
+    expect(evaluationView({ summary: done })).toEqual({ phase: "done", summary: done });
+  });
+});
+
+describe("sortGapsBySeverity", () => {
+  it("orders critical, major, minor and keeps the evaluator's order within a severity", () => {
+    const gaps = [
+      { title: "a", severity: "minor" as const },
+      { title: "b", severity: "major" as const },
+      { title: "c", severity: "critical" as const },
+      { title: "d", severity: "major" as const },
+    ];
+    expect(sortGapsBySeverity(gaps).map((g) => g.title)).toEqual(["c", "b", "d", "a"]);
+    expect(gaps[0].title).toBe("a");
+  });
+});
+
+describe("elapsedSeconds", () => {
+  it("counts whole seconds since the start, never below zero", () => {
+    const start = Date.parse(startedAt);
+    expect(elapsedSeconds(startedAt, start + 61_900)).toBe(61);
+    expect(elapsedSeconds(startedAt, start - 5_000)).toBe(0);
+    expect(elapsedSeconds("not a date", start)).toBe(0);
+  });
+
+  it("calls a run long after five minutes", () => {
+    expect(isTakingLong(299)).toBe(false);
+    expect(isTakingLong(300)).toBe(true);
+  });
+});
+
+describe("dimensionRows", () => {
+  it("lists the scored dimensions in rubric order with their labels", () => {
+    const r = result();
+    const rows = dimensionRows({ dimensions: [...r.dimensions].reverse() });
+    expect(rows.map((d) => d.label)).toEqual(DIMENSIONS.map((d) => d.label));
+    expect(rows[0]).toEqual({ id: "requirements", label: "Requirements & scope", score: 1, justification: "Why requirements." });
+  });
+});
+
+describe("keyPointCoverage", () => {
+  it("counts key point statuses", () => {
+    expect(keyPointCoverage(result().keyPoints.map((k) => k.status))).toEqual({ covered: 1, partial: 1, missing: 1 });
+    expect(keyPointCoverage([])).toEqual({ covered: 0, partial: 0, missing: 0 });
+  });
+});
+
+describe("evaluatorModelOptions", () => {
+  it("offers opus, sonnet and fable, plus the current model when it is something else", () => {
+    expect(evaluatorModelOptions("opus")).toEqual(["opus", "sonnet", "fable"]);
+    expect(evaluatorModelOptions("claude-sonnet-4-5")).toEqual(["opus", "sonnet", "fable", "claude-sonnet-4-5"]);
+  });
+});
