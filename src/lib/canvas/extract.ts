@@ -15,8 +15,11 @@ export interface ExtractedEdge {
 export interface ExtractedGraph {
   nodes: ExtractedNode[];
   edges: ExtractedEdge[];
+  /** Arrows not bound to a node at both ends, and lines (which never bind; their ends are matched by position). */
   looseArrows: {
     label: string;
+    /** Drawn with the line tool: no direction. */
+    line?: true;
     /** Raw bound element ids (may point at non-nodes). */
     from?: string;
     to?: string;
@@ -24,6 +27,7 @@ export interface ExtractedGraph {
     fromLabel?: string;
     toLabel?: string;
   }[];
+  /** Free text, and named frames (with the nodes inside them). */
   annotations: string[];
 }
 
@@ -69,6 +73,36 @@ function componentIdOf(el: El): ComponentId | null {
 
 function bindingId(b: unknown): string | undefined {
   return isEl(b) ? str(b.elementId) : undefined;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** A line end this close to a shape (in scene units) counts as touching it. */
+const LINE_END_REACH = 24;
+
+/** The ends of an open line (a line-tool connector); null for a closed one (a drawn shape) or junk. */
+function lineEnds(el: El): [Point, Point] | null {
+  const points = el.points;
+  if (!Array.isArray(points) || points.length < 2 || el.polygon === true) return null;
+  const at = (p: unknown): Point | null =>
+    Array.isArray(p) && typeof p[0] === "number" && typeof p[1] === "number"
+      ? { x: num(el.x) + p[0], y: num(el.y) + p[1] }
+      : null;
+  const start = at(points[0]);
+  const end = at(points[points.length - 1]);
+  if (!start || !end) return null;
+  if (points.length > 2 && start.x === end.x && start.y === end.y) return null;
+  return [start, end];
+}
+
+/** Distance from a point to a shape's box (0 inside). */
+function distanceTo(p: Point, shape: El): number {
+  const dx = Math.max(num(shape.x) - p.x, 0, p.x - (num(shape.x) + num(shape.width)));
+  const dy = Math.max(num(shape.y) - p.y, 0, p.y - (num(shape.y) + num(shape.height)));
+  return Math.hypot(dx, dy);
 }
 
 export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
@@ -118,6 +152,13 @@ export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
   const annotations = freeTexts.filter((t) => !consumed.has(t.el)).map((t) => t.text);
 
   const byId = new Map(live.map((el) => [el.id as string, el]));
+  for (const el of live) {
+    if (el.type !== "frame" && el.type !== "magicframe") continue;
+    const name = oneLine(str(el.name) ?? "");
+    if (!name) continue;
+    const inside = nodes.filter((n) => byId.get(n.elementId)?.frameId === el.id).map((n) => n.label);
+    annotations.push(inside.length ? `Frame "${name}" around: ${inside.join(", ")}` : `Frame "${name}"`);
+  }
   const nodeLabel = new Map(nodes.map((n) => [n.elementId, n.label]));
   const nameOf = (id: string): string => {
     const known = nodeLabel.get(id);
@@ -131,7 +172,32 @@ export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
 
   const edges: ExtractedEdge[] = [];
   const looseArrows: ExtractedGraph["looseArrows"] = [];
+  const nodeShapes = nodes.flatMap((n): El[] => {
+    const shape = byId.get(n.elementId);
+    return shape ? [shape] : [];
+  });
+  /** The node a line end touches (the nearest within reach). */
+  const nodeAt = (p: Point): string | undefined => {
+    let best: { id: string; distance: number } | undefined;
+    for (const shape of nodeShapes) {
+      const distance = distanceTo(p, shape);
+      if (distance <= LINE_END_REACH && (!best || distance < best.distance)) best = { id: shape.id as string, distance };
+    }
+    return best?.id;
+  };
   for (const el of live) {
+    if (el.type === "line") {
+      const ends = lineEnds(el);
+      if (!ends) continue;
+      const [from, to] = ends.map(nodeAt);
+      looseArrows.push({
+        label: "",
+        line: true,
+        ...(from ? { from, fromLabel: nameOf(from) } : {}),
+        ...(to ? { to, toLabel: nameOf(to) } : {}),
+      });
+      continue;
+    }
     if (el.type !== "arrow") continue;
     const from = bindingId(el.startBinding);
     const to = bindingId(el.endBinding);
@@ -185,14 +251,17 @@ export function graphToText(g: ExtractedGraph): string {
     const arrow = e.direction === "both" ? "↔" : e.direction === "none" ? "—" : "→";
     lines.push(`- ${labelOf.get(e.from)} ${arrow} ${labelOf.get(e.to)}${label}${dashed}`);
   }
-  if (g.looseArrows.length > 0) {
-    lines.push("", "Unconnected arrows:");
-    for (const a of g.looseArrows) {
+  const loose = (heading: string, items: ExtractedGraph["looseArrows"], arrow: string) => {
+    if (items.length === 0) return;
+    lines.push("", heading);
+    for (const a of items) {
       const from = (a.from && labelOf.get(a.from)) || a.fromLabel || "(nothing)";
       const to = (a.to && labelOf.get(a.to)) || a.toLabel || "(nothing)";
-      lines.push(`- ${from} → ${to}${a.label ? ` (${a.label})` : ""}`);
+      lines.push(`- ${from} ${arrow} ${to}${a.label ? ` (${a.label})` : ""}`);
     }
-  }
+  };
+  loose("Unconnected arrows:", g.looseArrows.filter((a) => !a.line), "→");
+  loose("Lines (drawn with the line tool, not attached to shapes):", g.looseArrows.filter((a) => a.line), "—");
   if (g.annotations.length > 0) {
     lines.push("", "Annotations:");
     for (const t of g.annotations) lines.push(`- ${t}`);

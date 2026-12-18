@@ -175,6 +175,47 @@ describe("extractGraph", () => {
     expect(g({})).toContain("- A → B");
   });
 
+  it("passes named frames as annotations, with the components inside them", () => {
+    const g = extractGraph([
+      { id: "f1", type: "frame", name: "Write path", isDeleted: false },
+      { id: "f2", type: "frame", name: "  Region\nEU ", isDeleted: false },
+      { id: "f3", type: "frame", name: null, isDeleted: false },
+      { id: "f4", type: "magicframe", name: "Old", isDeleted: true },
+      box("a", "message-queue", "ta", { frameId: "f1" }),
+      text("ta", "Kafka", "a", { frameId: "f1" }),
+      box("b", "worker", undefined, { frameId: "f1" }),
+    ]);
+    expect(g.annotations).toEqual(['Frame "Write path" around: Kafka, Background Worker', 'Frame "Region EU"']);
+    expect(graphToText(g)).toContain('- Frame "Write path" around: Kafka, Background Worker');
+  });
+
+  it("reports lines drawn with the line tool as loose connections, ends matched to the shapes they touch", () => {
+    const g = extractGraph([
+      box("a", "cache", "ta", { x: 0, y: 0, width: 180, height: 72 }),
+      text("ta", "Redis", "a"),
+      box("b", "sql-db", "tb", { x: 400, y: 0, width: 180, height: 84 }),
+      text("tb", "Postgres", "b"),
+      // From just right of Redis to just inside Postgres.
+      { id: "l1", type: "line", isDeleted: false, x: 190, y: 36, points: [[0, 0], [100, 10], [215, 4]] },
+      // From empty space to Postgres.
+      { id: "l2", type: "line", isDeleted: false, x: 1000, y: 1000, points: [[0, 0], [-500, -960]] },
+      // A closed line is a shape, not a connector.
+      { id: "l3", type: "line", isDeleted: false, x: 0, y: 0, points: [[0, 0], [50, 0], [50, 50], [0, 0]] },
+      { id: "l4", type: "line", isDeleted: false, x: 0, y: 0, polygon: true, points: [[0, 0], [50, 0], [50, 50]] },
+      { id: "l5", type: "line", isDeleted: false, x: 0, y: 0, points: "junk" },
+    ]);
+    expect(g.edges).toEqual([]);
+    expect(g.looseArrows).toEqual([
+      { label: "", line: true, from: "a", fromLabel: "Redis", to: "b", toLabel: "Postgres" },
+      { label: "", line: true, to: "b", toLabel: "Postgres" },
+    ]);
+    const out = graphToText(g);
+    expect(out).toContain("Lines (drawn with the line tool, not attached to shapes):");
+    expect(out).toContain("- Redis — Postgres");
+    expect(out).toContain("- (nothing) — Postgres");
+    expect(out).not.toContain("Unconnected arrows:");
+  });
+
   it("disambiguates duplicate labels", () => {
     const g = extractGraph([
       box("a", "cache", "ta"),
