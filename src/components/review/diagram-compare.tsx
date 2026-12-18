@@ -26,6 +26,7 @@ import {
   initialLayout,
   referenceGeometry,
   referenceView,
+  restoredFocus,
   STRIP_SIZE,
   type Focus,
   type Layout,
@@ -287,11 +288,11 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
       setLayout(
         readStoredLayout() ?? initialLayout(graph.direction, sizes, geometries, { width, paneHeight, gap: PANE_GAP }),
       );
-      setFocus(readStoredFocus());
+      setFocus(restoredFocus(readStoredFocus(), hasDrawing));
     });
     observer.observe(grid);
     return () => observer.disconnect();
-  }, [layout, graph.direction, sizes, geometries]);
+  }, [layout, graph.direction, sizes, geometries, hasDrawing]);
 
   // Leaving the page (Next keeps it hidden for Back) closes the full view.
   useLayoutEffect(() => () => setExpanded(false), []);

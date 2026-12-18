@@ -268,6 +268,15 @@ export function initialLayout(
 }
 
 /**
+ * The focus to open with, from the one remembered (`stored`): a remembered focus on the design is
+ * ignored when nothing was drawn, as it would give "Nothing was drawn" the section and leave the
+ * reference, the only drawing, a strip. What is remembered stays as it was, for other attempts.
+ */
+export function restoredFocus(stored: Focus, hasDrawing: boolean): Focus {
+  return stored === "design" && !hasDrawing ? null : stored;
+}
+
+/**
  * What a pane's view was opened for: its scene (by identity: the drawing as loaded once into the
  * pane, which keeps it while its elements are restyled), its size and a key for its rule.
  */
