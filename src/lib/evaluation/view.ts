@@ -21,7 +21,8 @@ export const POLL_INTERVAL_MS = 2000;
 /**
  * A run still going after this long is slower than usual: 3 minutes for sonnet and haiku aliases (a run
  * takes under a minute), 6 for opus (about 4-5 minutes), fable, full model names and anything unknown. Both
- * are within the CLI's default 10-minute timeout. A run that died with the server reads as failed at once,
+ * are within the CLI's default 10-minute timeout, and are capped at 60% of a shorter one (CLAUDE_TIMEOUT_MS) so the
+ * note still comes before the run is stopped. A run that died with the server reads as failed at once,
  * so this is only about slowness.
  */
 export const TAKING_LONG_AFTER_SECONDS = { fast: 3 * 60, other: 6 * 60 } as const;
@@ -131,10 +132,18 @@ export function elapsedSeconds(startedAt: string, now: number): number {
   return Math.max(0, Math.floor((now - start) / 1000));
 }
 
-/** Whether a run of `model` (unknown: undefined) is slow after `seconds`; see `TAKING_LONG_AFTER_SECONDS`. */
-export function isTakingLong(seconds: number, model: string | undefined): boolean {
-  const fast = model !== undefined && FAST_MODEL_ALIAS.test(model.trim().toLowerCase());
-  return seconds >= TAKING_LONG_AFTER_SECONDS[fast ? "fast" : "other"];
+/** Whether `model` is a fast alias (sonnet, haiku); false for any other and for an unknown one. */
+export function isFastModel(model: string | undefined): boolean {
+  return model !== undefined && FAST_MODEL_ALIAS.test(model.trim().toLowerCase());
+}
+
+/**
+ * Whether a run of `model` (unknown: undefined) is slow after `seconds`; see `TAKING_LONG_AFTER_SECONDS`.
+ * With the CLI's timeout, the threshold is at most 60% of it.
+ */
+export function isTakingLong(seconds: number, model: string | undefined, timeoutMs?: number): boolean {
+  const threshold = TAKING_LONG_AFTER_SECONDS[isFastModel(model) ? "fast" : "other"];
+  return seconds >= (timeoutMs === undefined ? threshold : Math.min(threshold, (timeoutMs / 1000) * 0.6));
 }
 
 export interface DimensionRow {

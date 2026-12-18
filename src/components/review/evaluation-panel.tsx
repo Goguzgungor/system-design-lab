@@ -26,6 +26,7 @@ import {
   POLL_INTERVAL_MS,
   elapsedSeconds,
   evaluationView,
+  isFastModel,
   isTakingLong,
   pollStep,
   startConflictOutcome,
@@ -322,10 +323,7 @@ function PreviousEvaluation({ result }: { result: EvaluationResultType }) {
   );
 }
 
-/**
- * `model` is the run's own when its summary records it, else the settings' (a running summary does not
- * record it today, so a change of settings mid-run moves the slow note).
- */
+/** `model` is the run's own when its summary records it (every running summary does now), else the settings'. */
 function Running({ startedAt, model, timeoutMs }: { startedAt: string; model: string; timeoutMs: number }) {
   const now = useNow(true);
   const elapsed = now === null ? null : elapsedSeconds(startedAt, now);
@@ -343,10 +341,10 @@ function Running({ startedAt, model, timeoutMs }: { startedAt: string; model: st
           {elapsed !== null && <span className="tabular-nums">Running for {formatElapsedSeconds(elapsed)}. </span>}
           {TIMING} You can leave this page; the evaluation carries on.
         </p>
-        {elapsed !== null && isTakingLong(elapsed, model) && (
+        {elapsed !== null && isTakingLong(elapsed, model, timeoutMs) && (
           <p className="mt-2 text-[13px] text-amber-700 dark:text-amber-400">
             Taking longer than usual. A run is stopped after {formatDuration(timeoutMs / 1000)} (CLAUDE_TIMEOUT_MS); you
-            can then try again, or with sonnet, which is faster.
+            can then try again{isFastModel(model) ? "." : ", or with sonnet, which is faster."}
           </p>
         )}
       </div>
