@@ -59,7 +59,13 @@ describe("EvaluationReport", () => {
       <EvaluationReport
         result={evaluationResult({
           gaps: [
-            { title: "Coarse cursor", evidence: "(user_id, device_id) -> last_delivered_seq", detail: "d", severity: "major" },
+            {
+              title: "Coarse cursor",
+              evidence: "(user_id, device_id) -> last_delivered_seq",
+              verbatim: true,
+              detail: "d",
+              severity: "major",
+            },
             { title: "No push", evidence: "", detail: "d", severity: "minor" },
           ],
         })}
@@ -67,6 +73,20 @@ describe("EvaluationReport", () => {
     );
     expect(html).toMatch(/You wrote:[\s\S]*“\(user_id, device_id\) -&gt; last_delivered_seq”/);
     expect(html).toContain("Not found in your notes or diagram.");
+  });
+
+  it("shows a quote that is not word for word in the candidate's text as a paraphrase, without quote marks", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          gaps: [{ title: "Unfenced", evidence: "the counter has an owner", verbatim: false, detail: "d", severity: "major" }],
+        })}
+      />,
+    );
+    expect(html).toContain("Interviewer&#x27;s paraphrase:");
+    expect(html).toContain("the counter has an owner");
+    expect(html).not.toContain("You wrote");
+    expect(html).not.toContain("“the counter has an owner”");
   });
 
   it("lists depth beyond the bar apart from the gaps, saying it did not lower the score", () => {

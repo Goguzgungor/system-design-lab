@@ -1,21 +1,24 @@
+import type { ShownEvidence } from "@/lib/evaluation/evidence";
 import { cn } from "@/lib/utils";
 
 /**
- * The candidate's own words an assessment rests on, as the interviewer quoted them; an empty quote
- * means it searched the notes and diagram and found nothing. Nothing for evaluations saved before
- * evidence was asked for.
+ * What an assessment rests on: the candidate's own words when the quote was found verbatim in their
+ * notes or diagram, otherwise the interviewer's paraphrase (never labelled as the candidate's), or that
+ * nothing was found. Nothing when there is nothing to show (see `shownEvidence`).
  */
-export function EvidenceQuote({ evidence, className }: { evidence: string | undefined; className?: string }) {
-  if (evidence === undefined) return null;
+export function EvidenceQuote({ shown, className }: { shown: ShownEvidence; className?: string }) {
+  if (!shown) return null;
   return (
     <p className={cn("border-l-2 pl-2 text-xs leading-5 text-muted-foreground", className)}>
-      {evidence ? (
-        <>
-          <span className="font-medium text-foreground/80">You wrote:</span>{" "}
-          <span className="break-words">{`“${evidence}”`}</span>
-        </>
-      ) : (
+      {shown.kind === "not-found" ? (
         "Not found in your notes or diagram."
+      ) : (
+        <>
+          <span className="font-medium text-foreground/80">
+            {shown.kind === "quote" ? "You wrote:" : "Interviewer's paraphrase:"}
+          </span>{" "}
+          <span className="break-words">{shown.kind === "quote" ? `“${shown.text}”` : shown.text}</span>
+        </>
       )}
     </p>
   );

@@ -10,6 +10,7 @@ import { formatDateTime } from "@/lib/format";
 import { gapSeverityLabel, rubricScoreLabel } from "@/lib/labels";
 import { componentHref, componentsMentioned } from "@/lib/review/component-links";
 import { cn } from "@/lib/utils";
+import { shownEvidence } from "@/lib/evaluation/evidence";
 import { EvidenceQuote } from "./evidence-quote";
 import { ModelText } from "./model-text";
 
@@ -178,7 +179,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                       </span>
                     </div>
                     <p className="mt-0.5 text-muted-foreground">{g.detail}</p>
-                    <EvidenceQuote evidence={g.evidence} className="mt-1.5" />
+                    <EvidenceQuote shown={shownEvidence(g, true)} className="mt-1.5" />
                     <ComponentLinks text={`${g.title} ${g.detail}`} />
                   </li>
                 ))}

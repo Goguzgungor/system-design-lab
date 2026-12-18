@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { NoteSection } from "@/lib/attempts/types";
 import { parseQuestion } from "@/lib/content/parse";
 import { buildEvaluationPrompt, buildFollowUpPrompt, buildSystemPrompt } from "./prompt";
+import { evaluationJsonSchemaFor } from "./schema";
 
 const fixture = path.resolve(import.meta.dirname, "../content/__fixtures__/content/questions/url-shortener.md");
 const question = parseQuestion("url-shortener.md", fs.readFileSync(fixture, "utf8")).value!;
@@ -74,12 +75,36 @@ describe("buildEvaluationPrompt", () => {
     expect(instructions).toMatch(/`gaps`: what is expected at this level in a 35-minute interview/);
     expect(instructions).toMatch(/`beyondTheBar`: [^\n]*not be expected to give in a 35-minute interview/);
     expect(instructions).toMatch(/never lower a score/);
-    // The model fills the fields in this order: evidence first, the verdict and summary last.
-    const order = ["`keyPoints`", "`dimensions`", "`gaps`", "`beyondTheBar`", "`verdict`", "`summary`"].map((f) =>
-      instructions.indexOf(`- ${f}`),
+  });
+
+  it("lists the fields in the order of the JSON schema's properties", () => {
+    const instructions = prompt.slice(prompt.indexOf("# Instructions"));
+    const listed = [...instructions.matchAll(/^- `(\w+)`/gm)].map((m) => m[1]);
+    expect(listed).toEqual(Object.keys(evaluationJsonSchemaFor(question.keyPoints.map((k) => k.id)).properties));
+  });
+
+  it("puts what a key point's description asks for at the bar, so a real gap is never moved beyond it", () => {
+    const instructions = prompt.slice(prompt.indexOf("# Instructions"));
+    const line = (field: string) => instructions.split("\n").find((l) => l.startsWith(`- \`${field}\``)) ?? "";
+    expect(line("keyPoints")).toMatch(/what it asks for \(any one of the alternatives it lists\) is at the bar/);
+    expect(line("gaps")).toMatch(
+      /Anything a key point's description asks for is expected: when it is missing, it goes here, never in `beyondTheBar`/,
     );
-    expect(order.every((i) => i >= 0)).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(line("beyondTheBar")).toMatch(/that no key point's description asks for/);
+  });
+
+  it("grounds every judgement in the quote and in the candidate's own terms", () => {
+    const instructions = prompt.slice(prompt.indexOf("# Instructions"));
+    expect(instructions).toMatch(
+      /When the quote is non-empty, the detail starts from what it gives and names only what it leaves open; never call the quoted thing missing or unspecified/,
+    );
+    expect(instructions).toMatch(/The reason starts from what the evidence gives and names only what is still open/);
+    expect(instructions).toMatch(
+      /must agree with the key point evidence and the gaps above and describe the design in the candidate's terms, not the reference's: never claim a component, API or concept is absent when the diagram or notes contain it under another name/,
+    );
+    expect(instructions).toMatch(
+      /Justifications, key point reasons and the summary never cite anything you put in `beyondTheBar` as a shortcoming/,
+    );
   });
 
   it("wraps the diagram and every notes section in candidate tags", () => {
@@ -117,6 +142,9 @@ describe("buildSystemPrompt", () => {
     expect(en).toMatch(/search every notes section and the whole diagram/);
     expect(en).toMatch(/quote the candidate's own words/);
     expect(en).toMatch(/claim that contradicts their text[^.]*is a factual error/);
+    expect(en).toMatch(/start from what is there and name only what it leaves open/);
+    expect(en).toMatch(/in the candidate's terms, not the reference's: a component, API or concept they gave under another name is present/);
+    expect(en).toMatch(/anything a key point's description asks for is at the bar, and when it is missing it lowers that key point and is a gap/);
   });
 
   it("treats the time used as context, not evidence", () => {

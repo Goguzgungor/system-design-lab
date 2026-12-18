@@ -62,10 +62,27 @@ describe("evaluationJsonSchemaFor", () => {
     expect(p.beyondTheBar.description).toMatch(/never/i);
   });
 
-  it("asks for the verdict and the summary last, after the evidence", () => {
-    const keys = Object.keys(p);
-    expect(keys.slice(-2)).toEqual(["verdict", "summary"]);
-    expect(keys.indexOf("keyPoints")).toBeLessThan(keys.indexOf("dimensions"));
+  it("asks for scores only after the evidence, the gaps and the bar are settled, and the verdict and summary last", () => {
+    expect(Object.keys(p)).toEqual([
+      "keyPoints",
+      "strengths",
+      "gaps",
+      "beyondTheBar",
+      "validAlternatives",
+      "dimensions",
+      "followUpQuestions",
+      "verdict",
+      "summary",
+    ]);
+  });
+
+  it("says in the schema itself what is at the bar and what grounds a judgement", () => {
+    expect(p.keyPoints.description).toMatch(/What a key point's description asks for is at the bar/);
+    expect(p.gaps.description).toMatch(/never in beyondTheBar/);
+    expect(p.beyondTheBar.description).toMatch(/that no key point's description asks for/);
+    expect(p.beyondTheBar.description).toMatch(/never cited as a shortcoming/);
+    expect(p.gaps.items.properties.detail.description).toMatch(/never calls the quoted thing missing or unspecified/);
+    expect(p.dimensions.items.properties.justification.description).toMatch(/in the candidate's terms/);
   });
 });
 
@@ -81,6 +98,21 @@ describe("parseEvaluationOutput", () => {
     expect(out).not.toHaveProperty("score");
     expect(out).not.toHaveProperty("model");
     expect(out).not.toHaveProperty("sessionId");
+  });
+
+  it("never takes the model's word that a quote is verbatim", () => {
+    const claimed = valid();
+    const out = parseEvaluationOutput(
+      {
+        ...claimed,
+        keyPoints: claimed.keyPoints.map((k) => ({ ...k, verbatim: true })),
+        gaps: [{ title: "G", evidence: "made up", verbatim: true, detail: "D.", severity: "minor" }],
+      },
+      IDS,
+    );
+    expect(out.gaps).toHaveLength(1);
+    expect(out.keyPoints.some((k) => "verbatim" in k)).toBe(false);
+    expect(out.gaps.some((g) => "verbatim" in g)).toBe(false);
   });
 
   it("rejects an unknown key point id and the wrong number of key points", () => {
@@ -151,6 +183,13 @@ describe("stored file schemas", () => {
     expect(storedEvaluationSchema.safeParse(saved).success).toBe(true);
     expect(storedEvaluationSchema.safeParse({ ...saved, score: "high" }).success).toBe(false);
     expect(storedEvaluationSchema.safeParse({ ...saved, sessionId: undefined }).success).toBe(false);
+
+    // The quote check computed when the evaluation was saved is read back.
+    const checked = storedEvaluationSchema.parse({
+      ...saved,
+      keyPoints: saved.keyPoints.map((k, i) => (k.evidence ? { ...k, verbatim: i === 0 } : k)),
+    });
+    expect(checked.keyPoints.map((k) => k.verbatim)).toEqual([true, undefined, false]);
 
     // Saved before evidence and the beyond-the-bar list existed: still a valid evaluation.
     const older: Record<string, unknown> = {

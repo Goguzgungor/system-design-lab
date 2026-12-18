@@ -10,7 +10,8 @@ import { attemptHref } from "@/lib/routes";
 
 /**
  * Creates a new attempt for the question and opens it in the workspace. With `fromAttemptId` the new
- * attempt starts from a copy of that attempt's diagram and notes.
+ * attempt starts from a copy of that attempt's diagram, notes and revealed clarifying questions (the
+ * timer starts again).
  */
 export function StartAttemptButton({
   slug,

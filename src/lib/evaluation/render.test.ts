@@ -58,12 +58,21 @@ describe("renderEvaluationMarkdown with evidence", () => {
     {
       ...result,
       keyPoints: [
-        { id: "point-1", evidence: "GET /v1/links/{code} | 302", status: "partial", reason: "Mentioned but not sized." },
+        {
+          id: "point-1",
+          evidence: "GET /v1/links/{code} | 302",
+          verbatim: true,
+          status: "partial",
+          reason: "Mentioned but not sized.",
+        },
         { id: "point-3", evidence: "", status: "missing", reason: "Nothing on expiry." },
+        { id: "point-4", evidence: "", status: "covered", reason: "Covered without a quote." },
+        { id: "point-5", evidence: "codes are random", verbatim: false, status: "partial", reason: "Paraphrased." },
       ],
       gaps: [
-        { title: "Single database", evidence: "one Postgres", detail: "No replicas.", severity: "critical" },
+        { title: "Single database", evidence: "one\n  Postgres", verbatim: true, detail: "No replicas.", severity: "critical" },
         { title: "No rate limit", evidence: "", detail: "Creation is open.", severity: "minor" },
+        { title: "Weak expiry", evidence: "links expire", verbatim: false, detail: "No sweeper.", severity: "minor" },
       ],
       beyondTheBar: [{ title: "Bijective scrambling", detail: "Reference-only; not expected in 35 minutes." }],
     },
@@ -76,8 +85,19 @@ describe("renderEvaluationMarkdown with evidence", () => {
     expect(md).toMatch(/Point 3 \| \d \| Missing \| Not found in the notes or diagram \| Nothing on expiry\. \|/);
     // Not assessed at all: no evidence either.
     expect(md).toMatch(/Point 2 \| \d \| Missing \| – \|/);
-    expect(md).toContain("- **Single database** (critical): No replicas.\n  - You wrote: “one Postgres”");
+    // A quote that ran over lines stays on the list item's line.
+    expect(md).toContain("- **Single database** (critical): No replicas.\n  - You wrote: “one Postgres”\n");
     expect(md).toContain("- **No rate limit** (minor): Creation is open.\n  - Not found in the notes or diagram.");
+  });
+
+  it("shows a quote that is not in the candidate's text as the interviewer's paraphrase", () => {
+    expect(md).toMatch(/Point 5 \| \d \| Partial \| Interviewer's paraphrase: codes are random \| Paraphrased\. \|/);
+    expect(md).toContain("- **Weak expiry** (minor): No sweeper.\n  - Interviewer's paraphrase: links expire");
+    expect(md).not.toContain("“links expire”");
+  });
+
+  it("never says nothing was found next to a covered or partial key point", () => {
+    expect(md).toMatch(/Point 4 \| \d \| Covered \| – \| Covered without a quote\. \|/);
   });
 
   it("lists depth beyond the bar in its own section, after the gaps", () => {

@@ -47,9 +47,10 @@ function evaluation() {
       score: (i % 4) + 1,
       justification: `Justification for ${id}.`,
     })),
+    // Covered points quote "Redis" (word for word in a diagram with a Redis node), partial ones paraphrase.
     keyPoints: keyPointIds.map((id, i) => ({
       id,
-      evidence: statuses[i % 3] === "missing" ? "" : `Notes on ${id}`,
+      evidence: { covered: "Redis", partial: `Notes on ${id}`, missing: "" }[statuses[i % 3]],
       status: statuses[i % 3],
       reason: `Reason for ${id}.`,
     })),
@@ -57,7 +58,7 @@ function evaluation() {
     gaps: [
       {
         title: "No replication",
-        evidence: "one Postgres",
+        evidence: "shorten urls and redirect",
         detail: "The database is a single point of failure.",
         severity: "major",
       },

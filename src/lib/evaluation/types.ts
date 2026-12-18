@@ -30,15 +30,20 @@ export type FeedbackLanguage = (typeof FEEDBACK_LANGUAGES)[number];
  * saved before it was asked for.
  */
 export type Evidence = string;
+/**
+ * Whether a non-empty evidence quote appears word for word in the candidate's notes or diagram; computed
+ * in code, never by the model. Anything but true is shown as the evaluator's paraphrase.
+ */
+export type Verbatim = boolean;
 
 export interface EvaluationResult {
   summary: string;
   verdict: Verdict;
   dimensions: { id: DimensionId; score: RubricScore; justification: string }[];
-  keyPoints: { id: string; status: KeyPointStatus; reason: string; evidence?: Evidence }[];
+  keyPoints: { id: string; status: KeyPointStatus; reason: string; evidence?: Evidence; verbatim?: Verbatim }[];
   strengths: string[];
   /** What this interview expects at the question's level that is missing or wrong. */
-  gaps: { title: string; detail: string; severity: GapSeverity; evidence?: Evidence }[];
+  gaps: { title: string; detail: string; severity: GapSeverity; evidence?: Evidence; verbatim?: Verbatim }[];
   /**
    * Reference depth not expected in the interview's time at this level: for learning, never counted
    * against the candidate. Absent in evaluations saved before it was asked for.

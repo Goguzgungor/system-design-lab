@@ -28,4 +28,32 @@ describe("key point signals of the real questions", () => {
     expect(keyPointHints(kp, diagramOf("worker", "event-stream"))["group-fan-out"]).toEqual(["worker", "event-stream"]);
     expect(keyPointHints(kp, diagramOf("message-queue"))["group-fan-out"]).toEqual(["message-queue"]);
   });
+
+  it("feeds: precomputed timelines drawn as a key-value store hint the fan-out in Twitter and Instagram alike", () => {
+    const redis = diagramOf("kv-store");
+    expect(keyPointHints(question("twitter").keyPoints, redis)["hybrid-fanout"]).toEqual(["kv-store"]);
+    expect(keyPointHints(question("instagram").keyPoints, redis)["feed-fanout"]).toEqual(["kv-store"]);
+  });
+
+  it("ranked lists drawn as a key-value store (Redis sorted sets) are hinted in every top-N question", () => {
+    const redis = diagramOf("kv-store");
+    expect(keyPointHints(question("ad-click-aggregation").keyPoints, redis)["correct-top-n"]).toEqual(["kv-store"]);
+    expect(keyPointHints(question("top-k-heavy-hitters").keyPoints, redis)["precomputed-lists"]).toEqual(["kv-store"]);
+    expect(keyPointHints(question("leaderboard").keyPoints, redis)["ordered-rank-index"]).toEqual(["kv-store"]);
+  });
+
+  it("a queue hints only the key points whose mechanism it is, not every key point a queue might touch", () => {
+    const queue = diagramOf("message-queue");
+    const hinted = (slug: string) =>
+      Object.entries(keyPointHints(question(slug).keyPoints, queue))
+        .filter(([, found]) => found.length)
+        .map(([id]) => id);
+    // Instagram's queue is the media pipeline's; Nearby Friends' is the fan-out channel; an LLM platform's
+    // is the request queue; an auction's is its event log.
+    expect(hinted("instagram")).not.toContain("feed-fanout");
+    expect(hinted("instagram")).toContain("async-media-processing");
+    expect(hinted("nearby-friends")).toEqual(["targeted-fan-out"]);
+    expect(hinted("llm-inference-platform")).not.toContain("usage-metering");
+    expect(hinted("online-auction")).toEqual(["event-driven-side-effects"]);
+  });
 });

@@ -42,7 +42,7 @@ describe("KeypointChecklist", () => {
   it("quotes the candidate's words behind each assessment, or says nothing was found", () => {
     const html = render({
       keyPoints: [
-        { id: "kp-a", evidence: "[Cache] Redis <hot links>", status: "covered", reason: "Cached." },
+        { id: "kp-a", evidence: "[Cache] Redis <hot links>", verbatim: true, status: "covered", reason: "Cached." },
         { id: "kp-b", evidence: "", status: "missing", reason: "Nothing on codes." },
         // Saved before evidence existed.
         { id: "kp-c", status: "partial", reason: "Mentioned." },
@@ -51,6 +51,20 @@ describe("KeypointChecklist", () => {
     expect(html).toMatch(/You wrote:[\s\S]*“\[Cache\] Redis &lt;hot links&gt;”/);
     expect(html.split("Not found in your notes or diagram.").length - 1).toBe(1);
     expect(html.split("You wrote:").length - 1).toBe(1);
+  });
+
+  it("never says nothing was found beside a covered or partial status, and marks a non-verbatim quote as a paraphrase", () => {
+    const html = render({
+      keyPoints: [
+        { id: "kp-a", evidence: "", status: "covered", reason: "Cached." },
+        { id: "kp-b", evidence: "", status: "partial", reason: "Half." },
+        { id: "kp-c", evidence: "links expire after a TTL", verbatim: false, status: "partial", reason: "Paraphrased." },
+      ],
+    });
+    expect(html).not.toContain("Not found in your notes or diagram.");
+    expect(html).not.toContain("You wrote");
+    expect(html).toContain("Interviewer&#x27;s paraphrase:");
+    expect(html).toContain("links expire after a TTL");
   });
 
   it("shows only the self-check without an evaluation", () => {

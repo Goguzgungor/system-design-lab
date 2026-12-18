@@ -1,6 +1,7 @@
 import type { Question } from "@/lib/content/parse";
 import { formatDateTime } from "@/lib/format";
 import { verdictLabel } from "@/lib/labels";
+import { shownEvidence, type ShownEvidence } from "./evidence";
 import { DIMENSIONS, type EvaluationResult, type KeyPointStatus } from "./types";
 
 const STATUS_LABEL: Record<KeyPointStatus, string> = { covered: "Covered", partial: "Partial", missing: "Missing" };
@@ -9,8 +10,21 @@ const STATUS_LABEL: Record<KeyPointStatus, string> = { covered: "Covered", parti
 const cell = (s: string) => s.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|").trim();
 
 const NOT_FOUND = "Not found in the notes or diagram";
-/** The candidate's words in quotes; an empty quote means the evaluator found nothing. */
-const evidenceText = (evidence: string) => (evidence ? `“${evidence}”` : NOT_FOUND);
+const PARAPHRASE = "Interviewer's paraphrase:";
+
+/** A key point's evidence cell: the candidate's words in quotes, the evaluator's paraphrase, or a dash. */
+function evidenceCell(shown: ShownEvidence): string {
+  if (!shown) return "–";
+  if (shown.kind === "not-found") return NOT_FOUND;
+  return cell(shown.kind === "quote" ? `“${shown.text}”` : `${PARAPHRASE} ${shown.text}`);
+}
+
+/** The line under a gap, on one line so it stays inside the nested list. */
+function gapEvidenceLine(shown: ShownEvidence): string {
+  if (!shown) return "";
+  if (shown.kind === "not-found") return `\n  - ${NOT_FOUND}.`;
+  return `\n  - ${shown.kind === "quote" ? `You wrote: “${shown.text}”` : `${PARAPHRASE} ${shown.text}`}`;
+}
 
 /** The evaluation as a standalone Markdown document, saved as `evaluation.md` next to the attempt. */
 export function renderEvaluationMarkdown(r: EvaluationResult, question: Question): string {
@@ -45,7 +59,9 @@ export function renderEvaluationMarkdown(r: EvaluationResult, question: Question
     const assessed = r.keyPoints.find((x) => x.id === kp.id);
     const status = STATUS_LABEL[assessed?.status ?? "missing"];
     const reason = assessed?.reason ?? "Not assessed by the evaluator.";
-    const evidence = withEvidence ? ` ${assessed?.evidence === undefined ? "–" : cell(evidenceText(assessed.evidence))} |` : "";
+    const evidence = withEvidence
+      ? ` ${evidenceCell(assessed ? shownEvidence(assessed, assessed.status === "missing") : null)} |`
+      : "";
     lines.push(`| ${cell(kp.title)} | ${kp.weight} | ${status} |${evidence} ${cell(reason)} |`);
   }
 
@@ -53,11 +69,7 @@ export function renderEvaluationMarkdown(r: EvaluationResult, question: Question
   lines.push("", "## Gaps", "");
   lines.push(
     ...(r.gaps.length
-      ? r.gaps.map(
-          (g) =>
-            `- **${g.title}** (${g.severity}): ${g.detail}` +
-            (g.evidence === undefined ? "" : `\n  - ${g.evidence ? `You wrote: ${evidenceText(g.evidence)}` : `${NOT_FOUND}.`}`),
-        )
+      ? r.gaps.map((g) => `- **${g.title}** (${g.severity}): ${g.detail}` + gapEvidenceLine(shownEvidence(g, true)))
       : ["None."]),
   );
   if (r.beyondTheBar?.length) {

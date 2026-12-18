@@ -117,15 +117,24 @@ describe("startEvaluation", () => {
     const result = await readJson<EvaluationResult>(path.join(dirOf, "evaluation.json"));
     expect(result).toMatchObject({ score: 46, model: "sonnet", sessionId: "fake-session-1", verdict: "hire" });
     expect(result.keyPoints.map((k) => k.id)).toEqual(["point-1", "point-2", "point-3", "point-4", "point-5", "point-6"]);
-    expect(result.keyPoints.map((k) => k.evidence)).toEqual(["Notes on point-1", "Notes on point-2", "", "Notes on point-4", "Notes on point-5", ""]);
-    expect(result.gaps[0].evidence).toBe("one Postgres");
+    // The fake quotes "Redis" (drawn in the diagram) for covered points and paraphrases partial ones.
+    expect(result.keyPoints.map((k) => [k.evidence, k.verbatim])).toEqual([
+      ["Redis", true],
+      ["Notes on point-2", false],
+      ["", undefined],
+      ["Redis", true],
+      ["Notes on point-5", false],
+      ["", undefined],
+    ]);
+    expect(result.gaps[0]).toMatchObject({ evidence: "shorten urls and redirect", verbatim: true });
     expect(result.beyondTheBar).toEqual([{ title: "Shard sizing", detail: "Reference-only arithmetic." }]);
     expect(await getEvaluation(SLUG, a.id)).toEqual(result);
 
     const md = await fs.readFile(path.join(dirOf, "evaluation.md"), "utf8");
     expect(md).toContain("Design a URL Shortener");
     expect(md).toContain("46/100");
-    expect(md).toContain("You wrote: “one Postgres”");
+    expect(md).toContain("You wrote: “shorten urls and redirect”");
+    expect(md).toContain("Interviewer's paraphrase: Notes on point-2");
     expect(md).toContain("## Beyond the bar");
 
     const followUps = await readJson<{ sessionId: string; followUps: FollowUp[] }>(path.join(dirOf, "followups.json"));
