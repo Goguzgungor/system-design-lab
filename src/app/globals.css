@@ -5,6 +5,19 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
+ * The app sidebar as an icon rail: below `lg`, and on full-height tool pages (the practice workspace)
+ * that mark themselves with `data-app-sidebar="rail"`. Pure CSS, so the first paint has the right shape.
+ */
+@custom-variant rail {
+  @media (width < 64rem) {
+    @slot;
+  }
+  &:where(body:has([data-app-sidebar="rail"]) *) {
+    @slot;
+  }
+}
+
+/*
  * Excalidraw's hand-drawn font (Latin subset). Reference diagrams are exported to inline SVG
  * without embedded fonts, so their text uses this face; it also lets labels be measured before export.
  */

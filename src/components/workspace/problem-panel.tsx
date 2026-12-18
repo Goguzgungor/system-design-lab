@@ -1,0 +1,96 @@
+"use client";
+
+import { MessageCircleQuestionIcon } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { Markdown } from "@/components/markdown/markdown";
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import type { QA } from "@/lib/content/parse";
+
+/**
+ * The problem statement and the clarifying questions. Asking reveals the next question with the
+ * interviewer's answer, in order, like asking the interviewer; "Show all" reveals the rest.
+ */
+export function ProblemPanel({
+  problem,
+  clarifications,
+  revealed,
+  onRevealedChange,
+}: {
+  problem: string;
+  clarifications: QA[];
+  revealed: number[];
+  onRevealedChange: (revealed: number[]) => void;
+}) {
+  const shown = clarifications.flatMap((qa, index) => (revealed.includes(index) ? [{ qa, index }] : []));
+  const next = clarifications.findIndex((_, index) => !revealed.includes(index));
+
+  // Bring a newly revealed answer into view (not on first render: earlier reveals are restored as-is).
+  const lastRef = useRef<HTMLLIElement>(null);
+  const countRef = useRef(shown.length);
+  useEffect(() => {
+    if (shown.length > countRef.current) lastRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    countRef.current = shown.length;
+  }, [shown.length]);
+
+  return (
+    <ScrollArea className="h-full">
+      <div className="px-4 pt-3 pb-5">
+        <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Problem</h2>
+        <Markdown source={problem} className="mt-2 text-[13px] leading-6" />
+
+        {clarifications.length > 0 && (
+          <section aria-labelledby="clarifications-heading" className="mt-5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2
+                id="clarifications-heading"
+                className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase"
+              >
+                Clarifying questions
+              </h2>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {shown.length} of {clarifications.length} asked
+              </span>
+            </div>
+
+            {shown.length > 0 && (
+              <ol className="mt-2 flex flex-col gap-3">
+                {shown.map(({ qa, index }, i) => (
+                  <li
+                    key={index}
+                    ref={i === shown.length - 1 ? lastRef : undefined}
+                    className="border-l-2 border-border pl-3"
+                  >
+                    <Markdown source={qa.question} className="text-[13px] leading-5 font-medium text-foreground" />
+                    <Markdown source={qa.answer} className="mt-1 text-[13px] leading-5 text-muted-foreground" />
+                  </li>
+                ))}
+              </ol>
+            )}
+
+            {next === -1 ? (
+              <p className="mt-3 text-[12px] text-muted-foreground">All clarifying questions asked.</p>
+            ) : (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <Button variant="outline" size="sm" onClick={() => onRevealedChange([...revealed, next])}>
+                  <MessageCircleQuestionIcon />
+                  Ask a clarifying question
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground"
+                  onClick={() =>
+                    onRevealedChange([...revealed, ...clarifications.flatMap((_, i) => (revealed.includes(i) ? [] : [i]))])
+                  }
+                >
+                  Show all
+                </Button>
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </ScrollArea>
+  );
+}

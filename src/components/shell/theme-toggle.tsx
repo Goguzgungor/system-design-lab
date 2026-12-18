@@ -28,7 +28,7 @@ export function ThemeToggle({ className }: { className?: string }) {
       }}
       spacing={0.5}
       className={cn(
-        "flex-col rounded-lg border border-sidebar-border bg-sidebar p-0.5 lg:flex-row",
+        "flex-row rounded-lg border border-sidebar-border bg-sidebar p-0.5 rail:flex-col",
         className,
       )}
     >

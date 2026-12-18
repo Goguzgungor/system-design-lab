@@ -37,23 +37,24 @@ function isActive(pathname: string | null, href: string): boolean {
 }
 
 /**
- * App navigation: a 224px sidebar on wide screens, an icon rail with tooltips below `lg`.
- * Collapsing is pure CSS, so the first paint already has the right shape.
+ * App navigation: a 224px sidebar on wide screens, an icon rail with tooltips below `lg` and on pages
+ * that ask for it (see the `rail` variant in globals.css). Collapsing is pure CSS, so the first paint
+ * already has the right shape.
  */
 export function AppSidebar() {
   return (
     <aside
       data-slot="app-sidebar"
-      className="sticky top-0 flex h-svh w-14 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:w-56"
+      className="sticky top-0 flex h-svh w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground rail:w-14"
     >
       <Link
         href="/"
-        className="mx-2 mt-3 mb-4 flex h-9 items-center gap-2.5 rounded-md px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-lg:justify-center"
+        className="mx-2 mt-3 mb-4 flex h-9 items-center gap-2.5 rounded-md px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rail:justify-center"
       >
         <span className="grid size-6 shrink-0 place-items-center rounded-md bg-foreground text-background">
           <WorkflowIcon className="size-3.5" />
         </span>
-        <span className="truncate text-sm font-semibold tracking-tight max-lg:sr-only">System Design Lab</span>
+        <span className="truncate text-sm font-semibold tracking-tight rail:sr-only">System Design Lab</span>
       </Link>
 
       <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5 px-2">
@@ -64,8 +65,8 @@ export function AppSidebar() {
         <nav aria-label="Settings" className="flex flex-col gap-0.5">
           <NavLinks items={FOOTER_NAV} />
         </nav>
-        <div className="flex items-center justify-between gap-2 border-t border-sidebar-border pt-3 max-lg:justify-center lg:px-1.5">
-          <span className="text-xs text-muted-foreground max-lg:sr-only">Theme</span>
+        <div className="flex items-center justify-between gap-2 border-t border-sidebar-border px-1.5 pt-3 rail:justify-center rail:px-0">
+          <span className="text-xs text-muted-foreground rail:sr-only">Theme</span>
           <ThemeToggle />
         </div>
       </div>
@@ -104,16 +105,16 @@ function NavLink({ item: { href, label, icon: Icon }, active }: { item: NavItem;
             className={cn(
               "flex h-8 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground outline-none transition-colors",
               "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-              "focus-visible:ring-2 focus-visible:ring-ring/50 max-lg:justify-center",
+              "focus-visible:ring-2 focus-visible:ring-ring/50 rail:justify-center",
               active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
             )}
           />
         }
       >
         <Icon className="size-4 shrink-0" />
-        <span className="truncate max-lg:sr-only">{label}</span>
+        <span className="truncate rail:sr-only">{label}</span>
       </TooltipTrigger>
-      <TooltipContent side="right" className="lg:hidden">
+      <TooltipContent side="right" className="hidden rail:inline-flex">
         {label}
       </TooltipContent>
     </Tooltip>

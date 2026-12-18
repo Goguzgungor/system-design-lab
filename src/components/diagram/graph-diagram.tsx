@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/
 import { Skeleton } from "@/components/ui/skeleton";
 import { useResolvedTheme } from "@/hooks/use-theme";
 import { LABEL_FONT_SIZE, referenceSkeletons, type Direction } from "@/lib/canvas/layout";
+import { loadExcalidraw } from "@/lib/canvas/load-excalidraw";
 import { parseGraphBlock } from "@/lib/content/graph";
 import type { Graph } from "@/lib/content/schema";
 import type { ResolvedTheme } from "@/lib/theme";
@@ -34,7 +35,7 @@ function parse(graph: Graph | string): ParsedGraph {
 
 async function renderSvg(graph: Graph, direction: Direction, theme: ResolvedTheme): Promise<RenderedSvg> {
   const [{ convertToExcalidrawElements, exportToSvg }] = await Promise.all([
-    import("@excalidraw/excalidraw"),
+    loadExcalidraw(),
     // Excalifont comes from an @font-face in globals.css. Loading it first makes the label
     // measurement (and wrapping) inside convertToExcalidrawElements match the rendered text.
     document.fonts.load("16px Excalifont"),
