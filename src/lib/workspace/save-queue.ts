@@ -11,7 +11,8 @@
  * - `flushWithBeacon` hands the unsaved payload to a synchronous sender (`navigator.sendBeacon`, a
  *   keepalive fetch) for a page that is being hidden or closed. The browser accepting it proves
  *   nothing about the server, so the payload stays pending: if the page lives on, the normal save
- *   confirms it.
+ *   confirms it. It is sent once per payload, unless a save fails afterwards (then the beacon may have
+ *   been lost as well, and the next hide sends it again).
  */
 
 export type SaveState = "idle" | "pending" | "saving" | "error";
@@ -33,9 +34,20 @@ export interface SaveQueueOptions<T> {
   retryDelayMs?: number;
 }
 
+/** From `flush`: the newest change was rejected for good (see `isPermanent`), so it isn't stored. */
+export class SaveRejectedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "SaveRejectedError";
+  }
+}
+
 export interface SaveQueue<T> {
   push(payload: T): void;
-  /** Saves now; resolves once everything pushed so far is stored, rejects when a save fails. */
+  /**
+   * Saves now; resolves once everything pushed so far is stored. Rejects when a save fails, and with a
+   * `SaveRejectedError` while the newest change stays rejected.
+   */
   flush(): Promise<void>;
   flushWithBeacon(): void;
   readonly state: SaveState;
@@ -67,6 +79,8 @@ export function createSaveQueue<T>({
   let storedSeq = 0;
   /** Newest push handed to a beacon, so repeated hide events send it once. */
   let beaconedSeq = 0;
+  /** The failure behind `error`, for `flush` to report. */
+  let failure: unknown = null;
   let pending: Entry<T> | null = null;
   let inFlight: { entry: Entry<T>; done: Promise<void> } | null = null;
   let error: SaveError | null = null;
@@ -116,6 +130,7 @@ export function createSaveQueue<T>({
         inFlight = null;
         storedSeq = Math.max(storedSeq, entry.seq);
         error = null;
+        failure = null;
         if (pending) schedule(delayMs);
         notify();
       },
@@ -123,6 +138,9 @@ export function createSaveQueue<T>({
         inFlight = null;
         const permanent = isPermanent(err);
         error = { message: messageOf(err), retrying: !permanent };
+        failure = err;
+        // The server couldn't be reached or refused: a beacon sent earlier may not have arrived either.
+        beaconedSeq = 0;
         if (permanent) {
           // Dropped: sending it again gets the same answer. A newer change still gets its turn.
           if (pending) schedule(delayMs);
@@ -143,12 +161,19 @@ export function createSaveQueue<T>({
     clearTimer();
     while (inFlight || pending) {
       if (inFlight) {
+        // A failure re-queues the payload (retried right away below) or drops it (checked at the end).
         await inFlight.done.catch(() => {});
         clearTimer();
         continue;
       }
-      await saveNext();
+      try {
+        await saveNext();
+      } catch (err) {
+        // A rejected payload is dropped; a newer one may still be waiting.
+        if (!isPermanent(err)) throw err;
+      }
     }
+    if (error && !error.retrying) throw new SaveRejectedError(error.message, { cause: failure });
   }
 
   return {

@@ -17,7 +17,8 @@ import type { Difficulty } from "@/lib/content/constants";
 import type { QA } from "@/lib/content/parse";
 import { questionHref, reviewHref } from "@/lib/routes";
 import type { AttemptFields } from "@/lib/workspace/attempt-patch";
-import type { UnsavedDraft } from "@/lib/workspace/unsaved-draft";
+import { SaveRejectedError } from "@/lib/workspace/save-queue";
+import type { ServerSavedAt, UnsavedDraft } from "@/lib/workspace/unsaved-draft";
 import { Canvas, type CanvasHandle } from "./canvas";
 import { FinishDialog, SaveStatus } from "./header-controls";
 import { NotesPanel } from "./notes-panel";
@@ -41,6 +42,8 @@ export interface WorkspaceAttempt {
   elapsedSeconds: number;
   notes: Record<NoteSection, string>;
   revealedClarifications: number[];
+  /** When the server last stored the attempt and the drawing: an unsaved draft older than that is out of date. */
+  savedAt: ServerSavedAt;
 }
 
 /** The timer's progress is saved at least this often while it runs. */
@@ -84,20 +87,28 @@ export function Workspace({
   const [finished, setFinished] = useState(false);
   const sidePanelRef = usePanelRef();
 
+  // What this tab hadn't saved when the page last went away (only what the server has nothing newer of):
+  // shown at once (adjusting state while rendering), saved again by the effect further down.
+  const [draft, draftStore] = useUnsavedDraft(slug, attemptId, attempt.savedAt);
+
   const [queues] = useState(() =>
-    createSaveQueues(slug, attemptId, {
-      notes: attempt.notes,
-      revealedClarifications: attempt.revealedClarifications,
-      elapsedSeconds: attempt.elapsedSeconds,
-    }),
+    createSaveQueues(
+      slug,
+      attemptId,
+      {
+        notes: attempt.notes,
+        revealedClarifications: attempt.revealedClarifications,
+        elapsedSeconds: attempt.elapsedSeconds,
+      },
+      // Once everything is stored, a draft written when the tab was hidden is out of date. This also
+      // runs for a save that completes after the page was hidden or unmounted.
+      { onSettled: () => draftStore.clear() },
+    ),
   );
   const save = useSaveState(queues);
   // Mirrors `finished` for handlers and cleanups, which must stop saving at once.
   const closedRef = useRef(false);
 
-  // What this tab hadn't saved when the page last went away: shown at once (adjusting state while
-  // rendering), saved again by the effect further down.
-  const [draft, draftStore] = useUnsavedDraft(slug, attemptId);
   const [shownDraft, setShownDraft] = useState<UnsavedDraft | null>(null);
   if (draft && draft !== shownDraft) {
     setShownDraft(draft);
@@ -206,11 +217,17 @@ export function Workspace({
     if (finished) router.replace(reviewHref(slug, attemptId));
   }, [finished, router, slug, attemptId]);
 
-  // A save the server rejected won't be retried: say why, once per new reason.
-  const rejection = save.error && !save.error.retrying ? save.error.message : null;
+  // A save the server rejected won't be retried: say why, once per reason until a save succeeds. Not
+  // again each time the page is shown, nor for the same refusal of a later save (leaving the page
+  // saves too); the status keeps saying "Not saved" meanwhile.
+  const toastedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (rejection) toast.error("Couldn't save your last change", { description: rejection });
-  }, [rejection]);
+    const error = save.error;
+    if (!error) toastedRef.current = null;
+    if (!error || error.retrying || toastedRef.current === error.message) return;
+    toastedRef.current = error.message;
+    toast.error("Couldn't save your last change", { description: error.message });
+  }, [save.error]);
 
   // Unloading the page or hiding the tab hands unsaved changes to the browser as well (the normal save
   // still confirms them if the page lives on), and keeps them as this tab's draft. beforeunload comes
@@ -225,14 +242,6 @@ export function Workspace({
       queues.scene.flushWithBeacon();
       draftStore.save(queues.unsaved());
     };
-    // Once everything is confirmed, a draft written when the tab was hidden is out of date.
-    const forgetDraftWhenSaved = () => {
-      if (queues.scene.state === "idle" && queues.attempt.state === "idle" && !queues.unsaved()) {
-        draftStore.clear();
-      }
-    };
-    const offScene = queues.scene.subscribe(forgetDraftWhenSaved);
-    const offAttempt = queues.attempt.subscribe(forgetDraftWhenSaved);
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") flushOnHide();
     };
@@ -244,8 +253,6 @@ export function Workspace({
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
-      offScene();
-      offAttempt();
       window.removeEventListener("pagehide", flushOnHide);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("beforeunload", onBeforeUnload);
@@ -291,7 +298,14 @@ export function Workspace({
       return true;
     } catch (err) {
       if (!wasPaused) stopwatch.resume("user");
-      toast.error("Couldn't finish the attempt", { description: (err as Error).message });
+      if (err instanceof SaveRejectedError) {
+        // Finishing now would leave that change out of the attempt for good.
+        toast.error("Couldn't finish: your last change wasn't saved", {
+          description: `${err.message.replace(/\.$/, "")}. Change it so it can be saved, then finish again.`,
+        });
+      } else {
+        toast.error("Couldn't finish the attempt", { description: (err as Error).message });
+      }
       return false;
     }
   }

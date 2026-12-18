@@ -33,7 +33,10 @@ export interface Attempt {
   slug: string;
   status: AttemptStatus;
   createdAt: string;
+  /** Last change to the attempt itself (notes, timer, clarifications, status, evaluation). */
   updatedAt: string;
+  /** Last time the drawing was saved (it lives in its own file). */
+  sceneSavedAt?: string;
   finishedAt?: string;
   elapsedSeconds: number;
   notes: Record<NoteSection, string>;

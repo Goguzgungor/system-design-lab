@@ -47,7 +47,8 @@ function isAttemptPatch(value: unknown): value is AttemptPatch {
 
 /**
  * Stores the draft; if the drawing makes it too big (images), keeps the rest. False when nothing could
- * be stored (storage full or unavailable).
+ * be stored (storage full or unavailable); then an older draft is removed too, so it can't come back
+ * over what was saved since.
  */
 export function saveDraft(storage: WriteStorage, key: string, draft: UnsavedDraft): boolean {
   const attempts = draft.scene && draft.attempt ? [draft, { ...draft, scene: null }] : [draft];
@@ -59,7 +60,26 @@ export function saveDraft(storage: WriteStorage, key: string, draft: UnsavedDraf
       // Quota exceeded or storage disabled: try the smaller draft, if any.
     }
   }
+  clearDraft(storage, key);
   return false;
+}
+
+/** When the server last stored each part of the attempt (ISO times; null: the drawing never was). */
+export interface ServerSavedAt {
+  attemptSavedAt: string;
+  sceneSavedAt: string | null;
+}
+
+/**
+ * The parts of a draft that are newer than what the server has. A part the server stored again after the
+ * draft was written (the draft's own beacon, the normal save confirming it after all, another tab) is
+ * dropped: applying it would put older content over newer. Null when no part is left.
+ */
+export function withoutStaleParts(draft: UnsavedDraft, server: ServerSavedAt): UnsavedDraft | null {
+  const savedSince = (iso: string | null) => iso !== null && Date.parse(iso) > draft.savedAt;
+  const scene = savedSince(server.sceneSavedAt) ? null : draft.scene;
+  const attempt = savedSince(server.attemptSavedAt) ? null : draft.attempt;
+  return scene || attempt ? { ...draft, scene, attempt } : null;
 }
 
 /** The draft for `key`, if there is a recent, well-formed one. */

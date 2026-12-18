@@ -26,8 +26,17 @@ export function isPermanentFailure(err: unknown): boolean {
  * retries) and the listeners are told. The attempt queue holds this tab's full state but sends only the
  * fields that differ from what this tab last stored, so a stale tab doesn't overwrite notes another tab
  * wrote since.
+ *
+ * `onSettled` is called whenever nothing is left unsaved (everything stored, or rejected for good). It is
+ * wired here rather than subscribed from the page, so it also hears a save that completes after the page
+ * was hidden or unmounted.
  */
-export function createSaveQueues(slug: string, attemptId: string, initial: AttemptFields) {
+export function createSaveQueues(
+  slug: string,
+  attemptId: string,
+  initial: AttemptFields,
+  { onSettled }: { onSettled?: () => void } = {},
+) {
   const finishedElsewhere = new Set<() => void>();
   const settle = (request: Promise<unknown>) =>
     request.then(
@@ -59,18 +68,28 @@ export function createSaveQueues(slug: string, attemptId: string, initial: Attem
     isPermanent: isPermanentFailure,
   });
 
+  /**
+   * What the server hasn't confirmed: the drawing, and the attempt fields as a patch on what this tab
+   * stored. Null when everything is saved.
+   */
+  function unsaved(): { scene: StoredScene | null; attempt: AttemptPatch | null } | null {
+    const state = attempt.unsaved;
+    const patch = state && attemptPatch(stored, state);
+    return scene.unsaved || patch ? { scene: scene.unsaved, attempt: patch } : null;
+  }
+
+  if (onSettled) {
+    const check = () => {
+      if (!unsaved()) onSettled();
+    };
+    scene.subscribe(check);
+    attempt.subscribe(check);
+  }
+
   return {
     scene,
     attempt,
-    /**
-     * What the server hasn't confirmed: the drawing, and the attempt fields as a patch on what this tab
-     * stored. Null when everything is saved.
-     */
-    unsaved(): { scene: StoredScene | null; attempt: AttemptPatch | null } | null {
-      const state = attempt.unsaved;
-      const patch = state && attemptPatch(stored, state);
-      return scene.unsaved || patch ? { scene: scene.unsaved, attempt: patch } : null;
-    },
+    unsaved,
     onFinishedElsewhere(listener: () => void): () => void {
       finishedElsewhere.add(listener);
       return () => {

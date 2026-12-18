@@ -170,6 +170,30 @@ describe("attempts", () => {
     expect(s.selfCheck).toEqual({ p: true });
   });
 
+  it("saveScene records when the scene was saved, without touching updatedAt", async () => {
+    const a = await createAttempt("one");
+    expect(a.sceneSavedAt).toBeUndefined();
+    const before = new Date().toISOString();
+    await saveScene("one", a.id, scene);
+    const after = new Date().toISOString();
+    const stored = await getAttempt("one", a.id);
+    expect(stored?.sceneSavedAt).toBeDefined();
+    expect(stored!.sceneSavedAt! >= before && stored!.sceneSavedAt! <= after).toBe(true);
+    expect(stored?.updatedAt).toBe(a.updatedAt);
+  });
+
+  it("saveScene and a notes update racing keep both", async () => {
+    const a = await createAttempt("one");
+    await Promise.all([
+      saveScene("one", a.id, scene),
+      updateAttempt("one", a.id, { notes: { api: "POST /urls" } }),
+    ]);
+    const stored = await getAttempt("one", a.id);
+    expect(stored?.notes.api).toBe("POST /urls");
+    expect(stored?.sceneSavedAt).toBeDefined();
+    expect(await getScene("one", a.id)).toEqual(scene);
+  });
+
   it("saveScene on a finished attempt rejects", async () => {
     const a = await createAttempt("one");
     await saveScene("one", a.id, scene);

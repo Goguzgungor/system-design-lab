@@ -220,6 +220,9 @@ export async function saveScene(slug: string, id: string, scene: StoredScene): P
     const attempt = await requireAttempt(slug, id);
     if (attempt.status === "finished") throw new AttemptFinishedError(id);
     await writeFileAtomic(sceneFile(slug, id), JSON.stringify(scene));
+    // Recorded after the drawing is written: whoever reads this time and then the drawing never sees a
+    // time newer than the drawing it gets (the workspace compares it with an unsaved draft).
+    await writeAttempt({ ...attempt, sceneSavedAt: new Date().toISOString() });
   });
 }
 

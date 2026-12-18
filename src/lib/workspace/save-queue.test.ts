@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSaveQueue, type SaveState } from "./save-queue";
+import { SaveRejectedError, createSaveQueue, type SaveState } from "./save-queue";
 
 type SaveFn = (payload: string) => Promise<void>;
 type BeaconFn = (payload: string) => boolean;
@@ -114,6 +114,25 @@ describe("createSaveQueue", () => {
     queue.flushWithBeacon();
     expect(beacon).toHaveBeenCalledTimes(2);
     expect(beacon).toHaveBeenLastCalledWith("b");
+  });
+
+  it("flushWithBeacon sends a payload again after a save failed (the first beacon may be lost too)", async () => {
+    const save = vi.fn<SaveFn>(async () => {}).mockRejectedValueOnce(new Error("server down"));
+    const beacon = vi.fn<BeaconFn>(() => true);
+    const queue = createSaveQueue({ save, beacon });
+
+    queue.push("a");
+    queue.flushWithBeacon();
+    queue.flushWithBeacon();
+    expect(beacon).toHaveBeenCalledTimes(1);
+    // The page lives on; the normal save fails, so the server may not have the beacon's copy either.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.state).toBe("error");
+    queue.flushWithBeacon();
+    expect(beacon).toHaveBeenCalledTimes(2);
+    expect(beacon).toHaveBeenLastCalledWith("a");
+    queue.flushWithBeacon();
+    expect(beacon).toHaveBeenCalledTimes(2);
   });
 
   it("flushWithBeacon does nothing when everything is saved", async () => {
@@ -267,6 +286,49 @@ describe("createSaveQueue", () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(save).toHaveBeenCalledTimes(2);
     expect(queue.state).toBe("idle");
+  });
+
+  it("flush rejects when the save in flight is rejected for good and nothing newer is waiting", async () => {
+    const { save, calls } = controlledSave();
+    const queue = createSaveQueue({ save, beacon: () => true, isPermanent: () => true });
+
+    queue.push("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    const flushed = queue.flush();
+    calls[0].reject(new Error("Invalid input"));
+    await expect(flushed).rejects.toBeInstanceOf(SaveRejectedError);
+    await expect(flushed).rejects.toThrow("Invalid input");
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("flush keeps rejecting while the newest change stays rejected", async () => {
+    const save = vi.fn<SaveFn>(async () => {}).mockRejectedValueOnce(new Error("Invalid input"));
+    const queue = createSaveQueue({ save, beacon: () => true, isPermanent: () => true });
+
+    queue.push("a");
+    await expect(queue.flush()).rejects.toBeInstanceOf(SaveRejectedError);
+    // Nothing is pending any more, but the change was never stored.
+    await expect(queue.flush()).rejects.toThrow("Invalid input");
+    expect(save).toHaveBeenCalledTimes(1);
+
+    queue.push("b");
+    await expect(queue.flush()).resolves.toBeUndefined();
+    expect(save).toHaveBeenLastCalledWith("b");
+  });
+
+  it("flush resolves when a newer change saves after one in flight was rejected", async () => {
+    const { save, calls } = controlledSave();
+    const queue = createSaveQueue({ save, beacon: () => true, isPermanent: () => true });
+
+    queue.push("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    queue.push("b");
+    const flushed = queue.flush();
+    calls[0].reject(new Error("Invalid input"));
+    await vi.advanceTimersByTimeAsync(0);
+    calls[1].resolve();
+    await expect(flushed).resolves.toBeUndefined();
+    expect(calls.map((call) => call.payload)).toEqual(["a", "b"]);
   });
 
   it("flush resolves at once when nothing is pending", async () => {

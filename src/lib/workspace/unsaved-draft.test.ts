@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { StoredScene } from "@/lib/attempts/types";
-import { DRAFT_MAX_AGE_MS, clearDraft, draftKey, readDraft, saveDraft, type UnsavedDraft } from "./unsaved-draft";
+import {
+  DRAFT_MAX_AGE_MS,
+  clearDraft,
+  draftKey,
+  readDraft,
+  saveDraft,
+  type UnsavedDraft,
+  withoutStaleParts,
+} from "./unsaved-draft";
 
 /** In-memory Storage; `quota` (characters) makes setItem throw like a full browser storage. */
 function fakeStorage(quota = Infinity) {
@@ -64,5 +72,42 @@ describe("unsaved drafts", () => {
     saveDraft(storage, key, { savedAt: 1_000, scene, attempt });
     clearDraft(storage, key);
     expect(readDraft(storage, key, 2_000)).toBeNull();
+  });
+
+  it("removes the previous draft when the new one can't be stored at all", () => {
+    const storage = fakeStorage(2_000);
+    saveDraft(storage, key, { savedAt: 1_000, scene, attempt });
+    const huge = { notes: { requirements: "x".repeat(5_000) } };
+    expect(saveDraft(storage, key, { savedAt: 2_000, scene: null, attempt: huge })).toBe(false);
+    expect(readDraft(storage, key, 3_000)).toBeNull();
+  });
+});
+
+describe("withoutStaleParts", () => {
+  const draft: UnsavedDraft = { savedAt: Date.parse("2026-12-18T10:00:00.000Z"), scene, attempt };
+
+  it("keeps a draft the server has nothing newer than", () => {
+    expect(
+      withoutStaleParts(draft, { attemptSavedAt: "2026-12-18T09:59:59.000Z", sceneSavedAt: "2026-12-18T09:59:58.000Z" }),
+    ).toEqual(draft);
+    expect(withoutStaleParts(draft, { attemptSavedAt: "2026-12-18T09:59:59.000Z", sceneSavedAt: null })).toEqual(draft);
+  });
+
+  it("drops each part the server saved again after the draft was written", () => {
+    expect(
+      withoutStaleParts(draft, { attemptSavedAt: "2026-12-18T10:00:01.000Z", sceneSavedAt: "2026-12-18T09:59:58.000Z" }),
+    ).toEqual({ ...draft, attempt: null });
+    expect(
+      withoutStaleParts(draft, { attemptSavedAt: "2026-12-18T09:59:59.000Z", sceneSavedAt: "2026-12-18T10:00:01.000Z" }),
+    ).toEqual({ ...draft, scene: null });
+  });
+
+  it("is null when nothing in the draft is newer than the server", () => {
+    expect(
+      withoutStaleParts(draft, { attemptSavedAt: "2026-12-18T10:00:01.000Z", sceneSavedAt: "2026-12-18T10:00:02.000Z" }),
+    ).toBeNull();
+    expect(
+      withoutStaleParts({ ...draft, scene: null }, { attemptSavedAt: "2026-12-18T10:00:01.000Z", sceneSavedAt: null }),
+    ).toBeNull();
   });
 });

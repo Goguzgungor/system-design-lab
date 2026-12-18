@@ -168,4 +168,19 @@ describe("createSaveQueues", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(queues.unsaved()).toEqual({ scene, attempt: null });
   });
+
+  it("reports when nothing is left unsaved, also after every listener in the page is gone", async () => {
+    vi.mocked(saveSceneRequest).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const onSettled = vi.fn();
+    const queues = createSaveQueues("url-shortener", "20261218-043415-e9vr", initial, { onSettled });
+
+    queues.scene.push(scene);
+    queues.attempt.push({ ...initial, notes: { ...initial.notes, api: "GET /:code" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    // The notes are stored but the drawing failed: something is still unsaved.
+    expect(onSettled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(queues.unsaved()).toBeNull();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+  });
 });

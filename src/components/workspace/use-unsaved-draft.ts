@@ -1,5 +1,13 @@
 import { useState, useSyncExternalStore } from "react";
-import { clearDraft, draftKey, readDraft, saveDraft, type UnsavedDraft } from "@/lib/workspace/unsaved-draft";
+import {
+  clearDraft,
+  draftKey,
+  readDraft,
+  saveDraft,
+  type ServerSavedAt,
+  type UnsavedDraft,
+  withoutStaleParts,
+} from "@/lib/workspace/unsaved-draft";
 
 function sessionStore(): Storage | null {
   try {
@@ -10,8 +18,11 @@ function sessionStore(): Storage | null {
   }
 }
 
-/** This tab's unsaved draft of one attempt: read once, kept in memory; storage written on demand. */
-function createDraftStore(key: string) {
+/**
+ * This tab's unsaved draft of one attempt: read once (without the parts the server stored again since),
+ * kept in memory; storage written on demand.
+ */
+function createDraftStore(key: string, serverSavedAt: ServerSavedAt) {
   let loaded = false;
   let draft: UnsavedDraft | null = null;
   return {
@@ -19,11 +30,16 @@ function createDraftStore(key: string) {
       if (!loaded) {
         loaded = true;
         const storage = sessionStore();
-        draft = storage && readDraft(storage, key, Date.now());
+        const stored = storage && readDraft(storage, key, Date.now());
+        draft = stored && withoutStaleParts(stored, serverSavedAt);
+        if (storage && stored && !draft) clearDraft(storage, key);
       }
       return draft;
     },
-    /** Keeps what is unsaved for the next load of this page, or forgets the stored draft if nothing is. */
+    /**
+     * Keeps what is unsaved for the next load of this page, or forgets the stored draft if nothing is
+     * (or if it doesn't fit).
+     */
     save(unsaved: Omit<UnsavedDraft, "savedAt"> | null) {
       const storage = sessionStore();
       if (!storage) return;
@@ -44,12 +60,16 @@ const neverChanges = () => () => {};
 const noDraft = () => null;
 
 /**
- * What this tab left unsaved in the attempt when the page last went away (see unsaved-draft.ts). It is
- * null on the server and while hydrating, so the first render matches the server's HTML, and the stored
- * draft right after.
+ * What this tab left unsaved in the attempt when the page last went away (see unsaved-draft.ts), minus
+ * the parts the server stored again after it was written. It is null on the server and while hydrating,
+ * so the first render matches the server's HTML, and the stored draft right after.
  */
-export function useUnsavedDraft(slug: string, attemptId: string): [UnsavedDraft | null, DraftStore] {
-  const [store] = useState(() => createDraftStore(draftKey(slug, attemptId)));
+export function useUnsavedDraft(
+  slug: string,
+  attemptId: string,
+  serverSavedAt: ServerSavedAt,
+): [UnsavedDraft | null, DraftStore] {
+  const [store] = useState(() => createDraftStore(draftKey(slug, attemptId), serverSavedAt));
   const draft = useSyncExternalStore(neverChanges, store.get, noDraft);
   return [draft, store];
 }
