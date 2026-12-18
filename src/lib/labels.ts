@@ -1,6 +1,6 @@
 import type { QuestionProgress } from "@/lib/attempts/progress";
 import type { Verdict } from "@/lib/attempts/types";
-import type { Difficulty, QuestionCategory } from "@/lib/content/constants";
+import type { ComponentCategory, Difficulty, QuestionCategory } from "@/lib/content/constants";
 
 /** Display names derived from ids; the single place UI copy for these enums comes from. */
 
@@ -12,6 +12,10 @@ function sentenceCase(id: string): string {
 }
 
 export function categoryLabel(category: QuestionCategory): string {
+  return sentenceCase(category);
+}
+
+export function componentCategoryLabel(category: ComponentCategory): string {
   return sentenceCase(category);
 }
 
