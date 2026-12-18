@@ -276,6 +276,9 @@ export const storedEvaluationSchema = z
       .array(z.object({ dimension: z.enum(DIMENSION_IDS), what: modelText, basis: z.string() }))
       .optional(),
     unexplainedScores: z.array(z.object({ dimension: z.enum(DIMENSION_IDS), score: scoreSchema })).optional(),
+    shortcomingsOnCoveredKeyPoints: z
+      .array(z.object({ dimension: z.enum(DIMENSION_IDS), what: modelText, basis: z.string() }))
+      .optional(),
     score: z.number().min(0).max(100),
     model: nonEmpty,
     sessionId: nonEmpty,

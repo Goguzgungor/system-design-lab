@@ -215,12 +215,14 @@ describe("parseEvaluationOutput", () => {
         })),
         unbackedShortcomings: [],
         unexplainedScores: [],
+        shortcomingsOnCoveredKeyPoints: [],
       },
       IDS,
     );
     expect(out.dimensions[0].shortcomings).toEqual([{ what: "w", basis: "a" }]);
     expect(out).not.toHaveProperty("unbackedShortcomings");
     expect(out).not.toHaveProperty("unexplainedScores");
+    expect(out).not.toHaveProperty("shortcomingsOnCoveredKeyPoints");
   });
 
   it("rejects output without the evidence or the beyond-the-bar list, as the JSON schema does", () => {
@@ -271,10 +273,12 @@ describe("stored file schemas", () => {
       })),
       unbackedShortcomings: [{ dimension: "estimation", what: "No Redis sizing", basis: "Redis sizing" }],
       unexplainedScores: [{ dimension: "estimation", score: 3 }],
+      shortcomingsOnCoveredKeyPoints: [{ dimension: "estimation", what: "w", basis: "a" }],
     });
     expect(backed.dimensions[0].shortcomings).toEqual([{ what: "w", basis: "a", basisLabel: "Key point: A" }]);
     expect(backed.unbackedShortcomings).toHaveLength(1);
     expect(backed.unexplainedScores).toEqual([{ dimension: "estimation", score: 3 }]);
+    expect(backed.shortcomingsOnCoveredKeyPoints).toEqual([{ dimension: "estimation", what: "w", basis: "a" }]);
 
     // Saved before evidence, the beyond-the-bar list, gap key points and shortcomings existed: still valid.
     const older: Record<string, unknown> = {

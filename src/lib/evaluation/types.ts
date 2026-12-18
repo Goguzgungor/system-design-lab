@@ -113,6 +113,11 @@ export interface EvaluationResult {
    */
   unexplainedScores?: { dimension: DimensionId; score: RubricScore }[];
   /**
+   * Shortcomings backed by a key point the same evaluation marked `covered`: a contradiction, recorded by
+   * `backShortcomings` for debugging the grader, never shown. Absent in evaluations saved before it was.
+   */
+  shortcomingsOnCoveredKeyPoints?: { dimension: DimensionId; what: string; basis: string }[];
+  /**
    * Reference depth not expected in the interview's time at this level: for learning, never counted
    * against the candidate. Absent in evaluations saved before it was asked for.
    */
