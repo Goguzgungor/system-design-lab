@@ -42,14 +42,21 @@ const RECT_WIDTH = 140;
 const RECT_MIN_HEIGHT = 64;
 const ELLIPSE_WIDTH = 170;
 const ELLIPSE_MIN_HEIGHT = 80;
-// Arrow labels wrap at this width instead of pushing shapes apart. Excalidraw wraps arrow labels
-// only past 11 font sizes (176px here), so it keeps these line breaks.
-const EDGE_LABEL_MAX_WIDTH = 88;
+// Arrow labels wrap at this width instead of pushing shapes apart. A label takes a rank of its own
+// between the shapes it joins, so left to right it widens the drawing (narrow labels, more lines)
+// and top to bottom it heightens it (wide labels, fewer lines). Excalidraw wraps arrow labels only
+// past 11 font sizes (176px here), so it keeps these line breaks.
+const EDGE_LABEL_MAX_WIDTH: Record<Direction, number> = { LR: 88, TB: 120 };
+// Room dagre keeps around an arrow label, on top of the text: clear of the arrow's ends and of
+// neighbouring labels, but no more, so an arrow stays short.
+const EDGE_LABEL_ROOM = { width: 8, height: 4 };
 
-// Top-to-bottom, shapes of a rank sit closer together: there the drawing's width runs out first.
+// Tight enough that an arrow between neighbouring ranks stays short (its label sits near both
+// ends), with room for its arrowhead. Top to bottom, shapes of a rank sit closer together: there the
+// drawing's width runs out first.
 const SPACING: Record<Direction, { nodesep: number; ranksep: number; edgesep?: number }> = {
-  LR: { nodesep: 36, ranksep: 80 },
-  TB: { nodesep: 20, ranksep: 64, edgesep: 12 },
+  LR: { nodesep: 24, ranksep: 40 },
+  TB: { nodesep: 16, ranksep: 32, edgesep: 12 },
 };
 
 /**
@@ -249,10 +256,13 @@ export function layoutGraph(
       g.setEdge(e.from, e.to, {}, String(i));
       return;
     }
-    const t = wrapText(e.label, LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH);
+    const t = wrapText(e.label, LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH[direction]);
     labels.edges.push(t.text);
     // Sized so dagre keeps the label clear of shapes and of other labels.
-    const room = { width: Math.ceil(t.width) + 16, height: Math.ceil(t.height) + 8 };
+    const room = {
+      width: Math.ceil(t.width) + EDGE_LABEL_ROOM.width,
+      height: Math.ceil(t.height) + EDGE_LABEL_ROOM.height,
+    };
     g.setEdge(e.from, e.to, { ...room, labelpos: "c" }, String(i));
   });
   layout(g);

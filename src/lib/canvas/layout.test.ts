@@ -1,5 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseQuestion } from "@/lib/content/parse";
 import type { Graph } from "@/lib/content/schema";
 import { LABEL_FONT_SIZE, layoutGraph, referenceSkeletons } from "./layout";
 import { textWidth } from "./text";
@@ -133,6 +136,47 @@ describe("layoutGraph", () => {
     // Each label sits on its own route, so they do not overlap.
     const middle = (route: { x: number; y: number }[]) => route[Math.floor(route.length / 2)];
     expect(Math.abs(middle(edges[0]).y - middle(edges[1]).y)).toBeGreaterThan(LABEL_FONT_SIZE);
+  });
+});
+
+describe("layoutGraph on the densest references", () => {
+  const load = (slug: string) => {
+    const file = path.resolve(import.meta.dirname, `../../../content/questions/${slug}.md`);
+    const parsed = parseQuestion(`${slug}.md`, fs.readFileSync(file, "utf8"));
+    if (!parsed.value) throw new Error(parsed.errors.join("; "));
+    return parsed.value.graph;
+  };
+  type Point = { x: number; y: number };
+  const length = (route: Point[]) =>
+    route.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - route[i].x, p.y - route[i].y), 0);
+
+  // Measured before the spacing was tightened: chat-system left to right was 3281×1057 with a
+  // 3431 px arrow, top to bottom 1272×2374 with a 2748 px one; rate-limiter left to right 1864×464.
+  it("keeps the chat system's drawing and its longest arrows shorter in both directions", () => {
+    const graph = load("chat-system");
+    const lr = layoutGraph(graph, { direction: "LR" });
+    const tb = layoutGraph(graph, { direction: "TB" });
+    expect(lr.width).toBeLessThan(2900);
+    expect(Math.max(...lr.edges.map(length))).toBeLessThan(3100);
+    expect(tb.height).toBeLessThan(2100);
+    expect(Math.max(...tb.edges.map(length))).toBeLessThan(2500);
+  });
+
+  it("keeps the rate limiter's drawing narrower left to right and shorter top to bottom", () => {
+    const graph = load("rate-limiter");
+    expect(layoutGraph(graph, { direction: "LR" }).width).toBeLessThan(1700);
+    expect(layoutGraph(graph, { direction: "TB" }).height).toBeLessThan(1200);
+  });
+
+  it("wraps arrow labels wider top to bottom (where height runs out) than left to right", () => {
+    const graph = load("chat-system");
+    const lines = (direction: "LR" | "TB") =>
+      layoutGraph(graph, { direction })
+        .labels.edges.filter((label): label is string => !!label)
+        .flatMap((label) => label.split("\n"));
+    const widest = (direction: "LR" | "TB") => Math.max(...lines(direction).map((l) => textWidth(l, LABEL_FONT_SIZE)));
+    expect(widest("TB")).toBeGreaterThan(widest("LR"));
+    expect(lines("TB").length).toBeLessThan(lines("LR").length);
   });
 });
 
