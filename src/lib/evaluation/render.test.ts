@@ -135,4 +135,23 @@ describe("renderEvaluationMarkdown with evidence", () => {
     expect(md).toContain("- **Bijective scrambling**: Reference-only; not expected in 35 minutes.");
     expect(md.indexOf("## Gaps")).toBeLessThan(md.indexOf("## Beyond the bar"));
   });
+
+  it("keeps a multi-paragraph text inside its list item: blank lines collapse and continuation lines are indented", () => {
+    const messy: EvaluationResult = {
+      ...result,
+      strengths: ["Caches redirects.\n\nAlso batches writes."],
+      gaps: [{ title: "Single database", detail: "No replicas.\n\n\nNo failover either.\n- not a sub-list", severity: "critical" }],
+      beyondTheBar: [{ title: "Geo DNS", detail: "One line.\n\nAnother." }],
+      validAlternatives: [{ title: "Base62", detail: "Counter.\n\nOr hash." }],
+      followUpQuestions: ["How would you shard?\n\nBy what key?"],
+    };
+    const out = renderEvaluationMarkdown(messy, question);
+    expect(out).toContain("- Caches redirects.\n  Also batches writes.");
+    expect(out).toContain("- **Single database** (critical): No replicas.\n  No failover either.\n  - not a sub-list");
+    expect(out).toContain("- **Geo DNS**: One line.\n  Another.");
+    expect(out).toContain("- **Base62**: Counter.\n  Or hash.");
+    expect(out).toContain("1. How would you shard?\n   By what key?");
+    // No blank line inside any list: every line after "## Strengths" up to the next heading is part of it.
+    expect(out).not.toMatch(/Caches redirects\.\n\n/);
+  });
 });

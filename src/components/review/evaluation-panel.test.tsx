@@ -36,7 +36,7 @@ const FOLLOW_UPS = <p>FOLLOW-UPS SLOT</p>;
 function render(
   state: EvaluationState,
   children: ReactNode = FOLLOW_UPS,
-  { empty = false, model = "opus" } = {},
+  { empty = false, model = "opus", timeoutMs = 600_000 } = {},
 ): string {
   return renderToStaticMarkup(
     <EvaluationPanel
@@ -44,7 +44,7 @@ function render(
       attemptId="20261218-100657-dlmu"
       state={state}
       settings={{ evaluatorModel: model, feedbackLanguage: "en" }}
-      timeoutMs={600_000}
+      timeoutMs={timeoutMs}
       empty={empty}
     >
       {children}
@@ -130,6 +130,23 @@ describe("EvaluationPanel", () => {
     expect(text(render({ summary: { ...running, model: "sonnet" } }))).toMatch(slow);
     clock.now = Date.parse(startedAt) + 6 * 60_000;
     expect(text(render({ summary: running }))).toMatch(/Taking longer than usual\. A run is stopped after 10 min/);
+  });
+
+  it("suggests sonnet in the slow note only for a run that is not already on a fast model", () => {
+    clock.now = Date.parse(startedAt) + 7 * 60_000;
+    expect(text(render({ summary: running }))).toMatch(/or with sonnet, which is faster/);
+    expect(text(render({ summary: running }, FOLLOW_UPS, { model: "sonnet" }))).not.toMatch(/faster/);
+    expect(text(render({ summary: running }, FOLLOW_UPS, { model: "sonnet" }))).toMatch(/you can then try again\./);
+    // The run's own model decides, not the settings'.
+    expect(text(render({ summary: { ...running, model: "sonnet" } }))).not.toMatch(/faster/);
+  });
+
+  it("shows the slow note within a short CLI timeout, before the model's own threshold", () => {
+    clock.now = Date.parse(startedAt) + 3 * 60_000;
+    expect(text(render({ summary: running }, FOLLOW_UPS, { timeoutMs: 300_000 }))).toMatch(
+      /Taking longer than usual\. A run is stopped after 5 min/,
+    );
+    expect(text(render({ summary: running }))).not.toMatch(/Taking longer/);
   });
 
   it("tells how to log in when a run failed for want of a login", () => {

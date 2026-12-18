@@ -23,7 +23,7 @@ ${[1, 2, 3, 4, 5, 6]
 
 const qa = (n: number) => Array.from({ length: n }, (_, i) => `- **Question ${i}?** Answer ${i}.`).join("\n");
 
-function questionFile(overrides: { slug?: string; graphBlock?: string } = {}) {
+function questionFile(overrides: { slug?: string; graphBlock?: string; keypointsBlock?: string } = {}) {
   return `---
 slug: ${overrides.slug ?? "url-shortener"}
 title: Design a URL Shortener
@@ -73,7 +73,7 @@ text
 text
 
 ## Key Points
-${keypoints}
+${overrides.keypointsBlock ?? keypoints}
 
 ## Trade-offs and Alternatives
 - alt
@@ -125,6 +125,13 @@ describe("parseQuestion", () => {
   it("rejects a slug that differs from the file name", () => {
     const r = parseQuestion("other.md", questionFile());
     expect(r.errors.join()).toMatch(/does not match file name/);
+  });
+
+  it("rejects the key point id `general`, which tags gaps in interview craft", () => {
+    const reserved = keypoints.replace("id: point-1", "id: general");
+    const r = parseQuestion("url-shortener.md", questionFile({ keypointsBlock: reserved }));
+    expect(r.value).toBeUndefined();
+    expect(r.errors.join("\n")).toMatch(/"general" is reserved/);
   });
 
   it("rejects unknown component types and dangling edges", () => {

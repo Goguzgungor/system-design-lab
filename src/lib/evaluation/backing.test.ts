@@ -87,6 +87,39 @@ describe("backShortcomings", () => {
     ]);
   });
 
+  it("records a backed shortcoming whose key point the same evaluation marked covered", () => {
+    const base = output([]);
+    const out = backShortcomings(
+      {
+        ...base,
+        keyPoints: [
+          { id: "kp-a", status: "covered", reason: "Drawn." },
+          { id: "kp-b", status: "partial", reason: "Mentioned." },
+        ],
+        dimensions: base.dimensions.map((d, i) => ({
+          ...d,
+          shortcomings:
+            i === 0
+              ? [
+                  { what: "No fencing", basis: "kp-a" },
+                  { what: "Receipts are vague", basis: "kp-b" },
+                  { what: "Barely scoped", basis: "Few clarifying questions" },
+                ]
+              : i === 1
+                ? [{ what: "Still no fencing", basis: "`KP-A`." }]
+                : [],
+        })),
+      },
+      keyPoints,
+    );
+    // The shortcomings stay (they are backed); the contradiction with the assessment is only recorded.
+    expect(out.dimensions[0].shortcomings).toHaveLength(3);
+    expect(out.shortcomingsOnCoveredKeyPoints).toEqual([
+      { dimension: "requirements", what: "No fencing", basis: "kp-a" },
+      { dimension: "estimation", what: "Still no fencing", basis: "kp-a" },
+    ]);
+  });
+
   it("leaves dimensions without a shortcomings list alone", () => {
     const legacy = evaluationResult();
     const out = backShortcomings(legacy, keyPoints);
@@ -94,5 +127,6 @@ describe("backShortcomings", () => {
     expect(out.unbackedShortcomings).toEqual([]);
     // Saved before shortcomings existed: there was nothing to explain a score with.
     expect(out.unexplainedScores).toEqual([]);
+    expect(out.shortcomingsOnCoveredKeyPoints).toEqual([]);
   });
 });

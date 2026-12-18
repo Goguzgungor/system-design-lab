@@ -120,6 +120,11 @@ resuming the same CLI session (`--resume <session id>`, plus
 The interviewer's text renders as Markdown, and follow-ups answer in the current
 feedback language. `CLAUDE_TIMEOUT_MS` bounds a run.
 
+Quotes shown as "You wrote" are checked verbatim against your notes and diagram;
+otherwise they appear as the interviewer's paraphrase. Every "Held back by" item is
+tied to a key point or a written gap; anything that neither a key point nor the
+rubric asks for is listed as "Beyond the bar" and doesn't lower the score.
+
 Recovery: the previous score stays visible (and counts) while a re-run is running or
 after it fails ("· previous N"), and the previous evaluation stays readable
 (collapsed) during a re-run. After a server restart a stuck run shows as failed at

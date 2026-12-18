@@ -79,7 +79,7 @@ export function AttemptsTable({
     startDuplicate(async () => {
       try {
         const copy = await createAttemptRequest(slug, attempt.id);
-        toast.success(`Duplicated attempt ${number}`, { description: "Its diagram and notes were copied into a new attempt." });
+        toast.success(`Duplicated attempt ${number}`, { description: "Its diagram, notes and revealed clarifying questions were copied into a new attempt." });
         router.push(attemptHref(slug, copy.id));
       } catch (err) {
         toast.error(`Couldn't duplicate attempt ${number}`, { description: (err as Error).message });

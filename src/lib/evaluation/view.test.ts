@@ -9,6 +9,7 @@ import {
   evaluationView,
   evaluatorModelHint,
   evaluatorModelOptions,
+  isFastModel,
   isTakingLong,
   keyPointCoverage,
   mergeFollowUps,
@@ -179,6 +180,25 @@ describe("elapsedSeconds", () => {
       expect(isTakingLong(359, model)).toBe(false);
       expect(isTakingLong(360, model)).toBe(true);
     }
+  });
+
+  it("caps the threshold at 60% of the CLI's timeout, so a short limit still gets the note before it strikes", () => {
+    // A 5 min limit: opus's 6 min never comes, so the note shows from 3 min (60%).
+    expect(isTakingLong(179, "opus", 300_000)).toBe(false);
+    expect(isTakingLong(180, "opus", 300_000)).toBe(true);
+    // A 2 min limit: sonnet's 3 min becomes 72 s.
+    expect(isTakingLong(71, "sonnet", 120_000)).toBe(false);
+    expect(isTakingLong(72, "sonnet", 120_000)).toBe(true);
+    // A long limit leaves the model's own threshold.
+    expect(isTakingLong(359, "opus", 600_000)).toBe(false);
+    expect(isTakingLong(360, "opus", 600_000)).toBe(true);
+  });
+});
+
+describe("isFastModel", () => {
+  it("is true for the sonnet and haiku aliases only", () => {
+    for (const m of ["sonnet", "haiku", " Sonnet ", "sonnet[1m]"]) expect(isFastModel(m)).toBe(true);
+    for (const m of ["opus", "fable", "claude-sonnet-4-6", undefined]) expect(isFastModel(m)).toBe(false);
   });
 });
 

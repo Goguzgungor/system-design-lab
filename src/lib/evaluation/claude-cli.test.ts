@@ -36,6 +36,11 @@ async function expectDead(pid: number): Promise<void> {
   );
 }
 
+/** The grandchild's pid, once the fake CLI has written it (it does so after it has started). */
+async function grandchildPid(pidFile: string): Promise<number> {
+  return vi.waitFor(async () => Number(await fs.readFile(pidFile, "utf8")), { timeout: 3_000, interval: 50 });
+}
+
 describe("runClaude", () => {
   it("passes the prompt on stdin and returns the structured output and session id", async () => {
     const r = await runClaude({ ...base, bin: OK, systemPrompt: "You are an interviewer." });
@@ -117,10 +122,14 @@ describe("runClaude", () => {
   it("on timeout, kills the CLI's whole process group, including a grandchild holding the pipes", async () => {
     const pidFile = path.join(scratch, "grandchild.pid");
     process.env.FAKE_CLAUDE_PIDFILE = pidFile;
+    // The timeout also covers the fake CLI's own start (node boot, spawning the grandchild, writing the pid
+    // file), which a loaded machine stretches: it is long enough for that, and the kill is judged by how
+    // much later than the timeout the run ends, not by an absolute time.
+    const timeoutMs = 1_500;
     const started = Date.now();
-    await expect(runClaude({ ...base, bin: ORPHAN, timeoutMs: 300 })).rejects.toThrow(/timed out/);
-    expect(Date.now() - started).toBeLessThan(2_000);
-    await expectDead(Number(await fs.readFile(pidFile, "utf8")));
+    await expect(runClaude({ ...base, bin: ORPHAN, timeoutMs })).rejects.toThrow(/timed out/);
+    expect(Date.now() - started).toBeLessThan(timeoutMs + 2_000);
+    await expectDead(await grandchildPid(pidFile));
   });
 
   it("settles soon after the CLI exits even if a grandchild keeps the pipes open, and kills it", async () => {
@@ -131,7 +140,7 @@ describe("runClaude", () => {
     const r = await runClaude({ ...base, bin: ORPHAN });
     expect(r).toMatchObject({ structured: { ok: true }, sessionId: "orphan" });
     expect(Date.now() - started).toBeLessThan(3_000);
-    await expectDead(Number(await fs.readFile(pidFile, "utf8")));
+    await expectDead(await grandchildPid(pidFile));
   });
 
   it("stops reading and rejects when the CLI prints more than 5 MB", async () => {
