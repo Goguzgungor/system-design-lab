@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { QUESTION_CATEGORIES } from "@/lib/content/constants";
-import { categoryLabel, difficultyLabel, openAttemptsNote, statusFilterLabel, statusLabel, verdictLabel } from "./labels";
+import {
+  categoryLabel,
+  difficultyLabel,
+  keyPointWeightLabel,
+  openAttemptsNote,
+  statusFilterLabel,
+  statusLabel,
+  verdictLabel,
+} from "./labels";
 
 describe("labels", () => {
   it("derives readable category names from their ids", () => {
@@ -36,5 +44,11 @@ describe("labels", () => {
     expect(openAttemptsNote("in-progress", 1)).toBeNull();
     expect(openAttemptsNote("in-progress", 2)).toBe("2 open");
     expect(openAttemptsNote("not-started", 0)).toBeNull();
+  });
+
+  it("names key point weights by how much they matter", () => {
+    expect(keyPointWeightLabel(3)).toBe("Essential");
+    expect(keyPointWeightLabel(2)).toBe("Expected");
+    expect(keyPointWeightLabel(1)).toBe("Nice to have");
   });
 });
