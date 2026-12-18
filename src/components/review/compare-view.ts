@@ -83,20 +83,32 @@ export function fitView(bounds: Bounds, viewport: Size): View {
 }
 
 /**
- * How a drawing opens in a viewport. Zoom: fitted whole (less `padding` on every side), never
- * enlarged past `maxZoom` and never shrunk below `minZoom`. Position, per axis: centred where the
- * drawing fits. Where it overflows, the drawing's start (its top or left edge, a margin inside the
- * view) shows; but with a `flow`, the axis across the flow is centred on the flow's entry shapes
- * instead (as many as fit, from the first), stopping a margin past the drawing's edge.
+ * How a drawing opens in a viewport, above its view buttons. Zoom: fitted whole (less `padding` on
+ * every side), never enlarged past `maxZoom` and never shrunk below `minZoom`. Position, per axis:
+ * centred where the drawing fits. Where it overflows, the drawing's start (its top or left edge, a
+ * margin inside the view) shows; but with a `flow`, the axis across the flow is centred on the
+ * flow's entry shapes instead (as many as fit, from the first), stopping a margin past the drawing's
+ * edge; or, given its `content` (the boxes of its shapes and notes), moved as far as the entries
+ * allow towards whichever edge shows more of the content whole, clear of the view buttons.
  */
 export function startView(
   bounds: Bounds,
   viewport: Size,
-  { minZoom, maxZoom, padding, flow }: { minZoom: number; maxZoom: number; padding: number; flow?: Flow },
+  {
+    minZoom,
+    maxZoom,
+    padding,
+    flow,
+    content = [],
+  }: { minZoom: number; maxZoom: number; padding: number; flow?: Flow; content?: readonly Bounds[] },
 ): View {
-  const zoom = Math.max(fitZoom(bounds, viewport, padding, maxZoom), minZoom);
+  // The view buttons take the bottom of the pane: the drawing opens above them.
+  const above = { width: viewport.width, height: viewport.height - Math.max(0, VIEW_BUTTONS_ROOM - padding) };
+  const zoom = Math.max(fitZoom(bounds, above, padding, maxZoom), minZoom);
   const margin = VIEW_MARGIN / zoom;
   const across = flow && flow.entries.length > 0 ? (flow.direction === "TB" ? "x" : "y") : null;
+  const clear = { x: viewport.width, y: viewport.height - VIEW_BUTTONS_ROOM };
+  const scrolls = { x: 0, y: 0 };
 
   const scroll = (axis: "x" | "y", available: number) => {
     const { start, end } = AXES[axis];
@@ -113,10 +125,28 @@ export function startView(
     }
     const centred = span / 2 - (entries[0][start] + last) / 2;
     // Never further than a margin past either edge of the drawing.
-    return Math.min(margin - bounds[start], Math.max(span - margin - bounds[end], centred));
+    const placed = Math.min(margin - bounds[start], Math.max(span - margin - bounds[end], centred));
+    if (content.length === 0) return placed;
+    // As far either way as keeps those entries a margin inside the view and the drawing's edges a
+    // margin outside it, if that shows more of the content whole.
+    const other = axis === "x" ? "y" : "x";
+    const shown = (at: number) =>
+      content.filter((box) =>
+        (["x", "y"] as const).every((a) => {
+          const s = a === axis ? at : scrolls[other];
+          return (box[AXES[a].start] + s) * zoom >= 0 && (box[AXES[a].end] + s) * zoom <= clear[a];
+        }),
+      ).length;
+    const least = Math.min(placed, Math.max(margin - entries[0][start], span - margin - bounds[end]));
+    const most = Math.max(placed, Math.min(span - margin - last, margin - bounds[start]));
+    return [least, most].reduce((best, at) => (shown(at) > shown(best) ? at : best), placed);
   };
 
-  return { zoom, scrollX: scroll("x", viewport.width), scrollY: scroll("y", viewport.height) };
+  // The axis along the flow first: what shows across it depends on it.
+  for (const axis of across === "x" ? (["y", "x"] as const) : (["x", "y"] as const)) {
+    scrolls[axis] = scroll(axis, axis === "x" ? above.width : above.height);
+  }
+  return { zoom, scrollX: scrolls.x, scrollY: scrolls.y };
 }
 
 /** A reference drawing as laid out in one direction: what its opening view is computed from. */
@@ -175,15 +205,15 @@ export function referenceView(geometry: ReferenceGeometry, viewport: Size): View
  * The design pane's legible view: the whole design, fitted, while its labels (`labelSize`, in scene
  * px) render at 11px or more; a larger design opens at that size at the start of its `flow` (or its
  * top-left without one). It is the owner's own drawing, so it is never cropped to match the
- * reference's scale.
+ * reference's scale. With its `content`, see startView.
  */
 export function designView(
   bounds: Bounds,
   viewport: Size,
-  { labelSize = LABEL_FONT_SIZE, flow }: { labelSize?: number; flow?: Flow } = {},
+  { labelSize = LABEL_FONT_SIZE, flow, content }: { labelSize?: number; flow?: Flow; content?: readonly Bounds[] } = {},
 ): View {
   const minZoom = Math.min(MAX_LEGIBLE_ZOOM, MIN_LABEL_PX / labelSize);
-  return startView(bounds, viewport, { minZoom, maxZoom: FIT_MAX_ZOOM, padding: FIT_PADDING, flow });
+  return startView(bounds, viewport, { minZoom, maxZoom: FIT_MAX_ZOOM, padding: FIT_PADDING, flow, content });
 }
 
 /** How many shapes show completely in a view. */

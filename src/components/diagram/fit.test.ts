@@ -85,6 +85,16 @@ describe("directionForBox", () => {
   it("keeps the authored direction for an empty box", () => {
     expect(directionForBox("TB", shorterDown, { width: 0, height: 0 })).toBe("TB");
   });
+
+  it("keeps a turned drawing turned until the authored direction is about as large again", () => {
+    // TB is 1.2× larger: not enough to turn the drawing, enough to keep it turned (no flip-flop
+    // while a window is resized across the threshold).
+    expect(directionForBox("LR", shorterDown, { width: 800, height: 780 }, "TB")).toBe("TB");
+    // LR fits at 0.56, TB at 0.54: back to the authored direction.
+    expect(directionForBox("LR", shorterDown, { width: 900, height: 700 }, "TB")).toBe("LR");
+    // Turned or not, longer arrows turn it back.
+    expect(directionForBox("LR", longerDown, { width: 600, height: 700 }, "TB")).toBe("LR");
+  });
 });
 
 describe("drawingSizes", () => {

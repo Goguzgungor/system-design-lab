@@ -48,9 +48,13 @@ const graph = (edges: [string, string][], direction: Direction = "TB"): Graph =>
 };
 
 describe("startView", () => {
-  it("shows a small drawing whole and centred, never enlarged past 100 %", () => {
+  // The height a drawing opens in: the pane's, less the view buttons' room at its bottom (the
+  // padding there is part of it).
+  const above = (height: number) => height - (VIEW_BUTTONS_ROOM - FIT_PADDING);
+
+  it("shows a small drawing whole and centred above the view buttons, never enlarged past 100 %", () => {
     const view = startView({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, { width: 800, height: 600 }, options);
-    expect(view).toEqual({ zoom: 1, scrollX: 200, scrollY: 200 });
+    expect(view).toEqual({ zoom: 1, scrollX: 200, scrollY: (above(600) - 200) / 2 });
   });
 
   it("shrinks a larger drawing to fit while its labels stay legible", () => {
@@ -58,7 +62,7 @@ describe("startView", () => {
     expect(view.zoom).toBeCloseTo((800 - 2 * FIT_PADDING) / 1000);
     // Centred on both axes: the drawing's middle is the view's middle.
     expect(400 / view.zoom - view.scrollX).toBeCloseTo(500);
-    expect(300 / view.zoom - view.scrollY).toBeCloseTo(150);
+    expect(above(600) / 2 / view.zoom - view.scrollY).toBeCloseTo(150);
   });
 
   it("never enlarges past maxZoom (the design pane opens at the reference's scale)", () => {
@@ -77,12 +81,12 @@ describe("startView", () => {
     // Overflows sideways: its left edge sits a margin from the view's left edge.
     expect((bounds.minX + view.scrollX) * view.zoom).toBeCloseTo(VIEW_MARGIN);
     // Fits vertically: centred.
-    expect(300 / view.zoom - view.scrollY).toBeCloseTo(350);
+    expect(above(600) / 2 / view.zoom - view.scrollY).toBeCloseTo(350);
   });
 
   it("handles a drawing without width or height", () => {
     const view = startView({ minX: 10, minY: 20, maxX: 10, maxY: 20 }, { width: 800, height: 600 }, options);
-    expect(view).toEqual({ zoom: 1, scrollX: 390, scrollY: 280 });
+    expect(view).toEqual({ zoom: 1, scrollX: 390, scrollY: above(600) / 2 - 20 });
   });
 
   describe("along a flow", () => {
@@ -122,7 +126,7 @@ describe("startView", () => {
       // Left to right: the flow starts at the left edge.
       expect((bounds.minX + view.scrollX) * view.zoom).toBeCloseTo(VIEW_MARGIN);
       // The entry sits low in the drawing: the view stops a margin past the drawing's bottom.
-      expect((bounds.maxY + view.scrollY) * view.zoom).toBeCloseTo(viewport.height - VIEW_MARGIN);
+      expect((bounds.maxY + view.scrollY) * view.zoom).toBeCloseTo(above(viewport.height) - VIEW_MARGIN);
       expect(inView(start, view, viewport)).toBe(true);
     });
   });
@@ -251,6 +255,46 @@ describe("designView", () => {
     expect(view.zoom).toBe(INLINE_MIN_SCALE);
     expect((bounds.minX + view.scrollX) * view.zoom).toBeCloseTo(VIEW_MARGIN);
     expect(inView(client, view, viewport)).toBe(true);
+  });
+
+  it("keeps the design clear of the view buttons at the pane's bottom", () => {
+    const viewport = { width: 564, height: 618 };
+    const bottom = (bounds: Bounds, view: View) => (bounds.maxY + view.scrollY) * view.zoom;
+    // Fitted whole: centred above the buttons.
+    const small = { minX: 0, minY: 0, maxX: 400, maxY: 300 };
+    const whole = designView(small, viewport);
+    expect(bottom(small, whole)).toBeLessThanOrEqual(viewport.height - VIEW_BUTTONS_ROOM);
+    // Too tall to read whole, its flow starting from a client near its bottom: its bottom edge stops
+    // a margin above the buttons, not under them.
+    const tall = { minX: 0, minY: 0, maxX: 1420, maxY: 985 };
+    const client = { minX: 360, minY: 800, maxX: 540, maxY: 870 };
+    const view = designView(tall, viewport, { labelSize: 16, flow: { direction: "LR", entries: [client] } });
+    expect(bottom(tall, view)).toBeLessThanOrEqual(viewport.height - VIEW_BUTTONS_ROOM);
+    expect(bottom(tall, view)).toBeGreaterThan(viewport.height - VIEW_BUTTONS_ROOM - 2 * VIEW_MARGIN);
+  });
+
+  it("opens a design a little too tall for the pane where it shows the most of it, its start in view", () => {
+    // The chat design at 1280×800: its client halfway down, nothing above it on the left, a note
+    // along its bottom. Centred on the client, the note would sit under the view buttons.
+    const viewport = { width: 564, height: 618 };
+    const bounds = { minX: 0, minY: -128, maxX: 1420, maxY: 857 };
+    const client = { minX: 360, minY: 294, maxX: 540, maxY: 367 };
+    const content = [
+      client,
+      { minX: 600, minY: 294, maxX: 760, maxY: 367 },
+      { minX: 360, minY: 540, maxX: 540, maxY: 610 },
+      { minX: 60, minY: 560, maxX: 240, maxY: 630 },
+      { minX: 40, minY: 750, maxX: 700, maxY: 775 }, // the note
+      { minX: 1250, minY: -128, maxX: 1420, maxY: -50 }, // top right, beyond the view anyway
+    ];
+    const flow = { direction: "LR" as const, entries: [client] };
+    const view = designView(bounds, viewport, { labelSize: 16, flow, content });
+    expect(view.zoom).toBe(INLINE_MIN_SCALE);
+    const above = { width: viewport.width, height: viewport.height - VIEW_BUTTONS_ROOM };
+    expect(content.slice(0, 5).map((box) => inView(box, view, above))).toEqual([true, true, true, true, true]);
+    // Without anything to show there, the drawing stays centred on its start.
+    const centred = designView(bounds, viewport, { labelSize: 16, flow });
+    expect(designView(bounds, viewport, { labelSize: 16, flow, content: [client] })).toEqual(centred);
   });
 });
 

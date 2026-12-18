@@ -63,15 +63,24 @@ export function fitScale(drawing: Size, box: Size): number {
  * clearly larger top to bottom.
  */
 const CLEARLY_LARGER = 1.25;
+/** A drawing already turned stays turned while the other direction shows it this much larger. */
+const STILL_LARGER = 1.1;
 
 /**
  * Direction for a drawing shown in a box (a pane that pans and zooms), by the shape of the result:
  * the graph's own, which its author chose, unless the other direction shows the whole drawing
  * clearly larger in this box and its arrows are no longer on average (a re-layout can stretch
- * arrows across the drawing; it is measured, not assumed).
+ * arrows across the drawing; it is measured, not assumed). A drawing `current`ly turned needs less
+ * to stay turned, so resizing across the threshold does not turn it back and forth.
  */
-export function directionForBox(own: Direction, sizes: Record<Direction, DrawingSize>, box: Size): Direction {
+export function directionForBox(
+  own: Direction,
+  sizes: Record<Direction, DrawingSize>,
+  box: Size,
+  current: Direction = own,
+): Direction {
   const other: Direction = own === "LR" ? "TB" : "LR";
-  const larger = fitScale(sizes[other], box) >= fitScale(sizes[own], box) * CLEARLY_LARGER;
+  const margin = current === other ? STILL_LARGER : CLEARLY_LARGER;
+  const larger = fitScale(sizes[other], box) >= fitScale(sizes[own], box) * margin;
   return larger && sizes[other].meanEdge <= sizes[own].meanEdge ? other : own;
 }
