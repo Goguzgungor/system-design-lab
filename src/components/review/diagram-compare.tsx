@@ -1,7 +1,6 @@
 "use client";
 
 import "@excalidraw/excalidraw/index.css";
-import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type {
   AppState,
   ExcalidrawImperativeAPI,
@@ -22,7 +21,7 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { directionForBox, drawingSizes, INLINE_MIN_SCALE, type Size } from "@/components/diagram/fit";
+import { directionForBox, drawingSizes, type Size } from "@/components/diagram/fit";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -33,7 +32,19 @@ import { loadExcalidraw, type ExcalidrawModule } from "@/lib/canvas/load-excalid
 import type { Graph } from "@/lib/content/schema";
 import { cn } from "@/lib/utils";
 import { initialSceneData, viewportCenter } from "@/lib/workspace/scene";
-import { initialLayout, startView, type Layout } from "./compare-view";
+import {
+  designView,
+  FIT_COVERAGE,
+  FIT_MAX_ZOOM,
+  initialLayout,
+  opensAgain,
+  referenceGeometry,
+  referenceView,
+  type Bounds,
+  type Layout,
+  type OpenedView,
+  type View,
+} from "./compare-view";
 
 const LAYOUTS: { value: Layout; label: string; icon: LucideIcon }[] = [
   { value: "side-by-side", label: "Side by side", icon: Columns2Icon },
@@ -47,9 +58,6 @@ const PANE_GAP = 12;
 /** Panes use most of the window's height (room for the section's header above them). */
 const PANE_HEIGHT = "h-[max(22rem,calc(100dvh_-_9rem))]";
 
-/** Fitted, a drawing covers this share of its pane and is never enlarged past 100 %. */
-const FIT_COVERAGE = 0.92;
-const FIT_MAX_ZOOM = 1;
 const ZOOM_STEP = 1.25;
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
@@ -137,23 +145,20 @@ function CanvasMessage({ children }: { children: ReactNode }) {
   return <div className="grid h-full place-items-center text-[13px] text-muted-foreground">{children}</div>;
 }
 
-/** The scene and viewport size a view was last opened for. */
-interface Opened {
-  elements: readonly ExcalidrawElement[];
-  width: number;
-  height: number;
-}
+/** How a pane opens: its view for a viewport and the drawing's bounds, or null while it cannot yet. */
+type ViewFor = (viewport: Size, bounds: Bounds) => View | null;
 
 /**
- * A read-only Excalidraw view of one scene. It opens legible: fitted whole when that keeps labels
- * at 11px or more, otherwise at that size from the drawing's start (pan or use "Fit whole drawing"
- * for the overview). It opens again whenever its scene or its size changes. While
- * `wheelScrollsPage` is set, a plain vertical wheel scrolls the page instead of panning the drawing
- * (drag pans; pinch or Ctrl/Cmd + wheel zooms).
+ * A read-only Excalidraw view of one scene. It opens as `viewFor` says (legible, at the drawing's
+ * start; "Fit whole drawing" gives the overview), and opens again whenever its scene, its size or
+ * `viewKey` changes (see opensAgain). While `wheelScrollsPage` is set, a plain vertical wheel
+ * scrolls the page instead of panning the drawing (drag pans; pinch or Ctrl/Cmd + wheel zooms).
  */
 function ReadOnlyCanvas({
   source,
   sourceKey,
+  viewFor,
+  viewKey,
   wheelScrollsPage,
   onResize,
 }: {
@@ -161,6 +166,12 @@ function ReadOnlyCanvas({
   source: SceneSource | null;
   /** A new key replaces the view with a fresh one built from `source`. */
   sourceKey: string;
+  viewFor: ViewFor;
+  /**
+   * Changes when `viewFor` would open the view differently. A string, not `viewFor` itself: a new
+   * but equivalent rule (a refresh brings fresh, equal server data) must leave the view alone.
+   */
+  viewKey: string;
   wheelScrollsPage: boolean;
   onResize?: (size: Size) => void;
 }) {
@@ -168,7 +179,7 @@ function ReadOnlyCanvas({
   const frameRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const libRef = useRef<ExcalidrawModule | null>(null);
-  const openedRef = useRef<Opened | null>(null);
+  const openedRef = useRef<OpenedView | null>(null);
   const onResizeRef = useRef(onResize);
   useEffect(() => {
     onResizeRef.current = onResize;
@@ -182,28 +193,26 @@ function ReadOnlyCanvas({
   // Keyed on the scene itself rather than a one-off flag: a remount (React's development double
   // mount, or Next showing a hidden page again) runs initialData again, and whichever scene lands
   // last gets opened. Excalidraw keeps the elements array while only the view changes, so panning,
-  // zooming and theme changes leave the view alone.
+  // zooming, theme changes and re-renders leave the view alone. A new `viewKey` re-renders
+  // Excalidraw, which calls this again.
   const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>(
     (elements, appState) => {
       const api = apiRef.current;
       const lib = libRef.current;
       if (!api || !lib || !sizeMatches(appState)) return;
-      const opened = openedRef.current;
-      if (opened?.elements === elements && opened.width === appState.width && opened.height === appState.height) return;
+      const next = { elements, width: appState.width, height: appState.height, key: viewKey };
+      if (!opensAgain(openedRef.current, next)) return;
       const visible = elements.filter((element) => !element.isDeleted);
       if (visible.length === 0) return;
-      openedRef.current = { elements, width: appState.width, height: appState.height };
       const [minX, minY, maxX, maxY] = lib.getCommonBounds(visible);
-      const view = startView(
-        { minX, minY, maxX, maxY },
-        { width: appState.width, height: appState.height },
-        { minZoom: INLINE_MIN_SCALE, maxZoom: FIT_MAX_ZOOM, coverage: FIT_COVERAGE },
-      );
+      const view = viewFor({ width: next.width, height: next.height }, { minX, minY, maxX, maxY });
+      if (!view) return;
+      openedRef.current = next;
       api.updateScene({
         appState: { zoom: { value: view.zoom as NormalizedZoomValue }, scrollX: view.scrollX, scrollY: view.scrollY },
       });
     },
-    [sizeMatches],
+    [sizeMatches, viewFor, viewKey],
   );
 
   const onApi = useCallback((api: ExcalidrawImperativeAPI, lib: ExcalidrawModule) => {
@@ -306,18 +315,24 @@ function ViewButton({ label, icon: Icon, onClick }: { label: string; icon: Lucid
   );
 }
 
-/** The reference graph, laid out in the direction that shows it larger in its pane. */
+/**
+ * The reference graph, drawn in `direction` (chosen by the parent from this pane's size) and opened
+ * at the start of its flow.
+ */
 function ReferenceCanvas({
   graph,
-  sizes,
+  direction,
+  viewFor,
   wheelScrollsPage,
+  onResize,
 }: {
   graph: Graph;
-  sizes: Record<Direction, Size>;
+  /** Null until the pane is measured. */
+  direction: Direction | null;
+  viewFor: ViewFor;
   wheelScrollsPage: boolean;
+  onResize: (size: Size) => void;
 }) {
-  const [direction, setDirection] = useState<Direction | null>(null);
-
   const source = useMemo<SceneSource | null>(() => {
     if (!direction) return null;
     return async ({ convertToExcalidrawElements }) => {
@@ -334,12 +349,10 @@ function ReferenceCanvas({
     <ReadOnlyCanvas
       source={source}
       sourceKey={direction ?? ""}
+      viewFor={viewFor}
+      viewKey={direction ?? ""}
       wheelScrollsPage={wheelScrollsPage}
-      onResize={(box) => {
-        if (box.width > 0 && box.height > 0) {
-          setDirection((current) => directionForBox(current ?? graph.direction, sizes, box));
-        }
-      }}
+      onResize={onResize}
     />
   );
 }
@@ -385,8 +398,8 @@ function EmptyDesign() {
 
 /**
  * The attempt's drawing next to the reference architecture, both read-only and opened at a legible
- * size. Side by side or stacked (first chosen from the space available, then the owner's last
- * choice), and expandable to the whole window.
+ * size. Side by side or stacked (the owner's last choice; at first side by side wherever the
+ * reference reads well there, see initialLayout), and expandable to the whole window.
  */
 export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; graph: Graph }) {
   const headingId = useId();
@@ -396,8 +409,35 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
   // Null until the section is measured: the editors mount once the layout is known.
   const [layout, setLayout] = useState<Layout | null>(null);
   const [expanded, setExpanded] = useState(false);
+  // The reference's direction, kept from one pane size to the next (see directionForBox).
+  const [direction, setDirection] = useState<Direction | null>(null);
   const sizes = useMemo(() => drawingSizes(graph), [graph]);
+  const geometries = useMemo(
+    () => ({ LR: referenceGeometry(graph, "LR"), TB: referenceGeometry(graph, "TB") }),
+    [graph],
+  );
   const hasDrawing = (scene?.elements.length ?? 0) > 0;
+
+  const onReferenceResize = useCallback(
+    (box: Size) => {
+      if (box.width > 0 && box.height > 0) {
+        setDirection((current) => directionForBox(current ?? graph.direction, sizes, box));
+      }
+    },
+    [graph.direction, sizes],
+  );
+  // The reference opens from its layout (the drawing is built from the same one).
+  const referenceViewFor = useCallback<ViewFor>(
+    (viewport) => (direction ? referenceView(geometries[direction], viewport) : null),
+    [direction, geometries],
+  );
+  // Both panes are always the same size, so the design opens at most at the zoom the reference
+  // opens at in its pane: the two compare at the same scale.
+  const designViewFor = useCallback<ViewFor>(
+    (viewport, bounds) =>
+      direction ? designView(bounds, viewport, referenceView(geometries[direction], viewport).zoom) : null,
+    [direction, geometries],
+  );
 
   useEffect(() => {
     const grid = gridRef.current;
@@ -407,11 +447,13 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
       const paneHeight = grid.querySelector<HTMLElement>("[data-pane-body]")?.clientHeight ?? 0;
       // Not laid out (a hidden page): decide once it is.
       if (width === 0) return;
-      setLayout(readStoredLayout() ?? initialLayout(graph.direction, sizes, { width, paneHeight, gap: PANE_GAP }));
+      setLayout(
+        readStoredLayout() ?? initialLayout(graph.direction, sizes, geometries, { width, paneHeight, gap: PANE_GAP }),
+      );
     });
     observer.observe(grid);
     return () => observer.disconnect();
-  }, [layout, graph.direction, sizes]);
+  }, [layout, graph.direction, sizes, geometries]);
 
   // Leaving the page (Next keeps it hidden for Back) closes the full view.
   useLayoutEffect(() => () => setExpanded(false), []);
@@ -512,14 +554,27 @@ export function DiagramCompare({ scene, graph }: { scene: StoredScene | null; gr
           {!hasDrawing ? (
             <EmptyDesign />
           ) : layout ? (
-            <ReadOnlyCanvas source={designSource} sourceKey="design" wheelScrollsPage={!expanded} />
+            <ReadOnlyCanvas
+              source={designSource}
+              sourceKey="design"
+              viewFor={designViewFor}
+              // Its zoom follows the reference's, which depends on the reference's direction.
+              viewKey={direction ?? ""}
+              wheelScrollsPage={!expanded}
+            />
           ) : (
             <CanvasMessage>Loading diagram…</CanvasMessage>
           )}
         </Pane>
         <Pane title="Reference" caption={graph.title} className={paneHeight}>
           {layout ? (
-            <ReferenceCanvas graph={graph} sizes={sizes} wheelScrollsPage={!expanded} />
+            <ReferenceCanvas
+              graph={graph}
+              direction={direction}
+              viewFor={referenceViewFor}
+              wheelScrollsPage={!expanded}
+              onResize={onReferenceResize}
+            />
           ) : (
             <CanvasMessage>Loading diagram…</CanvasMessage>
           )}

@@ -1,9 +1,10 @@
-import { directionForBox, fitScale, type Size } from "@/components/diagram/fit";
-import type { Direction } from "@/lib/canvas/layout";
+import { directionForBox, INLINE_MIN_SCALE, type Size } from "@/components/diagram/fit";
+import { layoutGraph, type Direction } from "@/lib/canvas/layout";
+import type { Graph } from "@/lib/content/schema";
 
 export type Layout = "side-by-side" | "stacked";
 
-/** Scene coordinates of a drawing's outer edges. */
+/** Scene coordinates of a drawing's (or a shape's) outer edges. */
 export interface Bounds {
   minX: number;
   minY: number;
@@ -18,46 +19,180 @@ export interface View {
   scrollY: number;
 }
 
+/** Where a flow starts: its direction and the shapes it starts from, in order across the flow. */
+export interface Flow {
+  direction: Direction;
+  entries: Bounds[];
+}
+
 /** Screen space kept between a view's edge and a drawing that opens at its start. */
 export const VIEW_MARGIN = 24;
+/** Fitted, a drawing covers this share of its pane and is never enlarged past 100 %. */
+export const FIT_COVERAGE = 0.92;
+export const FIT_MAX_ZOOM = 1;
+
+const AXES = {
+  x: { start: "minX", end: "maxX" },
+  y: { start: "minY", end: "maxY" },
+} as const;
 
 /**
- * How a drawing opens in a viewport: whole and centred, filling `coverage` of the view but never
- * enlarged past `maxZoom`. Where that would shrink it below `minZoom`, it opens at `minZoom` instead,
- * from its start: on an axis it overflows its top or left edge sits a margin inside the view (where
- * a left-to-right or top-to-bottom flow begins); on an axis it fits it is centred.
+ * How a drawing opens in a viewport. Zoom: fitted whole at `coverage` of the view, never enlarged
+ * past `maxZoom` and never shrunk below `minZoom`. Position, per axis: centred where the drawing
+ * fits. Where it overflows, the drawing's start (its top or left edge, a margin inside the view)
+ * shows; but with a `flow`, the axis across the flow is centred on the flow's entry shapes instead
+ * (as many as fit, from the first), stopping a margin past the drawing's edge.
  */
 export function startView(
   bounds: Bounds,
   viewport: Size,
-  { minZoom, maxZoom, coverage }: { minZoom: number; maxZoom: number; coverage: number },
+  { minZoom, maxZoom, coverage, flow }: { minZoom: number; maxZoom: number; coverage: number; flow?: Flow },
 ): View {
   const width = bounds.maxX - bounds.minX;
   const height = bounds.maxY - bounds.minY;
   const fit = Math.min(maxZoom, coverage * Math.min(viewport.width / width, viewport.height / height));
   const zoom = Math.max(fit, minZoom);
-  const scroll = (start: number, size: number, available: number) =>
-    size * zoom <= available ? (available / zoom - size) / 2 - start : VIEW_MARGIN / zoom - start;
-  return {
-    zoom,
-    scrollX: scroll(bounds.minX, width, viewport.width),
-    scrollY: scroll(bounds.minY, height, viewport.height),
+  const margin = VIEW_MARGIN / zoom;
+  const across = flow && flow.entries.length > 0 ? (flow.direction === "TB" ? "x" : "y") : null;
+
+  const scroll = (axis: "x" | "y", available: number) => {
+    const { start, end } = AXES[axis];
+    const span = (available / zoom) as number;
+    const size = bounds[end] - bounds[start];
+    if (size <= span) return (span - size) / 2 - bounds[start];
+    if (axis !== across || !flow) return margin - bounds[start];
+    // The longest run of entries, from the first, that fits between the margins.
+    const entries = flow.entries;
+    let last = entries[0][end];
+    for (const entry of entries.slice(1)) {
+      if (Math.max(last, entry[end]) - entries[0][start] > span - 2 * margin) break;
+      last = Math.max(last, entry[end]);
+    }
+    const centred = span / 2 - (entries[0][start] + last) / 2;
+    // Never further than a margin past either edge of the drawing.
+    return Math.min(margin - bounds[start], Math.max(span - margin - bounds[end], centred));
   };
+
+  return { zoom, scrollX: scroll("x", viewport.width), scrollY: scroll("y", viewport.height) };
+}
+
+/** A reference drawing as laid out in one direction: what its opening view is computed from. */
+export interface ReferenceGeometry extends Flow {
+  bounds: Bounds;
+  /** Every shape (node) of the drawing. */
+  shapes: Bounds[];
+}
+
+/**
+ * The reference graph's layout in `direction`, matching the drawing built from it: its bounds, its
+ * shapes, and its entries (the shapes of the first rank without incoming arrows, or the whole first
+ * rank when each of its shapes has one).
+ */
+export function referenceGeometry(graph: Graph, direction: Direction): ReferenceGeometry {
+  const layout = layoutGraph(graph, { direction });
+  const box = (id: string): Bounds => {
+    const { x, y, width, height } = layout.nodes[id];
+    return { minX: x, minY: y, maxX: x + width, maxY: y + height };
+  };
+  const reached = new Set(graph.edges.map((edge) => edge.to));
+  const nodes = graph.nodes.map((node) => ({ box: box(node.id), source: !reached.has(node.id) }));
+  const shapes = nodes.map((node) => node.box);
+  const points = layout.edges.flat();
+  const bounds = {
+    minX: Math.min(0, ...shapes.map((s) => s.minX), ...points.map((p) => p.x)),
+    minY: Math.min(0, ...shapes.map((s) => s.minY), ...points.map((p) => p.y)),
+    maxX: Math.max(layout.width, ...points.map((p) => p.x)),
+    maxY: Math.max(layout.height, ...points.map((p) => p.y)),
+  };
+
+  // Shapes of a rank share their centre along the flow.
+  const along = direction === "TB" ? "y" : "x";
+  const centre = (b: Bounds) => Math.round(along === "y" ? (b.minY + b.maxY) / 2 : (b.minX + b.maxX) / 2);
+  const first = Math.min(...shapes.map(centre));
+  const firstRank = nodes.filter((node) => centre(node.box) === first);
+  const sources = firstRank.filter((node) => node.source);
+  const entries = (sources.length > 0 ? sources : firstRank)
+    .map((node) => node.box)
+    .sort((a, b) => (along === "y" ? a.minX - b.minX : a.minY - b.minY));
+
+  return { direction, bounds, shapes, entries };
+}
+
+/** The reference pane's opening view: legible, at the start of its flow. */
+export function referenceView(geometry: ReferenceGeometry, viewport: Size): View {
+  return startView(geometry.bounds, viewport, {
+    minZoom: INLINE_MIN_SCALE,
+    maxZoom: FIT_MAX_ZOOM,
+    coverage: FIT_COVERAGE,
+    flow: geometry,
+  });
+}
+
+/**
+ * The design pane's opening view: like the reference's, but never larger than the reference next
+ * to it (`referenceZoom`), so the two compare at the same scale. Labels stay at 11px or more.
+ */
+export function designView(bounds: Bounds, viewport: Size, referenceZoom: number): View {
+  return startView(bounds, viewport, {
+    minZoom: INLINE_MIN_SCALE,
+    maxZoom: Math.min(FIT_MAX_ZOOM, referenceZoom),
+    coverage: FIT_COVERAGE,
+  });
+}
+
+/** How many shapes show completely in a view. */
+export function visibleShapes(shapes: Bounds[], view: View, viewport: Size): number {
+  return shapes.filter((s) => {
+    const x0 = (s.minX + view.scrollX) * view.zoom;
+    const y0 = (s.minY + view.scrollY) * view.zoom;
+    return (
+      x0 >= 0 &&
+      y0 >= 0 &&
+      (s.maxX + view.scrollX) * view.zoom <= viewport.width &&
+      (s.maxY + view.scrollY) * view.zoom <= viewport.height
+    );
+  }).length;
 }
 
 /**
  * Layout to open the comparison in, for a section `width` px wide whose panes are `paneHeight` px
- * tall either way: stacked when a full-width pane shows the reference larger than a half-width one
- * (in the direction each pane would draw it), side by side otherwise.
+ * tall either way. Side by side, so both drawings show together, whenever the reference opens there
+ * (in the direction that pane would draw it) with labels at 11px or more and an entry shape whole
+ * in view; stacked otherwise, and before the section is measured.
  */
 export function initialLayout(
   own: Direction,
   sizes: Record<Direction, Size>,
+  geometries: Record<Direction, ReferenceGeometry>,
   { width, paneHeight, gap }: { width: number; paneHeight: number; gap: number },
 ): Layout {
-  if (width <= 2 * gap || paneHeight <= 0) return "side-by-side";
-  const scale = (box: Size) => fitScale(sizes[directionForBox(own, sizes, box)], box);
-  const sideBySide = scale({ width: (width - gap) / 2, height: paneHeight });
-  const stacked = scale({ width, height: paneHeight });
-  return stacked > sideBySide ? "stacked" : "side-by-side";
+  if (width <= 2 * gap || paneHeight <= 0) return "stacked";
+  const box = { width: (width - gap) / 2, height: paneHeight };
+  const geometry = geometries[directionForBox(own, sizes, box)];
+  const view = referenceView(geometry, box);
+  const legible = view.zoom >= INLINE_MIN_SCALE;
+  return legible && visibleShapes(geometry.entries, view, box) > 0 ? "side-by-side" : "stacked";
+}
+
+/** What a pane's view was opened for: its scene (by identity), its size and a key for its rule. */
+export interface OpenedView {
+  elements: readonly unknown[];
+  width: number;
+  height: number;
+  /** Stands for everything else the opening view depends on (the reference's direction). */
+  key: string;
+}
+
+/**
+ * Whether a pane opens its view again: only for a new scene, a new size or a new key. Anything else
+ * (a re-render, or fresh but equal server data after a refresh) leaves the owner's pan and zoom.
+ */
+export function opensAgain(opened: OpenedView | null, next: OpenedView): boolean {
+  return (
+    !opened ||
+    opened.elements !== next.elements ||
+    opened.width !== next.width ||
+    opened.height !== next.height ||
+    opened.key !== next.key
+  );
 }
