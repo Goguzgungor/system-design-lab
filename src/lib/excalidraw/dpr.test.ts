@@ -1,12 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import { freshElements, watchDevicePixelRatio, type PixelRatioWindow } from "./dpr";
+import {
+  freshElements,
+  holdsElementObjects,
+  watchDevicePixelRatio,
+  type ElementHoldingState,
+  type PixelRatioWindow,
+} from "./dpr";
 
 /** A window whose pixel ratio the test sets; media queries notify like the browser's. */
 function fakeWindow(initial: number) {
   const listeners = new Map<string, Set<() => void>>();
   const events = new Map<string, Set<() => void>>();
+  const frames = new Map<number, () => void>();
+  let nextFrame = 1;
   const win = {
     devicePixelRatio: initial,
+    requestAnimationFrame: (callback: () => void) => {
+      frames.set(nextFrame, callback);
+      return nextFrame++;
+    },
+    cancelAnimationFrame: (id: number) => frames.delete(id),
     addEventListener: (type: string, listener: () => void) => {
       if (!events.has(type)) events.set(type, new Set());
       events.get(type)?.add(listener);
@@ -36,6 +49,13 @@ function fakeWindow(initial: number) {
     dispatch(type: string) {
       for (const listener of [...(events.get(type) ?? [])]) listener();
     },
+    /** Runs the callbacks waiting for the next animation frame. */
+    frame() {
+      const due = [...frames.values()];
+      frames.clear();
+      for (const callback of due) callback();
+    },
+    pendingFrames: () => frames.size,
     listening: () => [...listeners.entries()].filter(([, set]) => set.size > 0).map(([query]) => query),
     events: () => [...events.entries()].filter(([, set]) => set.size > 0).map(([type]) => type),
   };
@@ -78,6 +98,39 @@ describe("watchDevicePixelRatio", () => {
     expect(onChange).toHaveBeenCalledTimes(5);
   });
 
+  it("when the change can't be applied yet, keeps the old ratio and tries again each frame until it is", () => {
+    const display = fakeWindow(2);
+    const onChange = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValue(true);
+    watchDevicePixelRatio(display.win, onChange);
+
+    display.moveTo(1);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(display.pendingFrames()).toBe(1);
+    // Input meanwhile retries too, without stacking frames.
+    display.dispatch("pointermove");
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(display.pendingFrames()).toBe(1);
+
+    display.frame();
+    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange).toHaveBeenLastCalledWith(1);
+    expect(display.listening()).toEqual(["(resolution: 1dppx)"]);
+    expect(display.pendingFrames()).toBe(0);
+    display.dispatch("pointermove");
+    expect(onChange).toHaveBeenCalledTimes(3);
+  });
+
+  it("drops a postponed change when the ratio goes back before it is applied", () => {
+    const display = fakeWindow(2);
+    const onChange = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    watchDevicePixelRatio(display.win, onChange);
+    display.moveTo(1);
+    display.setSilently(2);
+    display.frame();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(display.pendingFrames()).toBe(0);
+  });
+
   it("stops listening when unsubscribed", () => {
     const display = fakeWindow(2);
     const onChange = vi.fn();
@@ -89,6 +142,65 @@ describe("watchDevicePixelRatio", () => {
     display.moveTo(2);
     display.dispatch("pointermove");
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a pending retry when unsubscribed", () => {
+    const display = fakeWindow(2);
+    const onChange = vi.fn().mockReturnValue(false);
+    const stop = watchDevicePixelRatio(display.win, onChange);
+    display.moveTo(1);
+    stop();
+    expect(display.pendingFrames()).toBe(0);
+  });
+});
+
+describe("holdsElementObjects", () => {
+  const shape = { id: "app-server" };
+  const linear = { isDragging: false, startBindingElement: "keep", endBindingElement: null };
+  const idle: ElementHoldingState = {
+    cursorButton: "up",
+    newElement: null,
+    resizingElement: null,
+    multiElement: null,
+    selectionElement: null,
+    startBoundElement: null,
+    editingTextElement: null,
+    suggestedBindings: [],
+    elementsToHighlight: null,
+    frameToHighlight: null,
+    activeEmbeddable: null,
+    isResizing: false,
+    isRotating: false,
+    selectedElementsAreBeingDragged: false,
+    selectedLinearElement: null,
+    editingLinearElement: null,
+  };
+
+  it("is false when nothing is going on, an arrow selected or its points edited without a binding target", () => {
+    expect(holdsElementObjects(idle)).toBe(false);
+    expect(holdsElementObjects({ ...idle, selectedLinearElement: linear, editingLinearElement: linear })).toBe(false);
+  });
+
+  it.each<[string, Partial<ElementHoldingState>]>([
+    ["the pointer is down on the canvas", { cursorButton: "down" }],
+    ["an arrow is being drawn from a shape", { newElement: shape, startBoundElement: shape }],
+    ["a shape would bind to it", { suggestedBindings: [shape] }],
+    ["a line is drawn point by point", { multiElement: shape }],
+    ["a shape is resized", { resizingElement: shape }],
+    ["shapes are resized", { isResizing: true }],
+    ["shapes are rotated", { isRotating: true }],
+    ["shapes are dragged", { selectedElementsAreBeingDragged: true }],
+    ["a box is drawn around shapes", { selectionElement: shape }],
+    ["text is edited", { editingTextElement: shape }],
+    ["shapes are highlighted for a frame", { elementsToHighlight: [shape] }],
+    ["a frame is highlighted", { frameToHighlight: shape }],
+    ["an embed is active", { activeEmbeddable: { element: shape, state: "active" } }],
+    ["an arrow's point is dragged", { selectedLinearElement: { ...linear, isDragging: true } }],
+    ["a line editor's point is dragged", { editingLinearElement: { ...linear, isDragging: true } }],
+    ["an arrow keeps the shape its end was dropped on", { selectedLinearElement: { ...linear, endBindingElement: shape } }],
+    ["a line editor keeps the shape its start was dropped on", { editingLinearElement: { ...linear, startBindingElement: shape } }],
+  ])("is true while %s", (_, change) => {
+    expect(holdsElementObjects({ ...idle, ...change })).toBe(true);
   });
 });
 
@@ -102,11 +214,10 @@ describe("freshElements", () => {
     fresh.forEach((copy, i) => expect(copy).not.toBe(elements[i]));
   });
 
-  it("keeps deleted elements and the ones being edited as they are", () => {
-    const elements = [el("a"), el("gone", { isDeleted: true }), el("typing")];
-    const fresh = freshElements(elements, new Set(["typing"]));
+  it("keeps deleted elements as they are", () => {
+    const elements = [el("a"), el("gone", { isDeleted: true })];
+    const fresh = freshElements(elements);
     expect(fresh[0]).not.toBe(elements[0]);
     expect(fresh[1]).toBe(elements[1]);
-    expect(fresh[2]).toBe(elements[2]);
   });
 });
