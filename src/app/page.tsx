@@ -63,7 +63,7 @@ async function Dashboard() {
       <div className="grid gap-x-6 gap-y-8 xl:grid-cols-[minmax(0,1fr)_21rem]">
         <div className="flex min-w-0 flex-col gap-8">
           <ContinueCard stats={stats} now={now} />
-          <div className="grid gap-x-6 gap-y-8 md:grid-cols-2">
+          <div className="grid items-start gap-x-6 gap-y-8 md:grid-cols-2">
             <RevisitPanel items={revisit} />
             <WeakestAreasPanel areas={weakest} />
           </div>

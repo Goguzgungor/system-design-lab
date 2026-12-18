@@ -35,6 +35,7 @@ export function RevisitPanel({ items }: { items: RevisitItem[] }) {
               >
                 <Link
                   href={questionHref(question.slug)}
+                  title={question.title}
                   className="min-w-0 flex-1 truncate font-medium outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring/60 focus-visible:after:ring-inset"
                 >
                   {question.title}
