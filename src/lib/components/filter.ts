@@ -28,6 +28,26 @@ export function searchTextOf(terms: string, shownText: string): string {
   return `${terms}\n${normalise(shownText)}`;
 }
 
+/** A text node and the block-level element (li, p, h2, ...) that holds it. */
+export interface TextRun {
+  text: string;
+  block: unknown;
+}
+
+/**
+ * Joins a card's text nodes, with a space only where the block changes, so adjacent blocks
+ * (`<li>a</li><li>b</li>`) never fuse into "ab" while inline markup ("`log`.", "**cache**-aside")
+ * keeps its words whole.
+ */
+export function joinShownText(runs: TextRun[]): string {
+  let out = "";
+  runs.forEach((run, i) => {
+    if (i > 0 && run.block !== runs[i - 1].block) out += " ";
+    out += run.text;
+  });
+  return out;
+}
+
 /** Items whose search text contains the trimmed, case-insensitive query; all items for a blank query. */
 export function filterItems<T extends { searchText: string }>(items: T[], query: string): T[] {
   const needle = normalise(query);

@@ -3,7 +3,7 @@
 import { SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
-import { filterItems, searchTextOf } from "@/lib/components/filter";
+import { filterItems, joinShownText, searchTextOf, type TextRun } from "@/lib/components/filter";
 import type { ComponentCategory } from "@/lib/content/constants";
 
 export interface LibraryItem {
@@ -20,17 +20,21 @@ interface Props {
   categories: { id: ComponentCategory; label: string }[];
 }
 
+const BLOCK_SELECTOR = "li,p,h1,h2,h3,h4,h5,h6,div,section,article,header,footer,ul,ol,dl,dt,dd,td,th,tr,pre,blockquote,figure";
+
 /** The text a card shows, without the labels every card repeats (marked `data-search-skip`). */
 function shownText(card: Element): string {
   const walker = document.createTreeWalker(card, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node instanceof HTMLElement && "searchSkip" in node.dataset ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
-  let text = "";
+  const runs: TextRun[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue;
+    if (node.nodeType === Node.TEXT_NODE) {
+      runs.push({ text: node.nodeValue ?? "", block: node.parentElement?.closest(BLOCK_SELECTOR) ?? card });
+    }
   }
-  return text;
+  return joinShownText(runs);
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterItems, searchTermsOf, searchTextOf } from "./filter";
+import { filterItems, joinShownText, searchTermsOf, searchTextOf } from "./filter";
 
 const docs = [
   { name: "Load Balancer", shortLabel: "LB", aliases: ["ALB", "reverse proxy"], examples: ["NGINX", "HAProxy"] },
@@ -41,5 +41,34 @@ describe("filterItems", () => {
     expect(filterItems(withText, "append-only  LOG").map((i) => i.name)).toEqual(["Event Stream"]);
     // Before the page's text is read, the terms still match.
     expect(filterItems(withText, "kafka").map((i) => i.name)).toEqual(["Event Stream"]);
+  });
+});
+
+describe("joinShownText", () => {
+  it("keeps adjacent blocks apart, so words do not fuse and phrases do not span blocks", () => {
+    const [p, li1, li2] = ["p", "li1", "li2"];
+    const shown = joinShownText([
+      { text: "Spreads load", block: p },
+      { text: "consistent", block: li1 },
+      { text: "hashing", block: li2 },
+      { text: "ends here", block: p },
+    ]);
+    const one = [{ name: "LB", searchText: searchTextOf("lb", shown) }];
+    expect(filterItems(one, "loadconsistent")).toEqual([]);
+    expect(filterItems(one, "consistenthashing")).toEqual([]);
+    expect(filterItems(one, "load consistent")).toHaveLength(1);
+    expect(filterItems(one, "consistent  hashing")).toHaveLength(1);
+  });
+
+  it("keeps inline neighbours joined as they are", () => {
+    const li = "li";
+    const shown = joinShownText([
+      { text: "An append-only ", block: li },
+      { text: "log", block: li },
+      { text: ".", block: li },
+      { text: "cache", block: li },
+      { text: "-aside", block: li },
+    ]);
+    expect(shown).toBe("An append-only log.cache-aside");
   });
 });

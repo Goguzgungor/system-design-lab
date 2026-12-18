@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
 import { EvaluationResult } from "@/components/attempts/evaluation-result";
+import { QuestionNotFound } from "@/components/questions/question-not-found";
 import { DifficultyBadge } from "@/components/questions/difficulty-badge";
 import { StartAttemptButton } from "@/components/questions/start-attempt-button";
 import { RefreshOnReturn } from "@/components/refresh-on-return";
@@ -42,7 +43,7 @@ export async function generateMetadata({
   params,
 }: PageProps<"/questions/[slug]/attempts/[attemptId]/review">): Promise<Metadata> {
   const question = await loadQuestion((await params).slug);
-  return { title: question ? `Review: ${question.title}` : "Attempt not found" };
+  return { title: question ? `Review: ${question.title}` : "Question not found" };
 }
 
 export default function ReviewPage({ params }: PageProps<"/questions/[slug]/attempts/[attemptId]/review">) {
@@ -59,7 +60,9 @@ export default function ReviewPage({ params }: PageProps<"/questions/[slug]/atte
 async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[attemptId]/review">, "params">) {
   const { slug, attemptId } = await params;
   const question = await loadQuestion(slug);
-  if (!question || !isValidAttemptId(attemptId)) notFound();
+  // An unknown question is not an unknown attempt.
+  if (!question) return <QuestionNotFound />;
+  if (!isValidAttemptId(attemptId)) notFound();
 
   // The attempt, its drawing, its siblings (for its number) and its evaluation are read per request.
   await connection();
