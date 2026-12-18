@@ -151,21 +151,81 @@ describe("layoutGraph on the densest references", () => {
     route.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - route[i].x, p.y - route[i].y), 0);
 
   // Measured before the spacing was tightened: chat-system left to right was 3281×1057 with a
-  // 3431 px arrow, top to bottom 1272×2374 with a 2748 px one; rate-limiter left to right 1864×464.
+  // 3431 px arrow, top to bottom 1272×2374 with a 2748 px one; rate-limiter left to right 1864×464,
+  // top to bottom 576×1360.
   it("keeps the chat system's drawing and its longest arrows shorter in both directions", () => {
     const graph = load("chat-system");
     const lr = layoutGraph(graph, { direction: "LR" });
     const tb = layoutGraph(graph, { direction: "TB" });
-    expect(lr.width).toBeLessThan(2900);
-    expect(Math.max(...lr.edges.map(length))).toBeLessThan(3100);
-    expect(tb.height).toBeLessThan(2100);
-    expect(Math.max(...tb.edges.map(length))).toBeLessThan(2500);
+    expect(lr.width).toBeLessThan(3000);
+    expect(Math.max(...lr.edges.map(length))).toBeLessThan(3250);
+    expect(tb.height).toBeLessThan(2250);
+    expect(Math.max(...tb.edges.map(length))).toBeLessThan(2700);
   });
 
   it("keeps the rate limiter's drawing narrower left to right and shorter top to bottom", () => {
     const graph = load("rate-limiter");
-    expect(layoutGraph(graph, { direction: "LR" }).width).toBeLessThan(1700);
-    expect(layoutGraph(graph, { direction: "TB" }).height).toBeLessThan(1200);
+    expect(layoutGraph(graph, { direction: "LR" }).width).toBeLessThan(1750);
+    expect(layoutGraph(graph, { direction: "TB" }).height).toBeLessThan(1250);
+  });
+
+  it("keeps arrow labels clear of other arrows over every question, as before it was tightened", () => {
+    // A label sits at its arrow's middle point (Excalidraw's place for it); another arrow passing
+    // through its text counts once. Before the spacing was tightened all 40 references had 30 such
+    // crossings left to right and 20 top to bottom; the first tightening doubled them.
+    const dir = path.resolve(import.meta.dirname, "../../../content/questions");
+    const slugs = fs.readdirSync(dir).filter((n) => n.endsWith(".md") && !n.startsWith("_")).map((n) => n.slice(0, -3));
+    const through = (a: Point, b: Point, box: { minX: number; minY: number; maxX: number; maxY: number }) => {
+      // Liang–Barsky: whether segment a-b enters the box.
+      let t0 = 0;
+      let t1 = 1;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      for (const [p, q] of [
+        [-dx, a.x - box.minX],
+        [dx, box.maxX - a.x],
+        [-dy, a.y - box.minY],
+        [dy, box.maxY - a.y],
+      ]) {
+        if (p === 0) {
+          if (q < 0) return false;
+          continue;
+        }
+        const t = q / p;
+        if (p < 0) t0 = Math.max(t0, t);
+        else t1 = Math.min(t1, t);
+        if (t0 > t1) return false;
+      }
+      return true;
+    };
+    const middle = (route: Point[]): Point => {
+      const n = route.length;
+      if (n % 2 === 1) return route[(n - 1) / 2];
+      const [a, b] = [route[n / 2 - 1], route[n / 2]];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
+    const crossings = (direction: "LR" | "TB") => {
+      let count = 0;
+      for (const slug of slugs) {
+        const { edges, labels } = layoutGraph(load(slug), { direction });
+        edges.forEach((route, i) => {
+          const text = labels.edges[i];
+          if (!text) return;
+          const lines = text.split("\n");
+          const width = Math.max(...lines.map((line) => textWidth(line, LABEL_FONT_SIZE)));
+          const height = lines.length * LABEL_FONT_SIZE * 1.25;
+          const c = middle(route);
+          // The text's box, less a 2px rim.
+          const box = { minX: c.x - width / 2 + 2, minY: c.y - height / 2 + 2, maxX: c.x + width / 2 - 2, maxY: c.y + height / 2 - 2 };
+          edges.forEach((other, j) => {
+            if (j !== i && other.slice(1).some((p, k) => through(other[k], p, box))) count++;
+          });
+        });
+      }
+      return count;
+    };
+    expect(crossings("LR")).toBeLessThanOrEqual(30);
+    expect(crossings("TB")).toBeLessThanOrEqual(20);
   });
 
   it("wraps arrow labels wider top to bottom (where height runs out) than left to right", () => {
