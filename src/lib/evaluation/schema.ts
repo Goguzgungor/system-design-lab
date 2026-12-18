@@ -1,0 +1,124 @@
+import { z } from "zod";
+import {
+  DIMENSIONS,
+  GAP_SEVERITIES,
+  KEY_POINT_STATUSES,
+  VERDICTS,
+  type EvaluationOutput,
+} from "./types";
+
+const DIMENSION_IDS = DIMENSIONS.map((d) => d.id);
+
+const text = (description: string) => ({ type: "string", minLength: 1, description }) as const;
+const rubricScore = (description: string) => ({ type: "integer", minimum: 1, maximum: 4, description }) as const;
+
+function object<P extends Record<string, object>>(properties: P) {
+  return { type: "object", additionalProperties: false, required: Object.keys(properties), properties } as const;
+}
+
+/** JSON Schema passed to `claude --json-schema` for an evaluation (fields computed in code are left out). */
+export const evaluationJsonSchema = object({
+  summary: text("2-4 sentences: the overall assessment, as you would tell the hiring committee."),
+  verdict: {
+    type: "string",
+    enum: VERDICTS,
+    description: "Hiring signal for a candidate at the level this question's difficulty targets.",
+  },
+  dimensions: {
+    type: "array",
+    minItems: 7,
+    maxItems: 7,
+    description: "Exactly one entry per rubric dimension, each id once.",
+    items: object({
+      id: { type: "string", enum: DIMENSION_IDS },
+      score: rubricScore("1 = missing, 2 = weak, 3 = solid, 4 = excellent."),
+      justification: text("One paragraph citing the candidate's specific components, connections or notes."),
+    }),
+  },
+  keyPoints: {
+    type: "array",
+    description: "Exactly one entry per key point of the reference, using the given ids verbatim.",
+    items: object({
+      id: { type: "string", description: "A key point id from the reference solution." },
+      status: { type: "string", enum: KEY_POINT_STATUSES },
+      reason: text("The evidence in the candidate's design or notes, or what is missing."),
+    }),
+  },
+  strengths: {
+    type: "array",
+    minItems: 1,
+    maxItems: 5,
+    items: text("A specific strength, pointing at the part of the design that shows it."),
+  },
+  gaps: {
+    type: "array",
+    description: "Ordered by importance, most important first.",
+    items: object({
+      title: text("Short name of the gap."),
+      detail: text("What is missing or wrong and why it matters at scale."),
+      severity: { type: "string", enum: GAP_SEVERITIES },
+    }),
+  },
+  validAlternatives: {
+    type: "array",
+    description: "Choices that differ from the reference but are sound. Empty when there are none.",
+    items: object({
+      title: text("The alternative the candidate used."),
+      detail: text("Why it is valid here and what it trades off against the reference approach."),
+    }),
+  },
+  followUpQuestions: {
+    type: "array",
+    minItems: 3,
+    maxItems: 5,
+    items: text("A follow-up question you would ask next, probing the weakest or most interesting part of this design."),
+  },
+});
+
+/** JSON Schema passed to `claude --json-schema` when grading an answer to a follow-up question. */
+export const followUpGradeJsonSchema = object({
+  score: rubricScore("1 = missing or wrong, 2 = weak, 3 = solid, 4 = excellent."),
+  feedback: text("Direct feedback on the answer: what was right, what was missing or wrong."),
+  idealAnswer: text("A concise answer a strong candidate would give."),
+});
+
+const nonEmpty = z.string().min(1);
+const scoreSchema = z.literal([1, 2, 3, 4]);
+
+export const evaluationOutputSchema = z
+  .object({
+    summary: nonEmpty,
+    verdict: z.enum(VERDICTS),
+    dimensions: z
+      .array(z.object({ id: z.enum(DIMENSION_IDS), score: scoreSchema, justification: nonEmpty }))
+      .length(7),
+    keyPoints: z.array(z.object({ id: z.string(), status: z.enum(KEY_POINT_STATUSES), reason: nonEmpty })),
+    strengths: z.array(nonEmpty).min(1).max(5),
+    gaps: z.array(z.object({ title: nonEmpty, detail: nonEmpty, severity: z.enum(GAP_SEVERITIES) })),
+    validAlternatives: z.array(z.object({ title: nonEmpty, detail: nonEmpty })),
+    followUpQuestions: z.array(nonEmpty).min(3).max(5),
+  })
+  .superRefine((out, ctx) => {
+    const seen = new Set(out.dimensions.map((d) => d.id));
+    const missing = DIMENSION_IDS.filter((id) => !seen.has(id));
+    if (missing.length) {
+      ctx.addIssue({ code: "custom", path: ["dimensions"], message: `missing dimension(s): ${missing.join(", ")}` });
+    }
+  });
+
+export const followUpGradeSchema = z.object({ score: scoreSchema, feedback: nonEmpty, idealAnswer: nonEmpty });
+
+/**
+ * Validates the model's structured output (throws a ZodError) and normalises it: dimensions in rubric
+ * order; one key point entry per known id (first wins), in the question's order. Unknown ids are dropped.
+ */
+export function parseEvaluationOutput(structured: unknown, keyPointIds: readonly string[]): EvaluationOutput {
+  const out = evaluationOutputSchema.parse(structured);
+  const byId = new Map<string, EvaluationOutput["keyPoints"][number]>();
+  for (const kp of out.keyPoints) if (!byId.has(kp.id)) byId.set(kp.id, kp);
+  return {
+    ...out,
+    dimensions: DIMENSION_IDS.map((id) => out.dimensions.find((d) => d.id === id)!),
+    keyPoints: keyPointIds.flatMap((id) => byId.get(id) ?? []),
+  };
+}
