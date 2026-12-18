@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFileAtomic } from "@/lib/fs/atomic";
 import {
   AttemptFinishedError,
+  CorruptFileError,
+  SceneChangedError,
   attemptDir,
   createAttempt,
   deleteAttempt,
@@ -202,6 +204,134 @@ describe("attempts", () => {
     expect(await getScene("one", a.id)).toEqual(scene);
   });
 
+  it("saveScene returns the new save time, later than the previous one even within a millisecond", async () => {
+    const a = await createAttempt("one");
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-18T10:00:00.000Z"));
+    const first = await saveScene("one", a.id, scene);
+    const second = await saveScene("one", a.id, scene);
+    expect(first).toBe("2026-12-18T10:00:00.000Z");
+    expect(second).toBe("2026-12-18T10:00:00.001Z");
+    expect((await getAttempt("one", a.id))?.sceneSavedAt).toBe(second);
+  });
+
+  describe("saveScene from a tab that may be out of date", () => {
+    const newer: StoredScene = { elements: [{ id: "a" }, { id: "b" }], appState: {}, files: {} };
+
+    it("rejects a save based on an older drawing than the one another tab stored since", async () => {
+      const a = await createAttempt("one");
+      const base = await saveScene("one", a.id, scene, { baseSceneSavedAt: null, tabId: "tab-a" });
+      await saveScene("one", a.id, newer, { baseSceneSavedAt: base, tabId: "tab-b" });
+
+      await expect(
+        saveScene("one", a.id, { ...scene, appState: { scrollX: 40 } }, { baseSceneSavedAt: base, tabId: "tab-a" }),
+      ).rejects.toBeInstanceOf(SceneChangedError);
+      expect(await getScene("one", a.id)).toEqual(newer);
+    });
+
+    it("rejects a tab that opened before any drawing was saved once another tab saved one", async () => {
+      const a = await createAttempt("one");
+      await saveScene("one", a.id, newer, { baseSceneSavedAt: null, tabId: "tab-b" });
+      await expect(saveScene("one", a.id, scene, { baseSceneSavedAt: null, tabId: "tab-a" })).rejects.toBeInstanceOf(
+        SceneChangedError,
+      );
+    });
+
+    it("accepts a save based on the stored drawing, and records which tab saved it", async () => {
+      const a = await createAttempt("one");
+      const base = await saveScene("one", a.id, scene, { baseSceneSavedAt: null, tabId: "tab-a" });
+      const next = await saveScene("one", a.id, newer, { baseSceneSavedAt: base, tabId: "tab-b" });
+      expect(await getScene("one", a.id)).toEqual(newer);
+      expect(await getAttempt("one", a.id)).toMatchObject({ sceneSavedAt: next, sceneSavedBy: "tab-b" });
+    });
+
+    it("accepts a save when the newer drawing came from the same tab (its beacon, say)", async () => {
+      const a = await createAttempt("one");
+      const base = await saveScene("one", a.id, scene, { baseSceneSavedAt: null, tabId: "tab-a" });
+      // The beacon's answer never reaches the page, so the next save still carries the old base.
+      await saveScene("one", a.id, newer, { baseSceneSavedAt: base, tabId: "tab-a" });
+      await saveScene("one", a.id, scene, { baseSceneSavedAt: base, tabId: "tab-a" });
+      expect(await getScene("one", a.id)).toEqual(scene);
+    });
+
+    it("accepts a save without a base (an older page), as before", async () => {
+      const a = await createAttempt("one");
+      await saveScene("one", a.id, newer, { baseSceneSavedAt: null, tabId: "tab-b" });
+      await saveScene("one", a.id, scene);
+      expect(await getScene("one", a.id)).toEqual(scene);
+      expect((await getAttempt("one", a.id))?.sceneSavedBy).toBeUndefined();
+    });
+  });
+
+  it("finishing records whether the attempt was empty: nothing drawn and no notes", async () => {
+    const empty = await createAttempt("one");
+    expect((await finishAttempt("one", empty.id, 0)).finishedEmpty).toBe(true);
+
+    const blankScene = await createAttempt("one");
+    await saveScene("one", blankScene.id, { elements: [], appState: { scrollX: 10 }, files: {} });
+    await updateAttempt("one", blankScene.id, { notes: { api: "  \n " } });
+    expect((await finishAttempt("one", blankScene.id, 0)).finishedEmpty).toBe(true);
+
+    const drawn = await createAttempt("one");
+    await saveScene("one", drawn.id, scene);
+    expect((await finishAttempt("one", drawn.id, 0)).finishedEmpty).toBe(false);
+
+    const deleted = await createAttempt("one");
+    await saveScene("one", deleted.id, { elements: [{ id: "x", isDeleted: true }], appState: {}, files: {} });
+    expect((await finishAttempt("one", deleted.id, 0)).finishedEmpty).toBe(true);
+
+    const noted = await createAttempt("one");
+    await updateAttempt("one", noted.id, { notes: { deepDives: "Hot keys" } });
+    expect((await finishAttempt("one", noted.id, 0)).finishedEmpty).toBe(false);
+    expect((await getAttempt("one", noted.id))?.finishedEmpty).toBe(false);
+  });
+
+  it("getAttempt reports valid JSON with the wrong shape as a corrupt file", async () => {
+    const a = await createAttempt("one");
+    await fs.writeFile(path.join(attemptDir("one", a.id), "attempt.json"), "{}");
+    await expect(getAttempt("one", a.id)).rejects.toBeInstanceOf(CorruptFileError);
+  });
+
+  it("deleting the last attempt of a question removes its folder; others keep it", async () => {
+    const a = await createAttempt("one");
+    const b = await createAttempt("one");
+    await deleteAttempt("one", a.id);
+    expect(await fs.readdir(path.join(dir, "attempts", "one"))).toEqual([b.id]);
+    await deleteAttempt("one", b.id);
+    expect(await fs.readdir(path.join(dir, "attempts"))).toEqual([]);
+  });
+
+  it("removing the emptied question folder doesn't break an attempt being created there at the same time", async () => {
+    const last = await createAttempt("one");
+    const questionDir = path.join(dir, "attempts", "one");
+    const realMkdir = fs.mkdir.bind(fs);
+    let madeQuestionDir!: () => void;
+    const questionDirMade = new Promise<void>((resolve) => (madeQuestionDir = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>((resolve) => (resume = resolve));
+    // `mkdir -p` makes the question folder, then (a moment later) the attempt's folder inside it.
+    vi.spyOn(fs, "mkdir").mockImplementation(async (target, options) => {
+      if (String(target).startsWith(questionDir + path.sep) && String(target) !== attemptDir("one", last.id)) {
+        await realMkdir(path.dirname(String(target)), { recursive: true });
+        madeQuestionDir();
+        await resumed;
+        await realMkdir(String(target));
+        return undefined;
+      }
+      return realMkdir(target, options);
+    });
+
+    const creating = createAttempt("one");
+    await questionDirMade;
+    const deleting = deleteAttempt("one", last.id);
+    // Give the delete time to reach the question folder while the new attempt's folder isn't made yet.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    resume();
+    const [created] = await Promise.all([creating, deleting]);
+
+    expect(await getAttempt("one", created.id)).toMatchObject({ id: created.id });
+    expect(await fs.readdir(questionDir)).toEqual([created.id]);
+  });
+
   it("returns null scene when none saved, and deletes attempts", async () => {
     const a = await createAttempt("one");
     expect(await getScene("one", a.id)).toBeNull();
@@ -211,6 +341,7 @@ describe("attempts", () => {
 
   it("reports progress per question", async () => {
     const a = await createAttempt("one");
+    await updateAttempt("one", a.id, { notes: { requirements: "Shorten URLs" } });
     await finishAttempt("one", a.id, 5);
     await setEvaluationSummary("one", a.id, { status: "done", startedAt: "t", score: 8 });
     const b = await createAttempt("one");

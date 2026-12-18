@@ -127,12 +127,14 @@ Media never goes through these endpoints: after signaling, each client exchanges
 3. The client opens a WebSocket to a signaling server, which loads the roster from Redis, subscribes to the room's pub/sub channel and relays the SDP offer/answer between the client and its SFU.
 
 **Media (data plane)**
+
 4. The client connects to the SFU over UDP: ICE (the SFU has a public address, so STUN/TURN is not needed in the common case), a DTLS handshake that yields the SRTP keys, then audio plus three simulcast video layers.
 5. For each receiver the SFU forwards only what that receiver displays, at the layer its bandwidth allows, plus the three loudest audio streams. It handles RTCP feedback: bandwidth estimates, NACK retransmissions, keyframe requests.
 6. Clients on networks that block UDP fall back to TCP/TLS on port 443, to the SFU directly or through a TURN relay.
 7. Participants in other regions attach to their local SFU; SFUs relay each subscribed stream once per region pair over the backbone.
 
 **Around the meeting**
+
 8. Recording: a recording worker subscribes to the room on the SFU like a hidden participant, writes per-track segments to object storage, and after the meeting composes an MP4 that is played back through a CDN.
 9. SFUs send QoS and meeting events to Kafka, which feeds the QoS store and alerting, and heartbeat their load into the registry the allocator reads.
 

@@ -3,7 +3,7 @@ slug: twitter
 title: Design Twitter / X
 difficulty: medium
 category: social
-tags: [fan-out, timelines, celebrities, caching, social-graph, read-heavy, snowflake-ids]
+tags: [fan-out, news-feed, timelines, celebrities, caching, social-graph, read-heavy, snowflake-ids]
 summary: Build the home timeline for a microblogging service with hundreds of millions of users, where some accounts have over 100 million followers.
 timeLimitMinutes: 45
 ---

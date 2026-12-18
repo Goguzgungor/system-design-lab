@@ -3,10 +3,19 @@ import { randomInt } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
-import type { Attempt, EvaluationSummary, NoteSection, StoredScene } from "./types";
+import type { Attempt, EvaluationSummary, NoteSection, SceneSaveBase, StoredScene } from "./types";
 import { computeProgress, type QuestionProgress } from "./progress";
+import { nextSceneSavedAt, sceneSavedSince } from "./scene-version";
 
 export { CorruptFileError };
+
+/** A scene save from a tab that missed a newer drawing another tab saved since (see `saveScene`). */
+export class SceneChangedError extends Error {
+  constructor(slug: string, id: string) {
+    super(`The drawing of ${slug}/${id} was changed in another tab`);
+    this.name = "SceneChangedError";
+  }
+}
 
 export class AttemptNotFoundError extends Error {
   constructor(slug: string, id: string) {
@@ -76,7 +85,15 @@ const locks = (lockHolder.__sdlAttemptLocks ??= new Map<string, Promise<void>>()
 
 /** Serialises read-modify-write cycles per attempt (in-process; the app is a single local server). */
 export async function withAttemptLock<T>(slug: string, id: string, fn: () => Promise<T>): Promise<T> {
-  const key = `${slug}/${id}`;
+  return withLock(`${slug}/${id}`, fn);
+}
+
+/** Serialises making and removing a question's folder (creating an attempt, deleting the last one). */
+function withQuestionLock<T>(slug: string, fn: () => Promise<T>): Promise<T> {
+  return withLock(`question:${slug}`, fn);
+}
+
+async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = locks.get(key) ?? Promise.resolve();
   const run = prev.then(fn, fn);
   const tail = run.then(
@@ -128,14 +145,19 @@ export async function createAttempt(
     revealedClarifications: [],
     selfCheck: {},
   };
-  await writeAttempt(attempt);
+  // Once its folder exists, the question folder is no longer empty, so a delete leaves it alone.
+  await withQuestionLock(slug, () => writeAttempt(attempt));
   if (scene) await writeFileAtomic(sceneFile(slug, attempt.id), JSON.stringify(scene));
   return attempt;
 }
 
+/** Null when there is no such attempt; throws CorruptFileError when its file isn't an attempt. */
 export async function getAttempt(slug: string, id: string): Promise<Attempt | null> {
   if (!SLUG_RE.test(slug) || !isValidAttemptId(id)) return null;
-  return readJson<Attempt>(attemptFile(slug, id));
+  const file = attemptFile(slug, id);
+  const attempt = await readJson<unknown>(file);
+  if (attempt !== null && !isAttemptShape(attempt)) throw new CorruptFileError(file);
+  return attempt;
 }
 
 async function readDirNames(dir: string): Promise<string[]> {
@@ -157,10 +179,8 @@ export async function listAttempts(slug?: string): Promise<Attempt[]> {
     for (const id of await readDirNames(path.join(root, s))) {
       if (!isValidAttemptId(id)) continue;
       try {
-        const attempt = await readJson<Attempt>(attemptFile(s, id));
-        if (!attempt) continue;
-        if (!isAttemptShape(attempt)) throw new CorruptFileError(attemptFile(s, id));
-        out.push(attempt);
+        const attempt = await getAttempt(s, id);
+        if (attempt) out.push(attempt);
       } catch (err) {
         console.warn(`attempts: skipping unreadable ${s}/${id}: ${(err as Error).message}`);
       }
@@ -194,20 +214,55 @@ export async function updateAttempt(
   });
 }
 
+/** Whether the stored drawing has anything on it; an unreadable one counts as drawn (it can't be told). */
+async function hasDrawing(slug: string, id: string): Promise<boolean> {
+  let scene: StoredScene | null;
+  try {
+    scene = await getScene(slug, id);
+  } catch (err) {
+    if (err instanceof CorruptFileError) return true;
+    throw err;
+  }
+  return (scene?.elements ?? []).some(
+    (e) => !(typeof e === "object" && e !== null && (e as { isDeleted?: unknown }).isDeleted === true),
+  );
+}
+
+/** Finishes the attempt (once), recording whether it was empty (see `Attempt.finishedEmpty`). */
 export async function finishAttempt(slug: string, id: string, elapsedSeconds: number): Promise<Attempt> {
   return withAttemptLock(slug, id, async () => {
     const attempt = await requireAttempt(slug, id);
     if (attempt.status === "finished") return attempt;
+    const noNotes = Object.values(attempt.notes).every((text) => typeof text !== "string" || !text.trim());
+    const finishedEmpty = noNotes && !(await hasDrawing(slug, id));
     const now = new Date().toISOString();
-    const next: Attempt = { ...attempt, status: "finished", elapsedSeconds, finishedAt: now, updatedAt: now };
+    const next: Attempt = {
+      ...attempt,
+      status: "finished",
+      elapsedSeconds,
+      finishedAt: now,
+      finishedEmpty,
+      updatedAt: now,
+    };
     await writeAttempt(next);
     return next;
   });
 }
 
+/** Deletes the attempt's folder, and the question's folder too once no attempt is left in it. */
 export async function deleteAttempt(slug: string, id: string): Promise<void> {
   const dir = attemptDir(slug, id);
   await withAttemptLock(slug, id, () => fs.rm(dir, { recursive: true, force: true }));
+  // Not while an attempt of the question is being created: its folder may not be made yet.
+  await withQuestionLock(slug, async () => {
+    try {
+      await fs.rmdir(path.dirname(dir));
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      // Other attempts are left (or the folder is already gone).
+      if (code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "ENOENT") throw err;
+    }
+  });
 }
 
 export async function getScene(slug: string, id: string): Promise<StoredScene | null> {
@@ -215,14 +270,32 @@ export async function getScene(slug: string, id: string): Promise<StoredScene | 
   return readJson<StoredScene>(sceneFile(slug, id));
 }
 
-export async function saveScene(slug: string, id: string, scene: StoredScene): Promise<void> {
-  await withAttemptLock(slug, id, async () => {
+/**
+ * Stores the drawing and returns its new `sceneSavedAt`.
+ *
+ * With a `base` (what the saving tab last saw), a tab that missed a newer drawing is refused with a
+ * SceneChangedError instead of putting its out-of-date drawing over it: a tab left open on the attempt
+ * would otherwise save its old drawing back as soon as it is panned. A newer drawing this same tab saved
+ * (a beacon, whose answer the page never sees) doesn't count. Without a base (a page from before bases
+ * were sent) the save is accepted, as it always was.
+ */
+export async function saveScene(slug: string, id: string, scene: StoredScene, base?: SceneSaveBase): Promise<string> {
+  return withAttemptLock(slug, id, async () => {
     const attempt = await requireAttempt(slug, id);
     if (attempt.status === "finished") throw new AttemptFinishedError(id);
+    if (
+      base &&
+      sceneSavedSince(attempt.sceneSavedAt, base.baseSceneSavedAt) &&
+      attempt.sceneSavedBy !== base.tabId
+    ) {
+      throw new SceneChangedError(slug, id);
+    }
     await writeFileAtomic(sceneFile(slug, id), JSON.stringify(scene));
     // Recorded after the drawing is written: whoever reads this time and then the drawing never sees a
     // time newer than the drawing it gets (the workspace compares it with an unsaved draft).
-    await writeAttempt({ ...attempt, sceneSavedAt: new Date().toISOString() });
+    const sceneSavedAt = nextSceneSavedAt(attempt.sceneSavedAt, Date.now());
+    await writeAttempt({ ...attempt, sceneSavedAt, sceneSavedBy: base?.tabId });
+    return sceneSavedAt;
   });
 }
 
@@ -241,7 +314,7 @@ export async function setEvaluationSummary(
 
 export type { QuestionProgress };
 
-/** Only questions with at least one attempt appear; solved = any finished attempt. See `computeProgress`. */
+/** Only questions with at least one attempt appear; see `computeProgress` for what counts as solved. */
 export async function getProgress(): Promise<Record<string, QuestionProgress>> {
   return computeProgress(await listAttempts());
 }

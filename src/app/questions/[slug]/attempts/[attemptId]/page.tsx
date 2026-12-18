@@ -78,7 +78,11 @@ async function AttemptWorkspace({ params }: Pick<PageProps<"/questions/[slug]/at
         notes: attempt.notes,
         revealedClarifications: attempt.revealedClarifications,
         // Read with the attempt, before the drawing: the scene time is never newer than the scene below.
-        savedAt: { attemptSavedAt: attempt.updatedAt, sceneSavedAt: attempt.sceneSavedAt ?? null },
+        savedAt: {
+          attemptSavedAt: attempt.updatedAt,
+          sceneSavedAt: attempt.sceneSavedAt ?? null,
+          sceneSavedBy: attempt.sceneSavedBy ?? null,
+        },
       }}
       scene={scene}
       components={palette.map(({ icon, ...entry }) => ({ ...entry, icon: <ComponentIcon name={icon} /> }))}

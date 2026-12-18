@@ -156,6 +156,7 @@ Redis holds ephemeral state: `sess:{user_id}` → hash of device_id → (gateway
 4. Sequencer workers consume `messages`, one owner per partition, so a conversation's messages pass through one worker in order. The worker drops duplicates by client_msg_id, checks cached membership, assigns `seq = last_seq + 1` and a time-ordered msg_id, and appends the result to topic `sequenced`. Output, state changes and consumed offsets commit in one Kafka transaction every ~20–50 ms, which fences a stale owner.
 
 **Deliver.**
+
 5. Delivery workers consume `sequenced` (read-committed) and upsert the message row. For 1:1 chats and groups of up to 32 members, they upsert last_seq into each member's `user_conversations` row, look up sessions in Redis, and push `MESSAGE` to the gateway holding each connected device, including the sender's other devices, committing offsets afterwards. Larger groups are handed to Group Fan-out Workers through a task topic, so one large group cannot stall its partition.
 6. Recipients with no connected device get a job on the Push Service (APNs / FCM), collapsed per conversation.
 7. The device stores the message and replies `DELIVERED(up_to_seq)`; the Chat Service advances the receipt cursor and sends `RECEIPT` to the sender's devices. `READ` works the same way.

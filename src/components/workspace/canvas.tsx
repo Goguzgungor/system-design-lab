@@ -3,15 +3,20 @@
 import "@excalidraw/excalidraw/index.css";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState, ExcalidrawProps } from "@excalidraw/excalidraw/types";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useResolvedTheme } from "@/hooks/use-theme";
 import type { StoredScene } from "@/lib/attempts/types";
 import { loadExcalidraw, type ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
+import { createEditorPhase } from "@/lib/workspace/editor-phase";
 import { initialSceneData, sceneSignature, toStoredScene } from "@/lib/workspace/scene";
 
 export interface CanvasHandle {
   api: ExcalidrawImperativeAPI;
   lib: ExcalidrawModule;
+  /** The element around the editor (for listeners such as the palette's drop handler). */
+  container: HTMLElement;
+  /** Moves the keyboard focus into the editor, so keys like Delete act on the canvas. */
+  focus(): void;
 }
 
 /**
@@ -24,7 +29,7 @@ const UI_OPTIONS: ExcalidrawProps["UIOptions"] = {
 };
 
 type EditorProps = Omit<ExcalidrawProps, "excalidrawAPI" | "children"> & {
-  onReady: (handle: CanvasHandle) => void;
+  onReady: (handle: Pick<CanvasHandle, "api" | "lib">) => void;
 };
 
 const Editor = dynamic(
@@ -56,7 +61,7 @@ const Editor = dynamic(
               <WelcomeScreen.Center.Heading>
                 Drag components from the palette on the right, or click one to add it.
                 <br />
-                Connect them with arrows (A).
+                Connect them with arrows (A). Need more room? Hide the problem and notes with Ctrl/⌘ \.
               </WelcomeScreen.Center.Heading>
             </WelcomeScreen.Center>
           </WelcomeScreen>
@@ -73,41 +78,35 @@ const Editor = dynamic(
   },
 );
 
-/**
- * Where the editor is in its (re)initialisation, as seen from `onChange`:
- * - "waiting": mounted or revealed, but Excalidraw hasn't asked for `initialData` yet. Its scene may be
- *   the empty one it swaps in when hidden, so changes are ignored.
- * - "loading": `initialData` was handed over; the next change is that scene being opened (the baseline).
- * - "ready": changes are the user's and get saved.
- */
-type EditorPhase = "waiting" | "loading" | "ready";
-
 /** The library tab of Excalidraw's sidebar; the palette replaces the library here. */
 const LIBRARY_TAB = "library";
 
 /**
  * The attempt's Excalidraw canvas. Opens the stored scene, follows the app theme, and reports the
- * saved part of the scene (see `toStoredScene`) whenever it changes.
+ * saved part of the scene (see `toStoredScene`) whenever it changes. `readOnly` switches to Excalidraw's
+ * view mode (pan and zoom only).
  *
  * Next keeps this page mounted but hidden when you navigate away (React Activity). Hiding unmounts
  * Excalidraw's editor class, which empties its scene; showing it again re-runs its initialisation from
  * `initialData`. So `initialData` is a function returning the latest scene, not the one the page loaded
- * with, and changes are only reported once that initialisation is done.
+ * with, and changes are only reported once that initialisation is done (see editor-phase.ts).
  */
 export function Canvas({
   scene,
+  readOnly = false,
   onSceneChange,
   onReady,
 }: {
   scene: StoredScene | null;
+  readOnly?: boolean;
   onSceneChange: (scene: StoredScene) => void;
   onReady: (handle: CanvasHandle) => void;
 }) {
   const theme = useResolvedTheme();
+  const containerRef = useRef<HTMLDivElement>(null);
   const latestSceneRef = useRef(scene);
   const openedRef = useRef(false);
-  const phaseRef = useRef<EditorPhase>("waiting");
-  const signatureRef = useRef<string | null>(null);
+  const [phase] = useState(createEditorPhase);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const onSceneChangeRef = useRef(onSceneChange);
   useEffect(() => {
@@ -116,12 +115,7 @@ export function Canvas({
 
   // Runs on hide (and unmount): whatever the editor reports next is its emptied scene until it
   // initialises again.
-  useLayoutEffect(
-    () => () => {
-      phaseRef.current = "waiting";
-    },
-    [],
-  );
+  useLayoutEffect(() => () => phase.hidden(), [phase]);
 
   // Until the editor first opens a scene, a newer one from the parent replaces it (a draft restored right
   // after hydration); from then on the editor's own changes are the latest.
@@ -131,42 +125,44 @@ export function Canvas({
 
   const initialData = useCallback(() => {
     openedRef.current = true;
-    phaseRef.current = "loading";
+    phase.opening();
     return initialSceneData(latestSceneRef.current) as ExcalidrawInitialDataState;
-  }, []);
+  }, [phase]);
 
   const handleReady = useCallback(
-    (handle: CanvasHandle) => {
-      apiRef.current = handle.api;
-      onReady(handle);
+    ({ api, lib }: Pick<CanvasHandle, "api" | "lib">) => {
+      const container = containerRef.current;
+      if (!container) return;
+      apiRef.current = api;
+      onReady({
+        api,
+        lib,
+        container,
+        focus: () => container.querySelector<HTMLElement>(".excalidraw-container")?.focus(),
+      });
     },
     [onReady],
   );
 
   // Excalidraw calls onChange for every state change (selection, hover…); only saved content counts.
-  const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>((elements, appState, files) => {
-    if (appState.openSidebar?.tab === LIBRARY_TAB) {
-      queueMicrotask(() => apiRef.current?.updateScene({ appState: { openSidebar: null } }));
-    }
-    if (phaseRef.current === "waiting") return;
-    const signature = sceneSignature(elements, appState, files);
-    if (phaseRef.current === "loading") {
-      // The scene just opened: the baseline, not a change.
-      phaseRef.current = "ready";
-      signatureRef.current = signature;
-      return;
-    }
-    if (signature === signatureRef.current) return;
-    signatureRef.current = signature;
-    const stored = toStoredScene(elements, appState, files);
-    latestSceneRef.current = stored;
-    onSceneChangeRef.current(stored);
-  }, []);
+  const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>(
+    (elements, appState, files) => {
+      if (appState.openSidebar?.tab === LIBRARY_TAB) {
+        queueMicrotask(() => apiRef.current?.updateScene({ appState: { openSidebar: null } }));
+      }
+      if (phase.change(() => sceneSignature(elements, appState, files)) !== "changed") return;
+      const stored = toStoredScene(elements, appState, files);
+      latestSceneRef.current = stored;
+      onSceneChangeRef.current(stored);
+    },
+    [phase],
+  );
 
   return (
     // `isolate` keeps Excalidraw's z-indexes below the app's dialogs. The library button, the library
     // tab and "Add to library" are hidden: the palette replaces the library (see also onChange).
     <div
+      ref={containerRef}
       data-slot="canvas"
       className="absolute inset-0 isolate [&_.default-sidebar-trigger]:hidden! [&_[id$=-trigger-library]]:hidden! [&_li[data-testid=addToLibrary]]:hidden!"
     >
@@ -175,6 +171,7 @@ export function Canvas({
         onChange={onChange}
         onReady={handleReady}
         theme={theme}
+        viewModeEnabled={readOnly}
         UIOptions={UI_OPTIONS}
       />
     </div>

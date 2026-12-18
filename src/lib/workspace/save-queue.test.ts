@@ -139,19 +139,20 @@ describe("createSaveQueue", () => {
     const beacon = vi.fn<BeaconFn>(() => true);
     const queue = createSaveQueue({ save: async () => {}, beacon });
 
-    queue.flushWithBeacon();
+    expect(queue.flushWithBeacon()).toBe(true);
     queue.push("a");
     await vi.advanceTimersByTimeAsync(1000);
-    queue.flushWithBeacon();
+    expect(queue.flushWithBeacon()).toBe(true);
     expect(beacon).not.toHaveBeenCalled();
   });
 
-  it("flushWithBeacon falls back to a normal save when the beacon refuses the payload", async () => {
+  it("flushWithBeacon falls back to a normal save when the beacon refuses the payload, and says so", async () => {
     const save = vi.fn<SaveFn>(async () => {});
     const queue = createSaveQueue({ save, beacon: () => false });
 
     queue.push("big");
-    queue.flushWithBeacon();
+    // The page may be gone before that save completes (the workspace then asks before leaving).
+    expect(queue.flushWithBeacon()).toBe(false);
     await vi.advanceTimersByTimeAsync(0);
     expect(save).toHaveBeenCalledWith("big");
     expect(queue.state).toBe("idle");

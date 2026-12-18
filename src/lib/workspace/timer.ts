@@ -83,3 +83,17 @@ export function countdown(elapsedSeconds: number, timeLimitMinutes: number): Cou
   if (left < 0) return { seconds: -left, tone: "over" };
   return { seconds: left, tone: left <= WARNING_SECONDS ? "warning" : "normal" };
 }
+
+export type TimerCue = "five-minutes-left" | "time-up";
+
+/**
+ * The cue due when the clock moved from `before` to `after` seconds: it crossed 5 minutes left, or the
+ * limit (only the latter when one step crosses both). Null otherwise, so each cue is given once.
+ */
+export function timerCue(before: number, after: number, timeLimitMinutes: number): TimerCue | null {
+  const limit = timeLimitMinutes * 60;
+  const crossed = (at: number) => before < at && after >= at;
+  if (crossed(limit)) return "time-up";
+  if (crossed(limit - WARNING_SECONDS)) return "five-minutes-left";
+  return null;
+}

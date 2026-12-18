@@ -137,15 +137,18 @@ Why the split: metadata is small and relational, media is huge and immutable, co
 3. On the last chunk it completes the multipart upload, verifies the SHA-256, sets PROCESSING through the Metadata Service and publishes `video.uploaded` to Kafka.
 
 **Processing path**
+
 4. The Processing Orchestrator, a durable workflow engine, starts a workflow whose ID is the video ID plus pipeline version, so a duplicate event cannot start a second run.
 5. The workflow validates the file, splits it into keyframe-aligned chunks and enqueues one task per chunk and rendition on a priority queue. Transcode Workers read source chunks from the originals bucket and write encoded chunks to the renditions bucket.
 6. Packaging joins chunks into one fragmented MP4 per rendition, writes thumbnails and a new version of the DASH and HLS manifests, and has the Metadata Service set READY. Low renditions publish first; higher ones arrive in a later manifest version.
 
 **Playback path**
+
 7. The watch page calls `GET /v1/videos/{id}`. The Metadata Service reads Redis (read-through) and falls back to sharded MySQL; the view count comes from the counts store, cached 30 s.
 8. The player fetches the manifest from the CDN, starts on a low rung, then picks a rendition per segment from throughput and buffer level. CDN misses go through the CDN's shield tier to the renditions bucket.
 
 **View counting path**
+
 9. The player sends a `view` event once playback passes the qualifying threshold, and heartbeats every 30 s. The View Service validates the playback token and appends to Kafka.
 10. A Flink job deduplicates by view ID, filters abuse, aggregates per video and writes running totals to the counts store.
 
