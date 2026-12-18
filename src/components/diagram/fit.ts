@@ -5,7 +5,7 @@ import type { Graph } from "@/lib/content/schema";
 export const EXPORT_PADDING = 16;
 
 /** Inline, labels never render smaller than this: below it the drawing scrolls sideways instead. */
-const MIN_LABEL_PX = 11;
+export const MIN_LABEL_PX = 11;
 /** The graph's own direction is kept while its labels render at least this large. */
 const COMFORTABLE_LABEL_PX = 12;
 
@@ -16,11 +16,21 @@ export interface Size {
   height: number;
 }
 
+/** A drawing's size, and how long its arrows are on average (0 without any). */
+export interface DrawingSize extends Size {
+  meanEdge: number;
+}
+
+function routeLength(route: { x: number; y: number }[]): number {
+  return route.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - route[i].x, p.y - route[i].y), 0);
+}
+
 /** Size of the exported drawing in each direction. */
-export function drawingSizes(graph: Graph): Record<Direction, Size> {
+export function drawingSizes(graph: Graph): Record<Direction, DrawingSize> {
   const size = (direction: Direction) => {
-    const { width, height } = layoutGraph(graph, { direction });
-    return { width: width + 2 * EXPORT_PADDING, height: height + 2 * EXPORT_PADDING };
+    const { width, height, edges } = layoutGraph(graph, { direction });
+    const meanEdge = edges.length ? edges.reduce((sum, route) => sum + routeLength(route), 0) / edges.length : 0;
+    return { width: width + 2 * EXPORT_PADDING, height: height + 2 * EXPORT_PADDING, meanEdge };
   };
   return { LR: size("LR"), TB: size("TB") };
 }
@@ -47,24 +57,30 @@ export function fitScale(drawing: Size, box: Size): number {
   return Math.min(box.width / drawing.width, box.height / drawing.height);
 }
 
-/** Fitted, a drawing covers this share of its pane (a margin around it). */
-export const FIT_COVERAGE = 0.92;
+/**
+ * How much larger the other direction must show a drawing before it replaces the authored one: a
+ * box that is tall for a wide drawing (a side-by-side pane for a left-to-right graph) shows it
+ * clearly larger top to bottom.
+ */
+const CLEARLY_LARGER = 1.25;
+/** A drawing already turned stays turned while the other direction shows it this much larger. */
+const STILL_LARGER = 1.1;
 
 /**
- * How much larger the other direction must show a drawing before it replaces the authored one: the
- * re-layout costs readability (a left-to-right graph laid out top to bottom gets long edges that
- * cross the drawing), so only a far better fit is worth it.
+ * Direction for a drawing shown in a box (a pane that pans and zooms), by the shape of the result:
+ * the graph's own, which its author chose, unless the other direction shows the whole drawing
+ * clearly larger in this box and its arrows are no longer on average (a re-layout can stretch
+ * arrows across the drawing; it is measured, not assumed). A drawing `current`ly turned needs less
+ * to stay turned, so resizing across the threshold does not turn it back and forth.
  */
-const FAR_BETTER_GAIN = 2;
-
-/**
- * Direction for a drawing shown fitted in a box (a pane that pans and zooms): the graph's own, which
- * its author chose, unless the other direction shows the whole drawing legibly (labels at 11 px or
- * more) and at least twice as large.
- */
-export function directionForBox(own: Direction, sizes: Record<Direction, Size>, box: Size): Direction {
+export function directionForBox(
+  own: Direction,
+  sizes: Record<Direction, DrawingSize>,
+  box: Size,
+  current: Direction = own,
+): Direction {
   const other: Direction = own === "LR" ? "TB" : "LR";
-  const otherFit = fitScale(sizes[other], box);
-  const farBetter = otherFit >= fitScale(sizes[own], box) * FAR_BETTER_GAIN;
-  return farBetter && otherFit * FIT_COVERAGE >= INLINE_MIN_SCALE ? other : own;
+  const margin = current === other ? STILL_LARGER : CLEARLY_LARGER;
+  const larger = fitScale(sizes[other], box) >= fitScale(sizes[own], box) * margin;
+  return larger && sizes[other].meanEdge <= sizes[own].meanEdge ? other : own;
 }

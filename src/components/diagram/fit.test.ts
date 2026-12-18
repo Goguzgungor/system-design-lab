@@ -3,7 +3,6 @@ import type { Graph } from "@/lib/content/schema";
 import {
   directionForBox,
   drawingSizes,
-  FIT_COVERAGE,
   fitScale,
   INLINE_MIN_SCALE,
   inlineDirection,
@@ -61,27 +60,53 @@ describe("fitScale", () => {
 
 describe("directionForBox", () => {
   // A wide left-to-right drawing that is tall when laid out top to bottom.
-  const sizes = { LR: { width: 1600, height: 600 }, TB: { width: 800, height: 1300 } };
+  const shorterDown = {
+    LR: { width: 1600, height: 600, meanEdge: 300 },
+    TB: { width: 800, height: 1300, meanEdge: 240 },
+  };
+  const longerDown = { ...shorterDown, TB: { ...shorterDown.TB, meanEdge: 360 } };
 
-  it("keeps the authored direction while the other is only somewhat larger", () => {
-    // LR fits at 0.375, TB at 0.54 (1.4×): the re-layout's long crossing edges cost more than that.
-    expect(directionForBox("LR", sizes, { width: 600, height: 700 })).toBe("LR");
-    // LR fits at 0.8 here.
-    expect(directionForBox("LR", sizes, { width: 1400, height: 480 })).toBe("LR");
+  it("turns the drawing where it then shows larger in the box and its arrows get no longer", () => {
+    // LR fits at 0.375, TB at 0.54 (1.4×): the box is tall, the TB drawing too.
+    expect(directionForBox("LR", shorterDown, { width: 600, height: 700 })).toBe("TB");
   });
 
-  it("switches when the other direction fits whole, legibly, at twice the size or more", () => {
-    // TB authored, in a wide, short box: TB fits at 0.37, LR at 0.8 (2.2×, and labels at 12.8 px).
-    expect(directionForBox("TB", sizes, { width: 1400, height: 480 })).toBe("LR");
+  it("keeps the authored direction where the other one's arrows are longer", () => {
+    expect(directionForBox("LR", longerDown, { width: 600, height: 700 })).toBe("LR");
   });
 
-  it("keeps the authored direction when the other would not fit legibly either", () => {
-    // TB fits at 0.15, LR at 0.325 (2.2×), but LR fitted whole is below the 11 px floor.
-    expect(FIT_COVERAGE * 0.325).toBeLessThan(INLINE_MIN_SCALE);
-    expect(directionForBox("TB", sizes, { width: 600, height: 195 })).toBe("TB");
+  it("keeps the authored direction where the other is not clearly larger", () => {
+    // LR fits at 0.8 in a wide, short box, TB at 0.37.
+    expect(directionForBox("LR", shorterDown, { width: 1400, height: 480 })).toBe("LR");
+    // Nearly square box: LR fits at 0.5, TB at 0.6 (1.2×).
+    expect(directionForBox("LR", shorterDown, { width: 800, height: 780 })).toBe("LR");
   });
 
   it("keeps the authored direction for an empty box", () => {
-    expect(directionForBox("TB", sizes, { width: 0, height: 0 })).toBe("TB");
+    expect(directionForBox("TB", shorterDown, { width: 0, height: 0 })).toBe("TB");
+  });
+
+  it("keeps a turned drawing turned until the authored direction is about as large again", () => {
+    // TB is 1.2× larger: not enough to turn the drawing, enough to keep it turned (no flip-flop
+    // while a window is resized across the threshold).
+    expect(directionForBox("LR", shorterDown, { width: 800, height: 780 }, "TB")).toBe("TB");
+    // LR fits at 0.56, TB at 0.54: back to the authored direction.
+    expect(directionForBox("LR", shorterDown, { width: 900, height: 700 }, "TB")).toBe("LR");
+    // Turned or not, longer arrows turn it back.
+    expect(directionForBox("LR", longerDown, { width: 600, height: 700 }, "TB")).toBe("LR");
+  });
+});
+
+describe("drawingSizes", () => {
+  it("measures each direction's drawing and the mean length of its arrows", () => {
+    const sizes = drawingSizes(chain);
+    expect(sizes.LR.width).toBeGreaterThan(sizes.TB.width);
+    expect(sizes.TB.height).toBeGreaterThan(sizes.LR.height);
+    for (const direction of ["LR", "TB"] as const) expect(sizes[direction].meanEdge).toBeGreaterThan(0);
+  });
+
+  it("gives a drawing without arrows a mean arrow length of 0", () => {
+    const lone: Graph = { direction: "LR", nodes: [{ id: "a", type: "service" }], edges: [] };
+    expect(drawingSizes(lone).LR.meanEdge).toBe(0);
   });
 });

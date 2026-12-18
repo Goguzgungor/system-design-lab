@@ -42,14 +42,27 @@ const RECT_WIDTH = 140;
 const RECT_MIN_HEIGHT = 64;
 const ELLIPSE_WIDTH = 170;
 const ELLIPSE_MIN_HEIGHT = 80;
-// Arrow labels wrap at this width instead of pushing shapes apart. Excalidraw wraps arrow labels
-// only past 11 font sizes (176px here), so it keeps these line breaks.
-const EDGE_LABEL_MAX_WIDTH = 88;
+// Arrow labels wrap at this width instead of pushing shapes apart. A label takes a rank of its own
+// between the shapes it joins, so left to right it widens the drawing (narrow labels, more lines)
+// and top to bottom it heightens it (wide labels, fewer lines). Excalidraw wraps arrow labels only
+// past 11 font sizes (176px here), so it keeps these line breaks.
+const EDGE_LABEL_MAX_WIDTH: Record<Direction, number> = { LR: 64, TB: 104 };
+// Room dagre keeps around an arrow label, on top of its text (width × height). Spacing is tight (see
+// SPACING), so labels get the room instead: mostly along the flow, where other arrows bend past a
+// label's rank and would cross its text, and some across it, between neighbouring arrows.
+const EDGE_LABEL_ROOM: Record<Direction, { width: number; height: number }> = {
+  LR: { width: 36, height: 24 },
+  TB: { width: 16, height: 32 },
+};
 
-// Top-to-bottom, shapes of a rank sit closer together: there the drawing's width runs out first.
-const SPACING: Record<Direction, { nodesep: number; ranksep: number; edgesep?: number }> = {
-  LR: { nodesep: 36, ranksep: 80 },
-  TB: { nodesep: 20, ranksep: 64, edgesep: 12 },
+// Tight enough that an arrow between neighbouring ranks stays short (its label sits near both
+// ends), with room for its arrowhead; `edgesep` keeps arrows (and their labels) apart where they run
+// side by side. Top to bottom, shapes of a rank sit closer together: there the drawing's width runs
+// out first. Tuned on all 40 references for short arrows with no more labels crossed by other
+// arrows than the looser spacing before it.
+const SPACING: Record<Direction, { nodesep: number; ranksep: number; edgesep: number }> = {
+  LR: { nodesep: 24, ranksep: 36, edgesep: 16 },
+  TB: { nodesep: 20, ranksep: 24, edgesep: 20 },
 };
 
 /**
@@ -249,10 +262,13 @@ export function layoutGraph(
       g.setEdge(e.from, e.to, {}, String(i));
       return;
     }
-    const t = wrapText(e.label, LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH);
+    const t = wrapText(e.label, LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH[direction]);
     labels.edges.push(t.text);
     // Sized so dagre keeps the label clear of shapes and of other labels.
-    const room = { width: Math.ceil(t.width) + 16, height: Math.ceil(t.height) + 8 };
+    const room = {
+      width: Math.ceil(t.width) + EDGE_LABEL_ROOM[direction].width,
+      height: Math.ceil(t.height) + EDGE_LABEL_ROOM[direction].height,
+    };
     g.setEdge(e.from, e.to, { ...room, labelpos: "c" }, String(i));
   });
   layout(g);

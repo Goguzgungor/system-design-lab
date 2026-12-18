@@ -7,6 +7,8 @@ import { parseQuestion } from "@/lib/content/parse";
 import type { Graph } from "@/lib/content/schema";
 import {
   designView,
+  FIT_PADDING,
+  fitView,
   initialLayout,
   keepCenter,
   paneBox,
@@ -15,6 +17,7 @@ import {
   sameView,
   startView,
   STRIP_SIZE,
+  VIEW_BUTTONS_ROOM,
   VIEW_MARGIN,
   type Bounds,
   type Focus,
@@ -24,7 +27,7 @@ import {
   visibleShapes,
 } from "./compare-view";
 
-const options = { minZoom: INLINE_MIN_SCALE, maxZoom: 1, coverage: 0.92 };
+const options = { minZoom: INLINE_MIN_SCALE, maxZoom: 1, padding: FIT_PADDING };
 
 /** Whether a box shows completely inside the viewport. */
 function inView(box: Bounds, view: View, viewport: Size): boolean {
@@ -45,17 +48,21 @@ const graph = (edges: [string, string][], direction: Direction = "TB"): Graph =>
 };
 
 describe("startView", () => {
-  it("shows a small drawing whole and centred, never enlarged past 100 %", () => {
+  // The height a drawing opens in: the pane's, less the view buttons' room at its bottom (the
+  // padding there is part of it).
+  const above = (height: number) => height - (VIEW_BUTTONS_ROOM - FIT_PADDING);
+
+  it("shows a small drawing whole and centred above the view buttons, never enlarged past 100 %", () => {
     const view = startView({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, { width: 800, height: 600 }, options);
-    expect(view).toEqual({ zoom: 1, scrollX: 200, scrollY: 200 });
+    expect(view).toEqual({ zoom: 1, scrollX: 200, scrollY: (above(600) - 200) / 2 });
   });
 
   it("shrinks a larger drawing to fit while its labels stay legible", () => {
     const view = startView({ minX: 0, minY: 0, maxX: 1000, maxY: 300 }, { width: 800, height: 600 }, options);
-    expect(view.zoom).toBeCloseTo(0.736);
+    expect(view.zoom).toBeCloseTo((800 - 2 * FIT_PADDING) / 1000);
     // Centred on both axes: the drawing's middle is the view's middle.
     expect(400 / view.zoom - view.scrollX).toBeCloseTo(500);
-    expect(300 / view.zoom - view.scrollY).toBeCloseTo(150);
+    expect(above(600) / 2 / view.zoom - view.scrollY).toBeCloseTo(150);
   });
 
   it("never enlarges past maxZoom (the design pane opens at the reference's scale)", () => {
@@ -74,12 +81,12 @@ describe("startView", () => {
     // Overflows sideways: its left edge sits a margin from the view's left edge.
     expect((bounds.minX + view.scrollX) * view.zoom).toBeCloseTo(VIEW_MARGIN);
     // Fits vertically: centred.
-    expect(300 / view.zoom - view.scrollY).toBeCloseTo(350);
+    expect(above(600) / 2 / view.zoom - view.scrollY).toBeCloseTo(350);
   });
 
   it("handles a drawing without width or height", () => {
     const view = startView({ minX: 10, minY: 20, maxX: 10, maxY: 20 }, { width: 800, height: 600 }, options);
-    expect(view).toEqual({ zoom: 1, scrollX: 390, scrollY: 280 });
+    expect(view).toEqual({ zoom: 1, scrollX: 390, scrollY: above(600) / 2 - 20 });
   });
 
   describe("along a flow", () => {
@@ -119,7 +126,7 @@ describe("startView", () => {
       // Left to right: the flow starts at the left edge.
       expect((bounds.minX + view.scrollX) * view.zoom).toBeCloseTo(VIEW_MARGIN);
       // The entry sits low in the drawing: the view stops a margin past the drawing's bottom.
-      expect((bounds.maxY + view.scrollY) * view.zoom).toBeCloseTo(viewport.height - VIEW_MARGIN);
+      expect((bounds.maxY + view.scrollY) * view.zoom).toBeCloseTo(above(viewport.height) - VIEW_MARGIN);
       expect(inView(start, view, viewport)).toBe(true);
     });
   });
@@ -175,18 +182,119 @@ describe("referenceGeometry", () => {
   });
 });
 
+describe("fitView", () => {
+  const edges = (bounds: Bounds, view: View) => ({
+    left: (bounds.minX + view.scrollX) * view.zoom,
+    right: (bounds.maxX + view.scrollX) * view.zoom,
+    top: (bounds.minY + view.scrollY) * view.zoom,
+    bottom: (bounds.maxY + view.scrollY) * view.zoom,
+  });
+
+  it("fills a wide drawing's width, less a small padding, and centres it vertically", () => {
+    // The chat system's reference, left to right, in a side-by-side pane at 1440×900. Excalidraw's
+    // own fit rounds its zoom down to a 10 % step: 0.1 here, a drawing 328 px wide in a 644 px pane.
+    const bounds = { minX: -4, minY: 0, maxX: 3281, maxY: 1057 };
+    const view = fitView(bounds, { width: 644, height: 718 });
+    const e = edges(bounds, view);
+    expect(e.left).toBeCloseTo(FIT_PADDING);
+    expect(e.right).toBeCloseTo(644 - FIT_PADDING);
+    expect((e.top + e.bottom) / 2).toBeCloseTo((FIT_PADDING + 718 - VIEW_BUTTONS_ROOM) / 2);
+  });
+
+  it("fills a tall drawing's height above the view buttons and centres it sideways", () => {
+    const bounds = { minX: 0, minY: 100, maxX: 600, maxY: 2100 };
+    const view = fitView(bounds, { width: 644, height: 718 });
+    const e = edges(bounds, view);
+    expect(e.top).toBeCloseTo(FIT_PADDING);
+    // The pane's view buttons sit over its bottom right corner: no shape goes under them.
+    expect(e.bottom).toBeCloseTo(718 - VIEW_BUTTONS_ROOM);
+    expect((e.left + e.right) / 2).toBeCloseTo(644 / 2);
+  });
+
+  it("never enlarges a small drawing past 100 %", () => {
+    const view = fitView({ minX: 0, minY: 0, maxX: 200, maxY: 100 }, { width: 644, height: 718 });
+    expect(view.zoom).toBe(1);
+  });
+
+  it("never zooms out past Excalidraw's 10 %", () => {
+    const view = fitView({ minX: 0, minY: 0, maxX: 20000, maxY: 100 }, { width: 644, height: 718 });
+    expect(view.zoom).toBe(0.1);
+  });
+});
+
 describe("designView", () => {
   it("opens the whole design, up to 100 %, whatever the reference's scale", () => {
     const view = designView({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, { width: 800, height: 600 });
     expect(view.zoom).toBe(1);
     const fitted = designView({ minX: 0, minY: 0, maxX: 1000, maxY: 400 }, { width: 800, height: 600 });
-    expect(fitted.zoom).toBeCloseTo(0.736);
+    expect(fitted.zoom).toBeCloseTo((800 - 2 * FIT_PADDING) / 1000);
     expect(inView({ minX: 0, minY: 0, maxX: 1000, maxY: 400 }, fitted, { width: 800, height: 600 })).toBe(true);
   });
 
   it("keeps the design's labels at 11px or more", () => {
     const view = designView({ minX: 0, minY: 0, maxX: 4000, maxY: 200 }, { width: 800, height: 600 });
     expect(view.zoom).toBe(INLINE_MIN_SCALE);
+  });
+
+  it("judges legibility by the design's own label size", () => {
+    // Fitted, this design shows at 59 %: 16px labels would render at 9.5px, 20px ones at 11.8px.
+    const bounds = { minX: 0, minY: 0, maxX: 1300, maxY: 500 };
+    const viewport = { width: 800, height: 600 };
+    expect(designView(bounds, viewport, { labelSize: 16 }).zoom).toBe(INLINE_MIN_SCALE);
+    const large = designView(bounds, viewport, { labelSize: 20 });
+    expect(large.zoom).toBeCloseTo((800 - 2 * FIT_PADDING) / 1300);
+    expect(inView(bounds, large, viewport)).toBe(true);
+  });
+
+  it("opens a design too big to read whole at the start of its flow", () => {
+    // Left to right, starting from a client halfway down a tall drawing.
+    const bounds = { minX: 0, minY: 0, maxX: 3000, maxY: 1500 };
+    const client = { minX: 40, minY: 700, maxX: 200, maxY: 772 };
+    const viewport = { width: 644, height: 718 };
+    const view = designView(bounds, viewport, { labelSize: 16, flow: { direction: "LR", entries: [client] } });
+    expect(view.zoom).toBe(INLINE_MIN_SCALE);
+    expect((bounds.minX + view.scrollX) * view.zoom).toBeCloseTo(VIEW_MARGIN);
+    expect(inView(client, view, viewport)).toBe(true);
+  });
+
+  it("keeps the design clear of the view buttons at the pane's bottom", () => {
+    const viewport = { width: 564, height: 618 };
+    const bottom = (bounds: Bounds, view: View) => (bounds.maxY + view.scrollY) * view.zoom;
+    // Fitted whole: centred above the buttons.
+    const small = { minX: 0, minY: 0, maxX: 400, maxY: 300 };
+    const whole = designView(small, viewport);
+    expect(bottom(small, whole)).toBeLessThanOrEqual(viewport.height - VIEW_BUTTONS_ROOM);
+    // Too tall to read whole, its flow starting from a client near its bottom: its bottom edge stops
+    // a margin above the buttons, not under them.
+    const tall = { minX: 0, minY: 0, maxX: 1420, maxY: 985 };
+    const client = { minX: 360, minY: 800, maxX: 540, maxY: 870 };
+    const view = designView(tall, viewport, { labelSize: 16, flow: { direction: "LR", entries: [client] } });
+    expect(bottom(tall, view)).toBeLessThanOrEqual(viewport.height - VIEW_BUTTONS_ROOM);
+    expect(bottom(tall, view)).toBeGreaterThan(viewport.height - VIEW_BUTTONS_ROOM - 2 * VIEW_MARGIN);
+  });
+
+  it("opens a design a little too tall for the pane where it shows the most of it, its start in view", () => {
+    // The chat design at 1280×800: its client halfway down, nothing above it on the left, a note
+    // along its bottom. Centred on the client, the note would sit under the view buttons.
+    const viewport = { width: 564, height: 618 };
+    const bounds = { minX: 0, minY: -128, maxX: 1420, maxY: 857 };
+    const client = { minX: 360, minY: 294, maxX: 540, maxY: 367 };
+    const content = [
+      client,
+      { minX: 600, minY: 294, maxX: 760, maxY: 367 },
+      { minX: 360, minY: 540, maxX: 540, maxY: 610 },
+      { minX: 60, minY: 560, maxX: 240, maxY: 630 },
+      { minX: 40, minY: 750, maxX: 700, maxY: 775 }, // the note
+      { minX: 1250, minY: -128, maxX: 1420, maxY: -50 }, // top right, beyond the view anyway
+    ];
+    const flow = { direction: "LR" as const, entries: [client] };
+    const view = designView(bounds, viewport, { labelSize: 16, flow, content });
+    expect(view.zoom).toBe(INLINE_MIN_SCALE);
+    const above = { width: viewport.width, height: viewport.height - VIEW_BUTTONS_ROOM };
+    expect(content.slice(0, 5).map((box) => inView(box, view, above))).toEqual([true, true, true, true, true]);
+    // Without anything to show there, the drawing stays centred on its start.
+    const centred = designView(bounds, viewport, { labelSize: 16, flow });
+    expect(designView(bounds, viewport, { labelSize: 16, flow, content: [client] })).toEqual(centred);
   });
 });
 
@@ -221,7 +329,7 @@ describe("initialLayout", () => {
     // One entry 600 wide: at the 11px floor it needs 412 px, more than the 354 px of a side pane.
     const entry = { minX: 0, minY: 0, maxX: 600, maxY: 64 };
     const geometry = { direction: "TB" as const, bounds: entry, shapes: [entry], entries: [entry] };
-    const size = { width: 600, height: 64 };
+    const size = { width: 600, height: 64, meanEdge: 0 };
     expect(initialLayout("TB", { LR: size, TB: size }, { LR: geometry, TB: geometry }, measured)).toBe("stacked");
   });
 
@@ -233,18 +341,20 @@ describe("initialLayout", () => {
 });
 
 describe("viewChange", () => {
-  const elements = [{ id: "a" }];
-  const opened = { elements, width: 560, height: 718, key: "TB" };
+  // A scene is the drawing as loaded once into a pane, not its elements: highlighting a shape
+  // restyles the elements of the same scene.
+  const scene = {};
+  const opened = { scene, width: 560, height: 718, key: "TB" };
 
   it("leaves a panned or zoomed view alone when the page re-renders with equal data", () => {
     // A refresh brings a new but equal graph: the scene, the pane's size and the direction stay.
-    expect(viewChange(opened, { elements, width: 560, height: 718, key: "TB" }, true)).toBeNull();
-    expect(viewChange(opened, { elements, width: 560, height: 718, key: "TB" }, false)).toBeNull();
+    expect(viewChange(opened, { scene, width: 560, height: 718, key: "TB" }, true)).toBeNull();
+    expect(viewChange(opened, { scene, width: 560, height: 718, key: "TB" }, false)).toBeNull();
   });
 
-  it("opens again for a new scene or a new direction, moved or not", () => {
+  it("opens again for a newly loaded scene or a new direction, moved or not", () => {
     expect(viewChange(null, opened, false)).toBe("open");
-    expect(viewChange(opened, { ...opened, elements: [{ id: "a" }] }, true)).toBe("open");
+    expect(viewChange(opened, { ...opened, scene: {} }, true)).toBe("open");
     expect(viewChange(opened, { ...opened, key: "LR" }, true)).toBe("open");
   });
 
@@ -325,15 +435,15 @@ describe("every question's reference on load", () => {
       });
     }
 
-    it(`keeps every reference in the direction its author drew it at ${s.name}`, () => {
-      const switched = questions.flatMap((q) =>
-        arrangements.flatMap(({ layout, focus }) =>
-          directionForBox(q.graph.direction, drawingSizes(q.graph), paneBox(layout, focus, s)) === q.graph.direction
-            ? []
-            : [`${q.slug} (${layout}, ${focus ?? "none"})`],
-        ),
+    it(`turns a reference only where its arrows get no longer, at ${s.name}`, () => {
+      const longer = questions.flatMap((q) =>
+        arrangements.flatMap(({ layout, focus }) => {
+          const sizes = drawingSizes(q.graph);
+          const direction = directionForBox(q.graph.direction, sizes, paneBox(layout, focus, s));
+          return sizes[direction].meanEdge > sizes[q.graph.direction].meanEdge ? [`${q.slug} (${layout}, ${focus ?? "none"})`] : [];
+        }),
       );
-      expect(switched).toEqual([]);
+      expect(longer).toEqual([]);
     });
 
     // Every reference opens legible with an entry in view side by side (checked above), so every
@@ -346,6 +456,17 @@ describe("every question's reference on load", () => {
       expect(stacked.map((q) => q.slug)).toEqual([]);
     });
   }
+
+  it("draws the dense references top to bottom side by side and left to right across the section", () => {
+    // Side-by-side panes are taller than wide; a focused pane is much wider than tall.
+    const s = screens[0];
+    for (const slug of ["chat-system", "rate-limiter"]) {
+      const q = questions.find((question) => question.slug === slug)!;
+      const sizes = drawingSizes(q.graph);
+      expect(directionForBox(q.graph.direction, sizes, paneBox("side-by-side", null, s)), slug).toBe("TB");
+      expect(directionForBox(q.graph.direction, sizes, paneBox("side-by-side", "reference", s)), slug).toBe("LR");
+    }
+  });
 
   it("shows more of each reference with the reference focused than side by side", () => {
     const s = screens[0];
