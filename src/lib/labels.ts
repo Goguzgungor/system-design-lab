@@ -1,6 +1,7 @@
 import type { QuestionProgress } from "@/lib/attempts/progress";
 import type { Verdict } from "@/lib/attempts/types";
 import type { ComponentCategory, Difficulty, QuestionCategory } from "@/lib/content/constants";
+import type { KeyPoint } from "@/lib/content/schema";
 
 /** Display names derived from ids; the single place UI copy for these enums comes from. */
 
@@ -45,4 +46,11 @@ export function openAttemptsNote(status: QuestionStatus, openAttempts: number): 
 
 export function verdictLabel(verdict: Verdict): string {
   return sentenceCase(verdict);
+}
+
+const WEIGHT_LABELS: Record<KeyPoint["weight"], string> = { 3: "Essential", 2: "Expected", 1: "Nice to have" };
+
+/** How much a key point matters (its weight, 3 to 1). */
+export function keyPointWeightLabel(weight: KeyPoint["weight"]): string {
+  return WEIGHT_LABELS[weight];
 }

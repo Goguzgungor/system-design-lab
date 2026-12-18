@@ -1,0 +1,157 @@
+"use client";
+
+import { useId, useState } from "react";
+import { toast } from "sonner";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Progress } from "@/components/ui/progress";
+import { patchAttemptRequest } from "@/lib/api/attempts-client";
+import { CATEGORY_STYLE } from "@/lib/canvas/styles";
+import { COMPONENT_CATEGORY_BY_ID, COMPONENT_NAME_BY_ID, type ComponentId } from "@/lib/content/constants";
+import type { KeyPoint } from "@/lib/content/schema";
+import { keyPointWeightLabel } from "@/lib/labels";
+import { createLatestSync, selfCheckProgress } from "@/lib/review/self-check";
+import { cn } from "@/lib/utils";
+
+const WEIGHT_TONE: Record<KeyPoint["weight"], string> = {
+  3: "bg-foreground/10 text-foreground",
+  2: "bg-muted text-muted-foreground",
+  1: "border border-dashed text-muted-foreground",
+};
+
+function WeightBadge({ weight }: { weight: KeyPoint["weight"] }) {
+  return (
+    <span
+      data-slot="weight-badge"
+      className={cn(
+        "inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-[11px] font-medium whitespace-nowrap",
+        WEIGHT_TONE[weight],
+      )}
+    >
+      {keyPointWeightLabel(weight)}
+    </span>
+  );
+}
+
+/** A component from the attempt's diagram, with its category colour as on the canvas. */
+function ComponentChip({ id }: { id: ComponentId }) {
+  return (
+    <span className="inline-flex h-5 items-center gap-1.5 rounded-md border bg-background px-1.5 text-[11px] font-medium">
+      <span
+        aria-hidden
+        className="size-2 rounded-full border border-foreground/25"
+        style={{ backgroundColor: CATEGORY_STYLE[COMPONENT_CATEGORY_BY_ID[id]].background }}
+      />
+      {COMPONENT_NAME_BY_ID[id]}
+    </span>
+  );
+}
+
+/**
+ * The question's key points as a self-check: the owner ticks what the attempt covered (saved to
+ * the attempt at once; a failed save rolls back with a toast). Components from the diagram that
+ * relate to a point are shown with it as a hint.
+ */
+export function KeypointChecklist({
+  slug,
+  attemptId,
+  keyPoints,
+  selfCheck,
+  hints,
+}: {
+  slug: string;
+  attemptId: string;
+  keyPoints: KeyPoint[];
+  selfCheck: Record<string, boolean>;
+  /** Key point id → components of the diagram that signal it. */
+  hints: Record<string, ComponentId[]>;
+}) {
+  const headingId = useId();
+  const [checked, setChecked] = useState(selfCheck);
+  const [sync] = useState(() =>
+    createLatestSync({
+      initial: selfCheck,
+      save: async (value) => (await patchAttemptRequest(slug, attemptId, { selfCheck: value })).selfCheck,
+      onError: (stored, error) => {
+        setChecked(stored);
+        toast.error("Couldn't save your self-check", {
+          description: error instanceof Error ? error.message : String(error),
+        });
+      },
+    }),
+  );
+
+  function toggle(id: string, value: boolean) {
+    const next = { ...checked, [id]: value };
+    setChecked(next);
+    sync.push(next);
+  }
+
+  const progress = selfCheckProgress(keyPoints, checked);
+
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0">
+          <h2 id={headingId} className="text-sm font-medium">
+            Key points
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Tick each point your design covered. Hints name related components found in your diagram.
+          </p>
+        </div>
+        <Progress
+          value={progress.all.checked}
+          max={progress.all.total}
+          aria-label="Key points covered"
+          getAriaValueText={() => `${progress.all.checked} of ${progress.all.total} key points covered`}
+          className="w-52 gap-1.5"
+        >
+          <p className="w-full text-xs text-muted-foreground tabular-nums">
+            <span className="font-medium text-foreground">
+              {progress.essential.checked} of {progress.essential.total} essential
+            </span>{" "}
+            covered · {progress.all.checked} of {progress.all.total} in all
+          </p>
+        </Progress>
+      </div>
+
+      <ul className="divide-y overflow-hidden rounded-xl border">
+        {keyPoints.map((kp) => {
+          const found = hints[kp.id] ?? [];
+          const isChecked = checked[kp.id] === true;
+          return (
+            <li key={kp.id}>
+              <label
+                className={cn(
+                  "flex cursor-pointer gap-3 px-4 py-3.5 transition-colors hover:bg-muted/40",
+                  isChecked && "bg-muted/25",
+                )}
+              >
+                <Checkbox
+                  checked={isChecked}
+                  onCheckedChange={(value) => toggle(kp.id, value)}
+                  className="mt-0.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-sm leading-5 font-medium">{kp.title}</span>
+                    <WeightBadge weight={kp.weight} />
+                  </div>
+                  <p className="mt-1 text-[13px] leading-5 text-muted-foreground">{kp.description}</p>
+                  {found.length > 0 && (
+                    <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                      Your diagram has:
+                      {found.map((id) => (
+                        <ComponentChip key={id} id={id} />
+                      ))}
+                    </p>
+                  )}
+                </div>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
