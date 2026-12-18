@@ -208,7 +208,11 @@ export function EvaluationPanel({
 
         {view.phase === "running" && view.summary && (
           <>
-            <Running startedAt={view.summary.startedAt} timeoutMs={timeoutMs} />
+            <Running
+              startedAt={view.summary.startedAt}
+              model={view.summary.model ?? settings.evaluatorModel}
+              timeoutMs={timeoutMs}
+            />
             {view.previous && <PreviousEvaluation result={view.previous} />}
           </>
         )}
@@ -318,7 +322,11 @@ function PreviousEvaluation({ result }: { result: EvaluationResultType }) {
   );
 }
 
-function Running({ startedAt, timeoutMs }: { startedAt: string; timeoutMs: number }) {
+/**
+ * `model` is the run's own when its summary records it, else the settings' (a running summary does not
+ * record it today, so a change of settings mid-run moves the slow note).
+ */
+function Running({ startedAt, model, timeoutMs }: { startedAt: string; model: string; timeoutMs: number }) {
   const now = useNow(true);
   const elapsed = now === null ? null : elapsedSeconds(startedAt, now);
   return (
@@ -335,7 +343,7 @@ function Running({ startedAt, timeoutMs }: { startedAt: string; timeoutMs: numbe
           {elapsed !== null && <span className="tabular-nums">Running for {formatElapsedSeconds(elapsed)}. </span>}
           {TIMING} You can leave this page; the evaluation carries on.
         </p>
-        {elapsed !== null && isTakingLong(elapsed) && (
+        {elapsed !== null && isTakingLong(elapsed, model) && (
           <p className="mt-2 text-[13px] text-amber-700 dark:text-amber-400">
             Taking longer than usual. A run is stopped after {formatDuration(timeoutMs / 1000)} (CLAUDE_TIMEOUT_MS); you
             can then try again, or with sonnet, which is faster.

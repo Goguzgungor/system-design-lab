@@ -19,10 +19,13 @@ import {
 /** How often the page asks for the status of a running evaluation. */
 export const POLL_INTERVAL_MS = 2000;
 /**
- * A run still going after this long is slower than usual (sonnet takes under a minute). A run that died
- * with the server reads as failed at once, so this is only about slowness.
+ * A run still going after this long is slower than usual: 3 minutes for sonnet and haiku aliases (a run
+ * takes under a minute), 6 for opus (about 4-5 minutes), fable, full model names and anything unknown. Both
+ * are within the CLI's default 10-minute timeout. A run that died with the server reads as failed at once,
+ * so this is only about slowness.
  */
-export const TAKING_LONG_AFTER_SECONDS = 3 * 60;
+export const TAKING_LONG_AFTER_SECONDS = { fast: 3 * 60, other: 6 * 60 } as const;
+const FAST_MODEL_ALIAS = /^(sonnet|haiku)(\[[^\]]*\])?$/;
 
 export type EvaluationPhase = "never" | "running" | "error" | "done";
 
@@ -128,8 +131,10 @@ export function elapsedSeconds(startedAt: string, now: number): number {
   return Math.max(0, Math.floor((now - start) / 1000));
 }
 
-export function isTakingLong(seconds: number): boolean {
-  return seconds >= TAKING_LONG_AFTER_SECONDS;
+/** Whether a run of `model` (unknown: undefined) is slow after `seconds`; see `TAKING_LONG_AFTER_SECONDS`. */
+export function isTakingLong(seconds: number, model: string | undefined): boolean {
+  const fast = model !== undefined && FAST_MODEL_ALIAS.test(model.trim().toLowerCase());
+  return seconds >= TAKING_LONG_AFTER_SECONDS[fast ? "fast" : "other"];
 }
 
 export interface DimensionRow {
