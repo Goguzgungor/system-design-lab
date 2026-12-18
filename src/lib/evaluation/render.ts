@@ -8,6 +8,10 @@ const STATUS_LABEL: Record<KeyPointStatus, string> = { covered: "Covered", parti
 /** One table cell: a single line with pipes escaped. */
 const cell = (s: string) => s.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|").trim();
 
+const NOT_FOUND = "Not found in the notes or diagram";
+/** The candidate's words in quotes; an empty quote means the evaluator found nothing. */
+const evidenceText = (evidence: string) => (evidence ? `“${evidence}”` : NOT_FOUND);
+
 /** The evaluation as a standalone Markdown document, saved as `evaluation.md` next to the attempt. */
 export function renderEvaluationMarkdown(r: EvaluationResult, question: Question): string {
   const lines: string[] = [
@@ -28,17 +32,37 @@ export function renderEvaluationMarkdown(r: EvaluationResult, question: Question
     lines.push(`| ${d.label} | ${scored ? `${scored.score}/4` : "–"} | ${cell(scored?.justification ?? "")} |`);
   }
 
-  lines.push("", "## Key points", "", "| Key point | Weight | Status | Reason |", "| --- | --- | --- | --- |");
+  // Evaluations saved before evidence was asked for have none: no column for it then.
+  const withEvidence = r.keyPoints.some((k) => k.evidence !== undefined);
+  lines.push(
+    "",
+    "## Key points",
+    "",
+    withEvidence ? "| Key point | Weight | Status | Evidence | Reason |" : "| Key point | Weight | Status | Reason |",
+    withEvidence ? "| --- | --- | --- | --- | --- |" : "| --- | --- | --- | --- |",
+  );
   for (const kp of question.keyPoints) {
     const assessed = r.keyPoints.find((x) => x.id === kp.id);
     const status = STATUS_LABEL[assessed?.status ?? "missing"];
     const reason = assessed?.reason ?? "Not assessed by the evaluator.";
-    lines.push(`| ${cell(kp.title)} | ${kp.weight} | ${status} | ${cell(reason)} |`);
+    const evidence = withEvidence ? ` ${assessed?.evidence === undefined ? "–" : cell(evidenceText(assessed.evidence))} |` : "";
+    lines.push(`| ${cell(kp.title)} | ${kp.weight} | ${status} |${evidence} ${cell(reason)} |`);
   }
 
   lines.push("", "## Strengths", "", ...r.strengths.map((s) => `- ${s}`));
   lines.push("", "## Gaps", "");
-  lines.push(...(r.gaps.length ? r.gaps.map((g) => `- **${g.title}** (${g.severity}): ${g.detail}`) : ["None."]));
+  lines.push(
+    ...(r.gaps.length
+      ? r.gaps.map(
+          (g) =>
+            `- **${g.title}** (${g.severity}): ${g.detail}` +
+            (g.evidence === undefined ? "" : `\n  - ${g.evidence ? `You wrote: ${evidenceText(g.evidence)}` : `${NOT_FOUND}.`}`),
+        )
+      : ["None."]),
+  );
+  if (r.beyondTheBar?.length) {
+    lines.push("", "## Beyond the bar", "", ...r.beyondTheBar.map((b) => `- **${b.title}**: ${b.detail}`));
+  }
   lines.push("", "## Valid alternatives", "");
   lines.push(
     ...(r.validAlternatives.length ? r.validAlternatives.map((a) => `- **${a.title}**: ${a.detail}`) : ["None."]),

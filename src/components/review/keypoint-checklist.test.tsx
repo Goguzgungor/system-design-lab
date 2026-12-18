@@ -39,6 +39,20 @@ describe("KeypointChecklist", () => {
     expect(html).toMatch(/Interviewer:[\s\S]*1 covered · 1 partial · 1 missing/);
   });
 
+  it("quotes the candidate's words behind each assessment, or says nothing was found", () => {
+    const html = render({
+      keyPoints: [
+        { id: "kp-a", evidence: "[Cache] Redis <hot links>", status: "covered", reason: "Cached." },
+        { id: "kp-b", evidence: "", status: "missing", reason: "Nothing on codes." },
+        // Saved before evidence existed.
+        { id: "kp-c", status: "partial", reason: "Mentioned." },
+      ],
+    });
+    expect(html).toMatch(/You wrote:[\s\S]*“\[Cache\] Redis &lt;hot links&gt;”/);
+    expect(html.split("Not found in your notes or diagram.").length - 1).toBe(1);
+    expect(html.split("You wrote:").length - 1).toBe(1);
+  });
+
   it("shows only the self-check without an evaluation", () => {
     const html = render();
     expect(html).not.toContain("data-status");

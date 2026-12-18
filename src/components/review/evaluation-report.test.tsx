@@ -54,6 +54,48 @@ describe("EvaluationReport", () => {
     expect(html).toMatch(/<a[^>]*href="\/components#cache"[^>]*>Cache<\/a>/);
   });
 
+  it("quotes the candidate's words under a gap, or says nothing was found", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          gaps: [
+            { title: "Coarse cursor", evidence: "(user_id, device_id) -> last_delivered_seq", detail: "d", severity: "major" },
+            { title: "No push", evidence: "", detail: "d", severity: "minor" },
+          ],
+        })}
+      />,
+    );
+    expect(html).toMatch(/You wrote:[\s\S]*“\(user_id, device_id\) -&gt; last_delivered_seq”/);
+    expect(html).toContain("Not found in your notes or diagram.");
+  });
+
+  it("lists depth beyond the bar apart from the gaps, saying it did not lower the score", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({ beyondTheBar: [{ title: "joined_seq column", detail: "Reference-only detail." }] })}
+      />,
+    );
+    expect(html).toContain("Beyond the bar");
+    expect(html).toContain("joined_seq column");
+    expect(html).toContain("Reference-only detail.");
+    expect(html).toMatch(/not counted against your score/);
+    expect(html.indexOf("Gaps")).toBeLessThan(html.indexOf("Beyond the bar"));
+  });
+
+  it("renders an evaluation saved before evidence and the beyond-the-bar list existed", () => {
+    // evaluationResult() has neither: no evidence on gaps, no beyondTheBar.
+    const html = renderToStaticMarkup(<EvaluationReport result={evaluationResult()} />);
+    expect(html).toContain("No replication");
+    expect(html).not.toContain("You wrote");
+    expect(html).not.toContain("Not found in your notes or diagram.");
+    expect(html).not.toContain("Beyond the bar");
+  });
+
+  it("leaves the beyond-the-bar section out when it is empty", () => {
+    const html = renderToStaticMarkup(<EvaluationReport result={evaluationResult({ beyondTheBar: [] })} />);
+    expect(html).not.toContain("Beyond the bar");
+  });
+
   it("says when there is nothing to list", () => {
     const html = renderToStaticMarkup(
       <EvaluationReport result={evaluationResult({ strengths: [], gaps: [], validAlternatives: [] })} />,

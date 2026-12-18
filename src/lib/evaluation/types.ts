@@ -24,13 +24,26 @@ export type RubricScore = 1 | 2 | 3 | 4;
 export const FEEDBACK_LANGUAGES = ["en", "tr"] as const;
 export type FeedbackLanguage = (typeof FEEDBACK_LANGUAGES)[number];
 
+/**
+ * The candidate's own words (a short verbatim excerpt of their notes or diagram) that a judgement rests
+ * on; empty when the evaluator searched the notes and diagram and found nothing. Absent in evaluations
+ * saved before it was asked for.
+ */
+export type Evidence = string;
+
 export interface EvaluationResult {
   summary: string;
   verdict: Verdict;
   dimensions: { id: DimensionId; score: RubricScore; justification: string }[];
-  keyPoints: { id: string; status: KeyPointStatus; reason: string }[];
+  keyPoints: { id: string; status: KeyPointStatus; reason: string; evidence?: Evidence }[];
   strengths: string[];
-  gaps: { title: string; detail: string; severity: GapSeverity }[];
+  /** What this interview expects at the question's level that is missing or wrong. */
+  gaps: { title: string; detail: string; severity: GapSeverity; evidence?: Evidence }[];
+  /**
+   * Reference depth not expected in the interview's time at this level: for learning, never counted
+   * against the candidate. Absent in evaluations saved before it was asked for.
+   */
+  beyondTheBar?: { title: string; detail: string }[];
   validAlternatives: { title: string; detail: string }[];
   followUpQuestions: string[];
   /** 0–100, computed in code from the dimension scores and key-point coverage, not by the model. */

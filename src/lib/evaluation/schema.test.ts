@@ -16,12 +16,13 @@ const valid = () => ({
   verdict: "hire",
   dimensions: [...DIMENSIONS].reverse().map((d) => ({ id: d.id, score: 3, justification: "Because." })),
   keyPoints: [
-    { id: "b", status: "partial", reason: "Half." },
-    { id: "c", status: "missing", reason: "No." },
-    { id: "a", status: "covered", reason: "Yes." },
+    { id: "b", evidence: "GET /messages?after_seq=N", status: "partial", reason: "Half." },
+    { id: "c", evidence: "", status: "missing", reason: "No." },
+    { id: "a", evidence: "[Cache] Redis", status: "covered", reason: "Yes." },
   ],
   strengths: ["Clear."],
-  gaps: [],
+  gaps: [] as { title: string; evidence: string; detail: string; severity: string }[],
+  beyondTheBar: [] as { title: string; detail: string }[],
   validAlternatives: [],
   followUpQuestions: ["Q1?", "Q2?", "Q3?"],
 });
@@ -45,6 +46,26 @@ describe("evaluationJsonSchemaFor", () => {
   it("limits key point ids to the question's and requires one entry per key point", () => {
     expect(p.keyPoints.items.properties.id.enum).toEqual(IDS);
     expect([p.keyPoints.minItems, p.keyPoints.maxItems]).toEqual([3, 3]);
+  });
+
+  it("asks for the candidate's own words before a key point's status and before a gap's detail", () => {
+    // The model writes fields in schema order: the quote comes first, the judgement after it.
+    expect(p.keyPoints.items.required).toEqual(["id", "evidence", "status", "reason"]);
+    expect(p.gaps.items.required).toEqual(["title", "evidence", "detail", "severity"]);
+    // An empty quote is how the model says it searched and found nothing.
+    expect(p.keyPoints.items.properties.evidence).not.toHaveProperty("minLength");
+    expect(p.gaps.items.properties.evidence).not.toHaveProperty("minLength");
+  });
+
+  it("lists depth beyond the bar apart from the gaps", () => {
+    expect(p.beyondTheBar.items.required).toEqual(["title", "detail"]);
+    expect(p.beyondTheBar.description).toMatch(/never/i);
+  });
+
+  it("asks for the verdict and the summary last, after the evidence", () => {
+    const keys = Object.keys(p);
+    expect(keys.slice(-2)).toEqual(["verdict", "summary"]);
+    expect(keys.indexOf("keyPoints")).toBeLessThan(keys.indexOf("dimensions"));
   });
 });
 
@@ -75,13 +96,38 @@ describe("parseEvaluationOutput", () => {
   it("keeps the first of a repeated key point and warns about the one left unassessed", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const repeated = valid();
-    repeated.keyPoints[1] = { id: "b", status: "missing", reason: "Again." };
+    repeated.keyPoints[1] = { id: "b", evidence: "", status: "missing", reason: "Again." };
     const out = parseEvaluationOutput(repeated, IDS);
     expect(out.keyPoints).toEqual([
-      { id: "a", status: "covered", reason: "Yes." },
-      { id: "b", status: "partial", reason: "Half." },
+      { id: "a", evidence: "[Cache] Redis", status: "covered", reason: "Yes." },
+      { id: "b", evidence: "GET /messages?after_seq=N", status: "partial", reason: "Half." },
     ]);
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/did not assess key point\(s\) c/));
+  });
+
+  it("keeps the evidence, trimmed (empty when nothing was found), and the beyond-the-bar list", () => {
+    const out = parseEvaluationOutput(
+      {
+        ...valid(),
+        keyPoints: valid().keyPoints.map((k) => ({ ...k, evidence: ` ${k.evidence}\n` })),
+        gaps: [{ title: "No fencing", evidence: "single writer per conv", detail: "No fencing.", severity: "major" }],
+        beyondTheBar: [{ title: "joined_seq", detail: "Reference-only column." }],
+      },
+      IDS,
+    );
+    expect(out.keyPoints.map((k) => k.evidence)).toEqual(["[Cache] Redis", "GET /messages?after_seq=N", ""]);
+    expect(out.gaps[0].evidence).toBe("single writer per conv");
+    expect(out.beyondTheBar).toEqual([{ title: "joined_seq", detail: "Reference-only column." }]);
+  });
+
+  it("rejects output without the evidence or the beyond-the-bar list, as the JSON schema does", () => {
+    const noEvidence = valid();
+    delete (noEvidence.keyPoints[0] as { evidence?: string }).evidence;
+    expect(() => parseEvaluationOutput(noEvidence, IDS)).toThrow(/evidence/);
+
+    const noBeyond: Partial<ReturnType<typeof valid>> = valid();
+    delete noBeyond.beyondTheBar;
+    expect(() => parseEvaluationOutput(noBeyond, IDS)).toThrow(/beyondTheBar/);
   });
 
   it("rejects a repeated dimension, a score outside 1-4 and a missing field", () => {
@@ -105,6 +151,19 @@ describe("stored file schemas", () => {
     expect(storedEvaluationSchema.safeParse(saved).success).toBe(true);
     expect(storedEvaluationSchema.safeParse({ ...saved, score: "high" }).success).toBe(false);
     expect(storedEvaluationSchema.safeParse({ ...saved, sessionId: undefined }).success).toBe(false);
+
+    // Saved before evidence and the beyond-the-bar list existed: still a valid evaluation.
+    const older: Record<string, unknown> = {
+      ...saved,
+      keyPoints: saved.keyPoints.map(({ id, status, reason }) => ({ id, status, reason })),
+      gaps: [{ title: "Gap", detail: "Detail.", severity: "minor" }],
+    };
+    delete older.beyondTheBar;
+    const parsedOlder = storedEvaluationSchema.safeParse(older);
+    expect(parsedOlder.success).toBe(true);
+    expect(parsedOlder.data?.keyPoints[0]).not.toHaveProperty("evidence");
+    expect(parsedOlder.data?.gaps[0]).not.toHaveProperty("evidence");
+    expect(parsedOlder.data).not.toHaveProperty("beyondTheBar");
 
     const followUps = { sessionId: "s", followUps: [{ index: 0, question: "Q?" }] };
     expect(storedFollowUpsSchema.safeParse(followUps).success).toBe(true);
@@ -133,7 +192,8 @@ describe("double-escaped newlines in the model's text", () => {
         dimensions: valid().dimensions.map((d) => ({ ...d, justification: escaped })),
         keyPoints: valid().keyPoints.map((k) => ({ ...k, reason: escaped })),
         strengths: [escaped],
-        gaps: [{ title: escaped, detail: escaped, severity: "minor" }],
+        gaps: [{ title: escaped, evidence: "", detail: escaped, severity: "minor" }],
+        beyondTheBar: [{ title: escaped, detail: escaped }],
         validAlternatives: [{ title: escaped, detail: escaped }],
         followUpQuestions: [escaped, "Q2?", "Q3?"],
       },
@@ -149,6 +209,7 @@ describe("double-escaped newlines in the model's text", () => {
       fixed,
     ]);
     expect(out.followUpQuestions[0]).toBe(fixed);
+    expect(out.beyondTheBar?.[0]).toEqual({ title: fixed, detail: fixed });
   });
 
   it("become line breaks in a follow-up grade, also when read back from a saved file", () => {

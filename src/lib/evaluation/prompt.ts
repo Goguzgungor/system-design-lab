@@ -23,8 +23,10 @@ export function buildSystemPrompt(language: FeedbackLanguage): string {
     "How you grade:",
     '- Use the reference solution as the yardstick, not as the only acceptable answer. Accept the alternatives listed under "Trade-offs and Alternatives" in the reference, and any other approach that is technically sound for the stated requirements: grade it on its merits and record it as a valid alternative. Never mark a design down only because it differs from the reference.',
     "- Judge only what the candidate actually drew or wrote. Never invent components, connections, numbers or reasoning they did not give; if something is absent, call it missing.",
+    "- Check before you call anything missing, wrong or vague: search every notes section and the whole diagram (component labels, connection labels and free text) for it, and quote the candidate's own words as evidence. A claim that contradicts their text, such as calling something missing that they wrote or describing what they wrote as less than it says, is a factual error. If they wrote it but it falls short, say what is there and what is missing.",
     "- Be specific: name the components and connections from their diagram and refer to what their notes say.",
-    "- Calibrate to the question's difficulty and to the time an interview allows: reward depth where it matters most rather than demanding every detail of the reference.",
+    "- Grade against what a strong candidate at the level the question targets can cover in the interview's time. The key points set that bar. Specifics that appear only in the reference's prose (exact schemas and extra columns, partition bucket sizes, shard and cluster sizing, operational procedures such as deploy drains, particular products) are depth beyond the bar: list the ones worth learning apart from the gaps, and never let them lower a score, a key point's status or the verdict. Reward depth where it matters most.",
+    "- Time used is context, not evidence: finishing early or running over says nothing about the design. Never lower or raise a score or the verdict because of it, and never cite it as a reason; judge the content.",
     "- Be direct and concrete, like written feedback for a hiring committee. No filler and no praise without evidence.",
     "- Answer only through the provided JSON schema.",
     "",
@@ -99,23 +101,27 @@ export function buildEvaluationPrompt(input: EvaluationPromptInput): string {
   out.push(
     "## Interview",
     "",
-    `- Time used: ${formatDuration(elapsedSeconds)} of the ${q.timeLimitMinutes} min limit${over}.`,
+    `- Time used: ${formatDuration(elapsedSeconds)} of the ${q.timeLimitMinutes} min limit${over}. Context only, not evidence: it must not affect any score or the verdict.`,
     `- Clarifying questions the candidate asked: ${input.revealedClarifications} of ${q.clarifyingQuestions.length}.`,
     "",
   );
 
+  const interview = `a ${q.timeLimitMinutes}-minute interview`;
+  const evidence =
+    "a short verbatim quote (a phrase or a line) of the candidate's notes or diagram, or an empty string only after searching every notes section and the diagram and finding nothing";
   out.push(
     "# Instructions",
     "",
-    "Fill in the JSON schema:",
-    "- `dimensions`: exactly one entry per dimension below, each id once. Score 1 = missing, 2 = weak, 3 = solid, 4 = excellent. The justification is one paragraph citing the candidate's components, connections or notes.",
+    "Fill in the JSON schema, in this order:",
+    `- \`keyPoints\`: exactly one entry per key point of the reference, using these ids verbatim: ${q.keyPoints.map((k) => k.id).join(", ")}. Fill \`evidence\` first: ${evidence}. Then the status: \`covered\` = the substance of the key point is addressed (the reference's way or a valid alternative), even without reference-only specifics; \`partial\` = touched on, but its substance is incomplete or hand-waved; \`missing\` = nothing in the notes or diagram addresses it. The reason must agree with the evidence.`,
+    "- `dimensions`: exactly one entry per dimension below, each id once. Score 1 = missing, 2 = weak, 3 = solid, 4 = excellent, against what this interview expects at this level. The justification is one paragraph citing the candidate's components, connections or notes.",
     ...DIMENSIONS.map((d) => `  - \`${d.id}\`: ${d.label}`),
-    `- \`keyPoints\`: exactly one entry per key point of the reference, using these ids verbatim: ${q.keyPoints.map((k) => k.id).join(", ")}. \`covered\` = clearly addressed (the reference's way or a valid alternative), \`partial\` = touched on but incomplete or hand-waved, \`missing\` = absent.`,
     "- `strengths`: 1-5 specific strengths.",
-    "- `gaps`: what is missing or wrong, most important first. Severity `critical` = the design fails a core requirement, `major` = a significant weakness an interviewer would press on, `minor` = polish.",
+    `- \`gaps\`: what is expected at this level in ${interview} and is missing or wrong, most important first. Each gap's \`evidence\`: ${evidence}; its detail must agree with it. Severity \`critical\` = the design fails a core requirement, \`major\` = a significant weakness an interviewer would press on, \`minor\` = polish.`,
+    `- \`beyondTheBar\`: depth from the reference that a strong candidate would not be expected to give in ${interview} at this level, and that this candidate did not give. It is for learning: items here never lower a score, a key point's status or the verdict, and never appear in \`gaps\` too. Empty when there is none.`,
     "- `validAlternatives`: choices that differ from the reference but are sound; empty when there are none.",
     "- `followUpQuestions`: 3-5 questions you would ask next, probing the weakest or most interesting parts of this design.",
-    `- \`verdict\`: one of ${VERDICTS.join(", ")}, for a candidate at the level this ${q.difficulty} question targets.`,
+    `- \`verdict\`: one of ${VERDICTS.join(", ")}, for a candidate at the level this ${q.difficulty} question targets, judged against what ${interview} expects.`,
     "- `summary`: 2-4 sentences.",
   );
   return out.join("\n");

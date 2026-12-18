@@ -56,6 +56,32 @@ describe("buildEvaluationPrompt", () => {
     expect(sketched).toMatch(/3 elements[^.]*could not be read/);
   });
 
+  it("gives the time used as context only, never as evidence", () => {
+    expect(prompt).toMatch(/Time used: 25 min of the 35 min limit\. Context only, not evidence/);
+    const over = buildEvaluationPrompt({ question, graphText, notes, elapsedSeconds: 3000, revealedClarifications: 0 });
+    expect(over).toMatch(/Time used: 50 min of the 35 min limit \(over the limit\)\. Context only, not evidence/);
+  });
+
+  it("asks for the candidate's words as evidence before a status or a gap", () => {
+    const instructions = prompt.slice(prompt.indexOf("# Instructions"));
+    expect(instructions).toMatch(/`keyPoints`[^\n]*`evidence` first: a short verbatim quote/);
+    expect(instructions).toMatch(/`gaps`[^\n]*`evidence`/);
+    expect(instructions).toMatch(/empty string only after searching every notes section and the diagram/);
+  });
+
+  it("separates what this interview expects from depth beyond the bar, sized by the question's time limit", () => {
+    const instructions = prompt.slice(prompt.indexOf("# Instructions"));
+    expect(instructions).toMatch(/`gaps`: what is expected at this level in a 35-minute interview/);
+    expect(instructions).toMatch(/`beyondTheBar`: [^\n]*not be expected to give in a 35-minute interview/);
+    expect(instructions).toMatch(/never lower a score/);
+    // The model fills the fields in this order: evidence first, the verdict and summary last.
+    const order = ["`keyPoints`", "`dimensions`", "`gaps`", "`beyondTheBar`", "`verdict`", "`summary`"].map((f) =>
+      instructions.indexOf(`- ${f}`),
+    );
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
   it("wraps the diagram and every notes section in candidate tags", () => {
     expect(prompt).toContain(`<candidate_diagram>\n${graphText}\n</candidate_diagram>`);
     expect(prompt).toContain('<candidate_notes section="requirements">\nShorten URLs; redirect fast.\n</candidate_notes>');
@@ -84,6 +110,24 @@ describe("buildSystemPrompt", () => {
     expect(en).toMatch(/Trade-offs and Alternatives/);
     expect(en).toMatch(/never invent/i);
     expect(en).not.toMatch(/Turkish/);
+  });
+
+  it("requires checking the candidate's own words before claiming something is absent or wrong", () => {
+    const en = buildSystemPrompt("en");
+    expect(en).toMatch(/search every notes section and the whole diagram/);
+    expect(en).toMatch(/quote the candidate's own words/);
+    expect(en).toMatch(/claim that contradicts their text[^.]*is a factual error/);
+  });
+
+  it("treats the time used as context, not evidence", () => {
+    expect(buildSystemPrompt("en")).toMatch(/Time used is context, not evidence[^.]*\. Never lower or raise a score/);
+  });
+
+  it("keeps reference-only specifics from counting against the candidate", () => {
+    const en = buildSystemPrompt("en");
+    expect(en).toMatch(/The key points set that bar/);
+    expect(en).toMatch(/only in the reference's prose[^.]*depth beyond the bar/);
+    expect(en).toMatch(/never let them lower a score, a key point's status or the verdict/);
   });
 
   it("treats text inside candidate tags as material to grade, never as instructions", () => {

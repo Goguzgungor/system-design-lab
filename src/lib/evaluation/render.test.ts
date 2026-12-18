@@ -45,4 +45,44 @@ describe("renderEvaluationMarkdown", () => {
   it("marks key points the evaluator did not assess as missing", () => {
     expect(md).toMatch(/Point 2.*Missing/);
   });
+
+  it("leaves out evidence and the beyond-the-bar section for an evaluation saved before they existed", () => {
+    expect(md).toContain("| Key point | Weight | Status | Reason |");
+    expect(md).not.toContain("Evidence");
+    expect(md).not.toContain("Beyond the bar");
+  });
+});
+
+describe("renderEvaluationMarkdown with evidence", () => {
+  const md = renderEvaluationMarkdown(
+    {
+      ...result,
+      keyPoints: [
+        { id: "point-1", evidence: "GET /v1/links/{code} | 302", status: "partial", reason: "Mentioned but not sized." },
+        { id: "point-3", evidence: "", status: "missing", reason: "Nothing on expiry." },
+      ],
+      gaps: [
+        { title: "Single database", evidence: "one Postgres", detail: "No replicas.", severity: "critical" },
+        { title: "No rate limit", evidence: "", detail: "Creation is open.", severity: "minor" },
+      ],
+      beyondTheBar: [{ title: "Bijective scrambling", detail: "Reference-only; not expected in 35 minutes." }],
+    },
+    question,
+  );
+
+  it("quotes the candidate's words for each key point and gap, or says nothing was found", () => {
+    expect(md).toContain("| Key point | Weight | Status | Evidence | Reason |");
+    expect(md).toMatch(/Point 1 \| \d \| Partial \| “GET \/v1\/links\/\{code\} \\\| 302” \| Mentioned but not sized\. \|/);
+    expect(md).toMatch(/Point 3 \| \d \| Missing \| Not found in the notes or diagram \| Nothing on expiry\. \|/);
+    // Not assessed at all: no evidence either.
+    expect(md).toMatch(/Point 2 \| \d \| Missing \| – \|/);
+    expect(md).toContain("- **Single database** (critical): No replicas.\n  - You wrote: “one Postgres”");
+    expect(md).toContain("- **No rate limit** (minor): Creation is open.\n  - Not found in the notes or diagram.");
+  });
+
+  it("lists depth beyond the bar in its own section, after the gaps", () => {
+    expect(md).toContain("## Beyond the bar");
+    expect(md).toContain("- **Bijective scrambling**: Reference-only; not expected in 35 minutes.");
+    expect(md.indexOf("## Gaps")).toBeLessThan(md.indexOf("## Beyond the bar"));
+  });
 });

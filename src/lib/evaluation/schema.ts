@@ -16,17 +16,35 @@ function object<P extends Record<string, object>>(properties: P) {
   return { type: "object", additionalProperties: false, required: Object.keys(properties), properties } as const;
 }
 
+/** Written before the judgement it supports; empty is how the model says it found nothing. */
+const evidence = (about: string) =>
+  ({
+    type: "string",
+    description:
+      `The candidate's own words or diagram element ${about}, quoted verbatim and short (a phrase or a line). ` +
+      "An empty string only after searching every notes section and the whole diagram and finding nothing.",
+  }) as const;
+
 /**
  * JSON Schema passed to `claude --json-schema` for an evaluation of one question (fields computed in
  * code are left out). Key point ids are limited to the question's, one entry per key point.
+ *
+ * The model fills the fields in this order: evidence before each judgement, the verdict and the summary
+ * last, so they rest on what was found rather than the other way round.
  */
 export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
   return object({
-    summary: text("2-4 sentences: the overall assessment, as you would tell the hiring committee."),
-    verdict: {
-      type: "string",
-      enum: VERDICTS,
-      description: "Hiring signal for a candidate at the level this question's difficulty targets.",
+    keyPoints: {
+      type: "array",
+      minItems: keyPointIds.length,
+      maxItems: keyPointIds.length,
+      description: "Exactly one entry per key point of the reference, each id once.",
+      items: object({
+        id: { type: "string", enum: keyPointIds, description: "A key point id from the reference solution." },
+        evidence: evidence("that bear on this key point"),
+        status: { type: "string", enum: KEY_POINT_STATUSES },
+        reason: text("Why this status, consistent with the evidence: what the candidate gave and what is missing."),
+      }),
     },
     dimensions: {
       type: "array",
@@ -39,17 +57,6 @@ export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
         justification: text("One paragraph citing the candidate's specific components, connections or notes."),
       }),
     },
-    keyPoints: {
-      type: "array",
-      minItems: keyPointIds.length,
-      maxItems: keyPointIds.length,
-      description: "Exactly one entry per key point of the reference, each id once.",
-      items: object({
-        id: { type: "string", enum: keyPointIds, description: "A key point id from the reference solution." },
-        status: { type: "string", enum: KEY_POINT_STATUSES },
-        reason: text("The evidence in the candidate's design or notes, or what is missing."),
-      }),
-    },
     strengths: {
       type: "array",
       minItems: 1,
@@ -58,11 +65,22 @@ export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
     },
     gaps: {
       type: "array",
-      description: "Ordered by importance, most important first.",
+      description:
+        "What this interview expects at this level that is missing or wrong, most important first. Not reference-only depth: that goes in beyondTheBar.",
       items: object({
         title: text("Short name of the gap."),
-        detail: text("What is missing or wrong and why it matters at scale."),
+        evidence: evidence("that this gap is about"),
+        detail: text("What is missing or wrong and why it matters at scale, consistent with the evidence."),
         severity: { type: "string", enum: GAP_SEVERITIES },
+      }),
+    },
+    beyondTheBar: {
+      type: "array",
+      description:
+        "Depth from the reference that a strong candidate would not be expected to give in this interview's time at this level, and that this candidate did not give. Worth learning; it never lowers a score or the verdict. Empty when there is none.",
+      items: object({
+        title: text("The reference detail."),
+        detail: text("What it adds, and why it is beyond what this interview expects."),
       }),
     },
     validAlternatives: {
@@ -79,6 +97,13 @@ export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
       maxItems: 5,
       items: text("A follow-up question you would ask next, probing the weakest or most interesting part of this design."),
     },
+    verdict: {
+      type: "string",
+      enum: VERDICTS,
+      description:
+        "Hiring signal for a candidate at the level this question's difficulty targets, judged against what this interview expects.",
+    },
+    summary: text("2-4 sentences: the overall assessment, as you would tell the hiring committee."),
   });
 }
 
@@ -117,25 +142,40 @@ export function unescapeNewlines(text: string): string {
 
 /** A free-text field written by the model (also when read back from a saved file). */
 const modelText = nonEmpty.transform(unescapeNewlines);
+/** A quote of the candidate's words: kept as quoted, without surrounding space; may be empty. */
+const evidenceText = z.string().transform((s) => s.trim());
+const titledText = z.object({ title: modelText, detail: modelText });
+
+/**
+ * The fields added after evaluations were first saved: required of the model (as in the JSON schema),
+ * optional when reading a saved file, so older evaluations stay readable.
+ */
+const LATER_FIELDS = {
+  model: { evidence: evidenceText, beyondTheBar: z.array(titledText) },
+  stored: { evidence: evidenceText.optional(), beyondTheBar: z.array(titledText).optional() },
+} as const;
+type LaterFields = (typeof LATER_FIELDS)[keyof typeof LATER_FIELDS];
 
 /** The model's fields. Unknown keys (e.g. a `score` the model made up) are stripped by zod. */
-function outputShape(keyPoints: z.ZodType<EvaluationOutput["keyPoints"]>) {
+function outputShape(keyPointId: z.ZodType<string>, later: LaterFields) {
   return {
     summary: modelText,
     verdict: z.enum(VERDICTS),
     dimensions: z
       .array(z.object({ id: z.enum(DIMENSION_IDS), score: scoreSchema, justification: modelText }))
       .length(7),
-    keyPoints,
+    keyPoints: z.array(
+      z.object({ id: keyPointId, evidence: later.evidence, status: z.enum(KEY_POINT_STATUSES), reason: modelText }),
+    ),
     strengths: z.array(modelText).min(1).max(5),
-    gaps: z.array(z.object({ title: modelText, detail: modelText, severity: z.enum(GAP_SEVERITIES) })),
-    validAlternatives: z.array(z.object({ title: modelText, detail: modelText })),
+    gaps: z.array(
+      z.object({ title: modelText, evidence: later.evidence, detail: modelText, severity: z.enum(GAP_SEVERITIES) }),
+    ),
+    beyondTheBar: later.beyondTheBar,
+    validAlternatives: z.array(titledText),
     followUpQuestions: z.array(modelText).min(3).max(5),
   };
 }
-
-const keyPointEntry = (id: z.ZodType<string>) =>
-  z.object({ id, status: z.enum(KEY_POINT_STATUSES), reason: modelText });
 
 function everyDimensionOnce(out: { dimensions: { id: string }[] }, ctx: z.RefinementCtx): void {
   const seen = new Set(out.dimensions.map((d) => d.id));
@@ -147,8 +187,8 @@ function everyDimensionOnce(out: { dimensions: { id: string }[] }, ctx: z.Refine
 
 /** Zod mirror of `evaluationJsonSchemaFor`, used to validate `structured_output`. */
 export function evaluationOutputSchemaFor(keyPointIds: readonly string[]) {
-  const keyPoints = z.array(keyPointEntry(z.enum(keyPointIds as [string, ...string[]]))).length(keyPointIds.length);
-  return z.object(outputShape(keyPoints)).superRefine(everyDimensionOnce);
+  const shape = outputShape(z.enum(keyPointIds as [string, ...string[]]), LATER_FIELDS.model);
+  return z.object({ ...shape, keyPoints: shape.keyPoints.length(keyPointIds.length) }).superRefine(everyDimensionOnce);
 }
 
 export const followUpGradeSchema = z.object({ score: scoreSchema, feedback: modelText, idealAnswer: modelText });
@@ -156,7 +196,7 @@ export const followUpGradeSchema = z.object({ score: scoreSchema, feedback: mode
 /** Shape of a saved `evaluation.json`, checked on read so a hand-edited file never reaches the UI. */
 export const storedEvaluationSchema = z
   .object({
-    ...outputShape(z.array(keyPointEntry(z.string()))),
+    ...outputShape(z.string(), LATER_FIELDS.stored),
     score: z.number().min(0).max(100),
     model: nonEmpty,
     sessionId: nonEmpty,

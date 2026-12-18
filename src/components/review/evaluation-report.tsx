@@ -10,6 +10,7 @@ import { formatDateTime } from "@/lib/format";
 import { gapSeverityLabel, rubricScoreLabel } from "@/lib/labels";
 import { componentHref, componentsMentioned } from "@/lib/review/component-links";
 import { cn } from "@/lib/utils";
+import { EvidenceQuote } from "./evidence-quote";
 import { ModelText } from "./model-text";
 
 const RING_TONE: Record<Verdict, string> = {
@@ -87,7 +88,10 @@ function ComponentLinks({ text }: { text: string }) {
   );
 }
 
-/** One evaluation result: score, verdict and summary, the rubric dimensions, strengths, gaps, alternatives. */
+/**
+ * One evaluation result: score, verdict and summary, the rubric dimensions, strengths, gaps (with the
+ * candidate's words they rest on), depth beyond the bar and alternatives.
+ */
 export function EvaluationReport({ result }: { result: EvaluationResult }) {
   const gaps = sortGapsBySeverity(result.gaps);
   return (
@@ -174,6 +178,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                       </span>
                     </div>
                     <p className="mt-0.5 text-muted-foreground">{g.detail}</p>
+                    <EvidenceQuote evidence={g.evidence} className="mt-1.5" />
                     <ComponentLinks text={`${g.title} ${g.detail}`} />
                   </li>
                 ))}
@@ -182,6 +187,27 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
               <p className="text-[13px] text-muted-foreground">None noted.</p>
             )}
           </div>
+
+          {/* Evaluations saved before this list existed have none; an empty list needs no heading. */}
+          {result.beyondTheBar?.length ? (
+            <div className="flex flex-col gap-2.5">
+              <div>
+                <ReportHeading>Beyond the bar</ReportHeading>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Depth from the reference that this interview doesn&rsquo;t expect at this level. Worth learning;
+                  not counted against your score.
+                </p>
+              </div>
+              <ul className="flex flex-col gap-3">
+                {result.beyondTheBar.map((b, i) => (
+                  <li key={i} className="text-[13px] leading-5">
+                    <span className="font-medium">{b.title}</span>
+                    <p className="mt-0.5 text-muted-foreground">{b.detail}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           <div className="flex flex-col gap-2.5">
             <ReportHeading>Valid alternatives</ReportHeading>

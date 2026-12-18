@@ -47,9 +47,22 @@ function evaluation() {
       score: (i % 4) + 1,
       justification: `Justification for ${id}.`,
     })),
-    keyPoints: keyPointIds.map((id, i) => ({ id, status: statuses[i % 3], reason: `Reason for ${id}.` })),
+    keyPoints: keyPointIds.map((id, i) => ({
+      id,
+      evidence: statuses[i % 3] === "missing" ? "" : `Notes on ${id}`,
+      status: statuses[i % 3],
+      reason: `Reason for ${id}.`,
+    })),
     strengths: ["Clear separation of the read and write paths."],
-    gaps: [{ title: "No replication", detail: "The database is a single point of failure.", severity: "major" }],
+    gaps: [
+      {
+        title: "No replication",
+        evidence: "one Postgres",
+        detail: "The database is a single point of failure.",
+        severity: "major",
+      },
+    ],
+    beyondTheBar: [{ title: "Shard sizing", detail: "Reference-only arithmetic." }],
     validAlternatives: [{ title: "Hash-based codes", detail: "Valid instead of a counter." }],
     followUpQuestions: [
       "How would you handle a hot key?",
