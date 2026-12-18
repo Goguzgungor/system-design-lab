@@ -1,6 +1,6 @@
 "use client";
 
-import { PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
+import { LoaderCircleIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,17 +12,20 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { finishAttemptRequest } from "@/lib/api/attempts-client";
-import type { NoteSection, StoredScene } from "@/lib/attempts/types";
+import { MAX_ELAPSED_SECONDS, type NoteSection, type StoredScene } from "@/lib/attempts/types";
 import type { Difficulty } from "@/lib/content/constants";
 import type { QA } from "@/lib/content/parse";
 import { questionHref, reviewHref } from "@/lib/routes";
+import type { AttemptFields } from "@/lib/workspace/attempt-patch";
+import type { UnsavedDraft } from "@/lib/workspace/unsaved-draft";
 import { Canvas, type CanvasHandle } from "./canvas";
 import { FinishDialog, SaveStatus } from "./header-controls";
 import { NotesPanel } from "./notes-panel";
 import { Palette, type PaletteComponent } from "./palette";
 import { ProblemPanel } from "./problem-panel";
-import { type AttemptState, attemptJson, createSaveQueues, useSaveState } from "./save-queues";
+import { attemptJson, createSaveQueues, useSaveState } from "./save-queues";
 import { Timer, useStopwatch } from "./timer";
+import { useUnsavedDraft } from "./use-unsaved-draft";
 
 export interface WorkspaceQuestion {
   slug: string;
@@ -43,11 +46,19 @@ export interface WorkspaceAttempt {
 /** The timer's progress is saved at least this often while it runs. */
 const ELAPSED_SAVE_INTERVAL_MS = 15_000;
 
+/** The API stores at most a day; the timer itself may run on past that. */
+const storableSeconds = (seconds: number) => Math.min(seconds, MAX_ELAPSED_SECONDS);
+
 /**
  * The practice workspace: problem and clarifying questions, notes, the Excalidraw canvas with the
  * component palette, a timer, and autosave. Nothing typed or drawn is lost on refresh or close: changes
- * save about a second after they happen, and whatever is unsaved when the tab is hidden or closed is
- * sent with `navigator.sendBeacon` / a keepalive request.
+ * save about a second after they happen, and whatever is unsaved when the page is unloaded or the tab is
+ * hidden is also sent with `navigator.sendBeacon` / a keepalive request, and kept as a draft in the tab
+ * (a reload can render before that request lands; the reloaded page applies the draft).
+ *
+ * With Cache Components, Next keeps a page you navigate away from mounted but hidden (React Activity):
+ * effects clean up on hide and run again when you come back, so everything below is written to survive
+ * hide/show cycles (see also `Canvas`).
  */
 export function Workspace({
   question,
@@ -69,12 +80,31 @@ export function Workspace({
   const [revealed, setRevealed] = useState(attempt.revealedClarifications);
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  // Finished here or in another tab: nothing more is saved, and the page only leads to the review.
+  const [finished, setFinished] = useState(false);
   const sidePanelRef = usePanelRef();
 
-  const [queues] = useState(() => createSaveQueues(slug, attemptId));
-  const saveState = useSaveState(queues);
-  // Once finished (here or in another tab) nothing more is saved.
+  const [queues] = useState(() =>
+    createSaveQueues(slug, attemptId, {
+      notes: attempt.notes,
+      revealedClarifications: attempt.revealedClarifications,
+      elapsedSeconds: attempt.elapsedSeconds,
+    }),
+  );
+  const save = useSaveState(queues);
+  // Mirrors `finished` for handlers and cleanups, which must stop saving at once.
   const closedRef = useRef(false);
+
+  // What this tab hadn't saved when the page last went away: shown at once (adjusting state while
+  // rendering), saved again by the effect further down.
+  const [draft, draftStore] = useUnsavedDraft(slug, attemptId);
+  const [shownDraft, setShownDraft] = useState<UnsavedDraft | null>(null);
+  if (draft && draft !== shownDraft) {
+    setShownDraft(draft);
+    const patch = draft.attempt;
+    if (patch?.notes) setNotes((current) => ({ ...current, ...patch.notes }));
+    if (patch?.revealedClarifications) setRevealed(patch.revealedClarifications);
+  }
 
   // The latest notes and clarifications, for saves that happen outside rendering.
   const fieldsRef = useRef({ notes: attempt.notes, revealedClarifications: attempt.revealedClarifications });
@@ -83,7 +113,10 @@ export function Workspace({
 
   const pushAttempt = useCallback(() => {
     if (closedRef.current) return;
-    const state: AttemptState = { ...fieldsRef.current, elapsedSeconds: stopwatch.elapsedSeconds() };
+    const state: AttemptFields = {
+      ...fieldsRef.current,
+      elapsedSeconds: storableSeconds(stopwatch.elapsedSeconds()),
+    };
     const json = attemptJson(state);
     if (json === (lastPushedRef.current ?? initialJson)) return;
     lastPushedRef.current = json;
@@ -131,36 +164,88 @@ export function Workspace({
     };
   }, [stopwatch, pushAttempt, queues]);
 
+  // Saves what the draft restored, once (effects also run again each time the page is shown).
+  const savedDraftRef = useRef<UnsavedDraft | null>(null);
+  useEffect(() => {
+    if (!draft || savedDraftRef.current === draft || closedRef.current) return;
+    savedDraftRef.current = draft;
+    const patch = draft.attempt;
+    if (patch) {
+      if (patch.elapsedSeconds !== undefined) stopwatch.raiseTo(patch.elapsedSeconds);
+      fieldsRef.current = {
+        notes: { ...fieldsRef.current.notes, ...patch.notes },
+        revealedClarifications: patch.revealedClarifications ?? fieldsRef.current.revealedClarifications,
+      };
+      pushAttempt();
+    }
+    if (draft.scene) queues.scene.push(draft.scene);
+    // The queues hold it now; if the page goes away before it is saved, a new draft is written.
+    draftStore.clear();
+  }, [draft, draftStore, stopwatch, pushAttempt, queues]);
+
+  const close = useCallback(() => {
+    closedRef.current = true;
+    stopwatch.pause("user");
+    draftStore.clear();
+    setFinished(true);
+  }, [stopwatch, draftStore]);
+
   useEffect(
     () =>
       queues.onFinishedElsewhere(() => {
         if (closedRef.current) return;
-        closedRef.current = true;
+        close();
         toast.info("This attempt was finished in another tab", { description: "Opening its review." });
-        router.replace(reviewHref(slug, attemptId));
       }),
-    [queues, router, slug, attemptId],
+    [queues, close],
   );
 
-  // Hiding or closing the tab hands unsaved changes to the browser; leaving the workspace inside the
-  // app saves them normally (the page lives on).
+  // A finished attempt only leads to its review. This also runs when Back (or a link) brings this page
+  // back from Activity without asking the server, which would otherwise have redirected.
+  useEffect(() => {
+    if (finished) router.replace(reviewHref(slug, attemptId));
+  }, [finished, router, slug, attemptId]);
+
+  // A save the server rejected won't be retried: say why, once per new reason.
+  const rejection = save.error && !save.error.retrying ? save.error.message : null;
+  useEffect(() => {
+    if (rejection) toast.error("Couldn't save your last change", { description: rejection });
+  }, [rejection]);
+
+  // Unloading the page or hiding the tab hands unsaved changes to the browser as well (the normal save
+  // still confirms them if the page lives on), and keeps them as this tab's draft. beforeunload comes
+  // first on a reload, before the browser asks the server for the new page; pagehide only fires once
+  // that page arrives. Leaving the workspace inside the app saves normally (the page is kept, hidden).
   useEffect(() => {
     const flushOnHide = () => {
       if (closedRef.current) return;
       pushAttempt();
-      queues.scene.flushWithBeacon();
+      // The small notes patch first: both kinds of request share the browser's 64 KiB allowance.
       queues.attempt.flushWithBeacon();
+      queues.scene.flushWithBeacon();
+      draftStore.save(queues.unsaved());
     };
+    // Once everything is confirmed, a draft written when the tab was hidden is out of date.
+    const forgetDraftWhenSaved = () => {
+      if (queues.scene.state === "idle" && queues.attempt.state === "idle" && !queues.unsaved()) {
+        draftStore.clear();
+      }
+    };
+    const offScene = queues.scene.subscribe(forgetDraftWhenSaved);
+    const offAttempt = queues.attempt.subscribe(forgetDraftWhenSaved);
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") flushOnHide();
     };
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      flushOnHide();
       if (queues.scene.state === "error" || queues.attempt.state === "error") event.preventDefault();
     };
     window.addEventListener("pagehide", flushOnHide);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
+      offScene();
+      offAttempt();
       window.removeEventListener("pagehide", flushOnHide);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("beforeunload", onBeforeUnload);
@@ -169,7 +254,7 @@ export function Workspace({
         Promise.all([queues.scene.flush(), queues.attempt.flush()]).catch(() => {});
       }
     };
-  }, [pushAttempt, queues]);
+  }, [pushAttempt, queues, draftStore]);
 
   // Ctrl/Cmd+S saves now, wherever the focus is (also inside Excalidraw, which would save a file).
   useEffect(() => {
@@ -199,9 +284,10 @@ export function Workspace({
     stopwatch.pause("user");
     try {
       await saveNow();
-      await finishAttemptRequest(slug, attemptId, stopwatch.elapsedSeconds());
-      closedRef.current = true;
-      router.push(reviewHref(slug, attemptId));
+      await finishAttemptRequest(slug, attemptId, storableSeconds(stopwatch.elapsedSeconds()));
+      // Replaces this history entry with the review (see the effect above), so Back skips the
+      // finished workspace.
+      close();
       return true;
     } catch (err) {
       if (!wasPaused) stopwatch.resume("user");
@@ -220,8 +306,19 @@ export function Workspace({
   const sideToggleLabel = sideCollapsed ? "Show problem and notes" : "Hide problem and notes";
 
   return (
-    <div data-app-sidebar="rail" className="flex h-svh min-w-0 flex-col overflow-hidden">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
+    <div className="relative flex h-svh min-w-0 flex-col overflow-hidden">
+      {finished && (
+        <div
+          role="status"
+          className="absolute inset-0 z-50 grid place-items-center bg-background/80 text-sm text-muted-foreground backdrop-blur-[2px]"
+        >
+          <p className="flex items-center gap-2">
+            <LoaderCircleIcon aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />
+            This attempt is finished. Opening the review…
+          </p>
+        </div>
+      )}
+      <header inert={finished} className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
         <Tooltip>
           <TooltipTrigger
             render={
@@ -247,14 +344,14 @@ export function Workspace({
           <DifficultyBadge difficulty={question.difficulty} className="shrink-0" />
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <SaveStatus state={saveState} confirmed={confirmed} />
+          <SaveStatus state={save.state} error={save.error} confirmed={confirmed} />
           <div aria-hidden className="h-4 w-px bg-border" />
           <Timer stopwatch={stopwatch} timeLimitMinutes={question.timeLimitMinutes} />
           <FinishDialog onFinish={finish} />
         </div>
       </header>
 
-      <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
+      <ResizablePanelGroup inert={finished} orientation="horizontal" className="min-h-0 flex-1">
         <ResizablePanel
           id="side"
           panelRef={sidePanelRef}
@@ -284,7 +381,7 @@ export function Workspace({
         <ResizablePanel id="canvas" minSize="40%">
           <div className="flex h-full">
             <div className="relative min-w-0 flex-1">
-              <Canvas scene={scene} onSceneChange={onSceneChange} onReady={setCanvas} />
+              <Canvas scene={shownDraft?.scene ?? scene} onSceneChange={onSceneChange} onReady={setCanvas} />
             </div>
             <Palette components={components} canvas={canvas} />
           </div>
@@ -297,7 +394,7 @@ export function Workspace({
 /** Same frame as the workspace while it loads, so nothing jumps. */
 export function WorkspaceSkeleton() {
   return (
-    <div data-app-sidebar="rail" aria-busy aria-label="Loading workspace" className="flex h-svh flex-col">
+    <div aria-busy aria-label="Loading workspace" className="flex h-svh flex-col">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b px-3">
         <Skeleton className="h-4 w-56" />
         <Skeleton className="ml-auto h-6 w-64" />

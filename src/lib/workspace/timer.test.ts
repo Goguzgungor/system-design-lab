@@ -75,6 +75,18 @@ describe("createStopwatch", () => {
     watch.pause("user");
     expect(listener).toHaveBeenCalledTimes(2);
   });
+
+  it("raiseTo moves the count forward to a later value, never back", () => {
+    let t = 0;
+    const watch = createStopwatch(100, () => t);
+    t = 5000;
+    watch.raiseTo(150);
+    expect(watch.elapsedSeconds()).toBe(150);
+    watch.raiseTo(120);
+    expect(watch.elapsedSeconds()).toBe(150);
+    t = 7000;
+    expect(watch.elapsedSeconds()).toBe(152);
+  });
 });
 
 describe("formatClock", () => {

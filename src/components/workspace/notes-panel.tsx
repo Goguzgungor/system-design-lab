@@ -2,7 +2,7 @@
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { NOTE_LABELS, NOTE_SECTIONS, type NoteSection } from "@/lib/attempts/types";
+import { NOTE_LABELS, NOTE_MAX_LENGTH, NOTE_SECTIONS, type NoteSection } from "@/lib/attempts/types";
 import { cn } from "@/lib/utils";
 
 /** Tab names short enough for five tabs in a narrow panel; the full label names the text area. */
@@ -48,6 +48,9 @@ const PLACEHOLDERS: Record<NoteSection, string> = {
   ].join("\n"),
 };
 
+/** The character count shows from this share of the limit on. */
+const LENGTH_WARNING_AT = 0.9;
+
 /** Notes for the interview phases, one tab each. Plain Markdown text. */
 export function NotesPanel({
   notes,
@@ -86,14 +89,28 @@ export function NotesPanel({
           ))}
         </TabsList>
         {NOTE_SECTIONS.map((section) => (
-          <TabsContent key={section} value={section} className="min-h-0 px-3 pt-2 pb-3">
+          <TabsContent key={section} value={section} className="flex min-h-0 flex-col gap-1 px-3 pt-2 pb-3">
             <Textarea
               aria-label={NOTE_LABELS[section]}
               value={notes[section]}
               onChange={(e) => onChange(section, e.target.value)}
               placeholder={PLACEHOLDERS[section]}
-              className="field-sizing-fixed size-full min-h-0 resize-none text-[13px] leading-5 placeholder:text-muted-foreground/70 md:text-[13px]"
+              // The API stores up to this much per section; longer text could never be saved.
+              maxLength={NOTE_MAX_LENGTH}
+              className="field-sizing-fixed min-h-0 w-full flex-1 resize-none text-[13px] leading-5 placeholder:text-muted-foreground/70 md:text-[13px]"
             />
+            {notes[section].length >= NOTE_MAX_LENGTH * LENGTH_WARNING_AT && (
+              <p
+                aria-live="polite"
+                className={cn(
+                  "text-right text-[11px] text-muted-foreground tabular-nums",
+                  notes[section].length >= NOTE_MAX_LENGTH && "text-amber-700 dark:text-amber-400",
+                )}
+              >
+                {notes[section].length.toLocaleString("en-US")} / {NOTE_MAX_LENGTH.toLocaleString("en-US")}{" "}
+                characters
+              </p>
+            )}
           </TabsContent>
         ))}
       </Tabs>

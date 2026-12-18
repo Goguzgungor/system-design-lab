@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { AppSidebar } from "@/components/shell/app-sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { SIDEBAR_RAIL_SCRIPT } from "@/lib/sidebar-rail";
 import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
@@ -23,7 +24,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    // The theme script sets the `dark` class and color-scheme before React hydrates.
+    // The head scripts set the `dark` class, color-scheme and the sidebar rail before React hydrates.
     <html
       lang="en"
       suppressHydrationWarning
@@ -31,6 +32,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: SIDEBAR_RAIL_SCRIPT }} />
       </head>
       <body className="min-h-full">
         <TooltipProvider>

@@ -1,6 +1,11 @@
 export const NOTE_SECTIONS = ["requirements", "estimation", "api", "dataModel", "deepDives"] as const;
 export type NoteSection = (typeof NOTE_SECTIONS)[number];
 
+/** Longest note section the API accepts. */
+export const NOTE_MAX_LENGTH = 20_000;
+/** Most elapsed time the API stores for an attempt (24 h). */
+export const MAX_ELAPSED_SECONDS = 86_400;
+
 export const NOTE_LABELS: Record<NoteSection, string> = {
   requirements: "Requirements",
   estimation: "Capacity Estimation",

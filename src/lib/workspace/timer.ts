@@ -9,6 +9,8 @@ export interface Stopwatch {
   pause(reason: PauseReason): void;
   resume(reason: PauseReason): void;
   isPausedBy(reason: PauseReason): boolean;
+  /** Moves the count forward to `seconds` if it is behind (e.g. time restored from an unsaved draft). */
+  raiseTo(seconds: number): void;
   /** Called when the stopwatch starts or stops. */
   subscribe(listener: () => void): () => void;
 }
@@ -46,6 +48,10 @@ export function createStopwatch(
       notify();
     },
     isPausedBy: (reason) => pauses.has(reason),
+    raiseTo(seconds) {
+      const behindMs = seconds * 1000 - elapsedMs();
+      if (behindMs > 0) baseMs += behindMs;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {

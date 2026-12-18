@@ -22,7 +22,11 @@ export interface SceneElementLike {
   readonly isDeleted: boolean;
   readonly x: number;
   readonly y: number;
+  readonly width?: number;
+  readonly height?: number;
   readonly fileId?: string | null;
+  /** Set on a label bound inside a shape. */
+  readonly containerId?: string | null;
 }
 
 export interface Point {
@@ -113,21 +117,58 @@ export function viewportCenter(view: {
   };
 }
 
-const CASCADE_STEP = 24;
+/** Space kept between a new shape and the ones already there. */
+const PLACEMENT_GAP = 20;
+/** Candidate spots are tried on this grid (the canvas grid size), nearest to the middle first. */
+const PLACEMENT_STEP = 20;
+/** How far out (in steps, each way) a free spot is looked for before giving up. */
+const PLACEMENT_RADIUS = 40;
+/** Connectors run between shapes; a new shape may sit across one. */
+const PASS_THROUGH_TYPES = new Set(["arrow", "line"]);
 
-/** Top-left corner for a shape centred on `center`, stepped down-right past shapes added there before. */
+let placementOffsets: Point[] | null = null;
+
+/** Grid offsets ordered by distance; on ties right before down before up before left. */
+function offsetsByDistance(): Point[] {
+  if (!placementOffsets) {
+    const offsets: Point[] = [];
+    for (let i = -PLACEMENT_RADIUS; i <= PLACEMENT_RADIUS; i++) {
+      for (let j = -PLACEMENT_RADIUS; j <= PLACEMENT_RADIUS; j++) {
+        offsets.push({ x: i * PLACEMENT_STEP, y: j * PLACEMENT_STEP });
+      }
+    }
+    offsets.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || b.x - a.x || b.y - a.y);
+    placementOffsets = offsets;
+  }
+  return placementOffsets;
+}
+
+/**
+ * Top-left corner for a new shape: centred on `center` if that spot is free, otherwise the nearest
+ * spot (on the grid) that keeps a small gap to every shape already on the canvas. Falls back to the
+ * centre when the whole neighbourhood is full.
+ */
 export function insertionPoint(
   center: Point,
   size: { width: number; height: number },
   elements: readonly SceneElementLike[],
 ): Point {
-  let x = center.x - size.width / 2;
-  let y = center.y - size.height / 2;
-  const taken = (px: number, py: number) =>
-    elements.some((e) => !e.isDeleted && Math.abs(e.x - px) < 1 && Math.abs(e.y - py) < 1);
-  for (let i = 0; i < 50 && taken(x, y); i++) {
-    x += CASCADE_STEP;
-    y += CASCADE_STEP;
+  const start = { x: center.x - size.width / 2, y: center.y - size.height / 2 };
+  const obstacles = elements
+    .filter((e) => !e.isDeleted && !PASS_THROUGH_TYPES.has(e.type) && !e.containerId)
+    .map((e) => ({
+      left: e.x - PLACEMENT_GAP,
+      top: e.y - PLACEMENT_GAP,
+      right: e.x + (e.width ?? 0) + PLACEMENT_GAP,
+      bottom: e.y + (e.height ?? 0) + PLACEMENT_GAP,
+    }));
+  const isFree = (x: number, y: number) =>
+    obstacles.every((o) => x >= o.right || x + size.width <= o.left || y >= o.bottom || y + size.height <= o.top);
+
+  for (const offset of offsetsByDistance()) {
+    const x = start.x + offset.x;
+    const y = start.y + offset.y;
+    if (isFree(x, y)) return { x, y };
   }
-  return { x, y };
+  return start;
 }

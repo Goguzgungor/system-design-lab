@@ -119,13 +119,46 @@ describe("viewportCenter", () => {
 
 describe("insertionPoint", () => {
   const size = { width: 180, height: 72 };
+  const box = (id: string, x: number, y: number, extra: Record<string, unknown> = {}) =>
+    el(id, { x, y, width: 180, height: 72, ...extra });
+  const overlaps = (a: { x: number; y: number }, b: { x: number; y: number; width: number; height: number }) =>
+    a.x < b.x + b.width && a.x + size.width > b.x && a.y < b.y + b.height && a.y + size.height > b.y;
 
-  it("centres the shape on the point", () => {
+  it("centres the shape on the point when that spot is free", () => {
     expect(insertionPoint({ x: 400, y: 300 }, size, [])).toEqual({ x: 310, y: 264 });
+    // A shape nearby but clear of the spot doesn't move it.
+    expect(insertionPoint({ x: 400, y: 300 }, size, [box("a", 600, 264)])).toEqual({ x: 310, y: 264 });
   });
 
-  it("steps down and right past shapes already placed there by earlier clicks", () => {
-    const placed = [el("a", { x: 310, y: 264 }), el("b", { x: 334, y: 288 }), el("c", { x: 358, y: 312, isDeleted: true })];
-    expect(insertionPoint({ x: 400, y: 300 }, size, placed)).toEqual({ x: 358, y: 312 });
+  it("moves to the nearest free spot when the middle is taken, without overlapping anything", () => {
+    const taken = [box("a", 300, 250)];
+    const at = insertionPoint({ x: 400, y: 300 }, size, taken);
+    expect(overlaps(at, taken[0] as never)).toBe(false);
+    // Near the middle: one shape-height (plus a gap) away, not across the canvas.
+    expect(Math.hypot(at.x - 310, at.y - 264)).toBeLessThanOrEqual(72 + 40);
+  });
+
+  it("keeps clear of shapes that only partly cover the spot", () => {
+    const taken = [box("a", 250, 200, { width: 120, height: 100 })];
+    const at = insertionPoint({ x: 400, y: 300 }, size, taken);
+    expect(overlaps(at, { x: 250, y: 200, width: 120, height: 100 })).toBe(false);
+  });
+
+  it("places repeated clicks side by side instead of on top of each other", () => {
+    const placed: ReturnType<typeof box>[] = [];
+    for (let i = 0; i < 6; i++) {
+      const at = insertionPoint({ x: 400, y: 300 }, size, placed);
+      for (const other of placed) expect(overlaps(at, other as never)).toBe(false);
+      placed.push(box(`s${i}`, at.x, at.y));
+    }
+  });
+
+  it("ignores deleted shapes, arrows and labels inside shapes", () => {
+    const elements = [
+      box("gone", 310, 264, { isDeleted: true }),
+      el("arrow", { type: "arrow", x: 300, y: 250, width: 300, height: 100 }),
+      el("label", { type: "text", x: 320, y: 280, width: 100, height: 20, containerId: "gone" }),
+    ];
+    expect(insertionPoint({ x: 400, y: 300 }, size, elements)).toEqual({ x: 310, y: 264 });
   });
 });

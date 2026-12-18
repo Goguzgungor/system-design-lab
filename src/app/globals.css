@@ -5,14 +5,14 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * The app sidebar as an icon rail: below `lg`, and on full-height tool pages (the practice workspace)
- * that mark themselves with `data-app-sidebar="rail"`. Pure CSS, so the first paint has the right shape.
+ * The app sidebar as an icon rail: below `lg`, and on the practice workspace, which sets
+ * `<html data-sidebar="rail">` (see src/lib/sidebar-rail.ts).
  */
 @custom-variant rail {
   @media (width < 64rem) {
     @slot;
   }
-  &:where(body:has([data-app-sidebar="rail"]) *) {
+  &:where(html[data-sidebar="rail"] *) {
     @slot;
   }
 }

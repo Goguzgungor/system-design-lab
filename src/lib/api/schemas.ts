@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { MAX_ELAPSED_SECONDS, NOTE_MAX_LENGTH } from "@/lib/attempts/types";
 
-export const elapsedSecondsSchema = z.number().int().min(0).max(86_400);
+export const elapsedSecondsSchema = z.number().int().min(0).max(MAX_ELAPSED_SECONDS);
 
-const noteText = z.string().max(20_000);
+const noteText = z.string().max(NOTE_MAX_LENGTH);
 
 export const patchAttemptSchema = z.strictObject({
   notes: z

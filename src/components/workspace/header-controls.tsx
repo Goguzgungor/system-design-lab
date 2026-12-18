@@ -14,16 +14,34 @@ import {
 } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type { SaveState } from "@/lib/workspace/save-queue";
+import type { SaveError, SaveState } from "@/lib/workspace/save-queue";
 
-/** "Saved" / "Saving…" / "Unsaved — retrying" in the workspace header. */
-export function SaveStatus({ state, confirmed }: { state: SaveState; confirmed: boolean }) {
+/**
+ * "Saved" / "Saving…" / "Unsaved — retrying" (the server is unreachable or failing) / "Not saved" (the
+ * server rejected the change; the reason is in the tooltip) in the workspace header.
+ */
+export function SaveStatus({
+  state,
+  error,
+  confirmed,
+}: {
+  state: SaveState;
+  error: SaveError | null;
+  confirmed: boolean;
+}) {
+  const rejected = state === "error" && error?.retrying === false;
   const [Icon, label] =
     state === "error"
-      ? [CloudAlertIcon, "Unsaved — retrying"]
+      ? [CloudAlertIcon, rejected ? "Not saved" : "Unsaved — retrying"]
       : state === "idle"
         ? [CheckIcon, "Saved"]
         : [LoaderCircleIcon, "Saving…"];
+  const hint =
+    state !== "error"
+      ? "Saves automatically. Ctrl/⌘ S saves now."
+      : rejected
+        ? `The server rejected the last change: ${error.message}. Your next edit is saved again.`
+        : `Couldn't reach the server${error ? ` (${error.message})` : ""}; trying again every few seconds.`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -34,6 +52,7 @@ export function SaveStatus({ state, confirmed }: { state: SaveState; confirmed: 
             className={cn(
               "flex h-7 items-center gap-1.5 px-1 text-[12px] whitespace-nowrap text-muted-foreground transition-colors",
               state === "error" && "text-amber-700 dark:text-amber-400",
+              rejected && "text-destructive dark:text-destructive",
               confirmed && state === "idle" && "text-foreground",
             )}
           />
@@ -45,10 +64,8 @@ export function SaveStatus({ state, confirmed }: { state: SaveState; confirmed: 
         />
         {label}
       </TooltipTrigger>
-      <TooltipContent side="bottom">
-        {state === "error"
-          ? "The server did not accept the last save; trying again every few seconds."
-          : "Saves automatically. Ctrl/⌘ S saves now."}
+      <TooltipContent side="bottom" className="max-w-80">
+        {hint}
       </TooltipContent>
     </Tooltip>
   );

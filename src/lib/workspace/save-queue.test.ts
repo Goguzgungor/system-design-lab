@@ -82,7 +82,7 @@ describe("createSaveQueue", () => {
     expect(save).toHaveBeenLastCalledWith("b");
   });
 
-  it("flushWithBeacon sends the pending payload synchronously through the beacon", async () => {
+  it("flushWithBeacon hands the newest payload to the beacon, but only a save confirms it", async () => {
     const save = vi.fn<SaveFn>(async () => {});
     const beacon = vi.fn<BeaconFn>(() => true);
     const queue = createSaveQueue({ save, beacon });
@@ -92,10 +92,28 @@ describe("createSaveQueue", () => {
     queue.flushWithBeacon();
     expect(beacon).toHaveBeenCalledTimes(1);
     expect(beacon).toHaveBeenCalledWith("b");
-    expect(queue.state).toBe("idle");
+    // The browser accepting a beacon says nothing about the server storing it.
+    expect(queue.state).toBe("pending");
 
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(save).not.toHaveBeenCalled();
+    // The page lived on (a tab switch): the normal save confirms it.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith("b");
+    expect(queue.state).toBe("idle");
+  });
+
+  it("flushWithBeacon sends each payload once (hide, pagehide and beforeunload all ask)", () => {
+    const beacon = vi.fn<BeaconFn>(() => true);
+    const queue = createSaveQueue({ save: async () => {}, beacon });
+
+    queue.push("a");
+    queue.flushWithBeacon();
+    queue.flushWithBeacon();
+    expect(beacon).toHaveBeenCalledTimes(1);
+    queue.push("b");
+    queue.flushWithBeacon();
+    expect(beacon).toHaveBeenCalledTimes(2);
+    expect(beacon).toHaveBeenLastCalledWith("b");
   });
 
   it("flushWithBeacon does nothing when everything is saved", async () => {
@@ -120,7 +138,7 @@ describe("createSaveQueue", () => {
     expect(queue.state).toBe("idle");
   });
 
-  it("flushWithBeacon re-sends a save still in flight, and its late failure does not resurrect it", async () => {
+  it("flushWithBeacon re-sends a save in flight; if that save then fails, it is retried", async () => {
     const { save, calls } = controlledSave();
     const beacon = vi.fn<BeaconFn>(() => true);
     const queue = createSaveQueue({ save, beacon });
@@ -130,10 +148,34 @@ describe("createSaveQueue", () => {
     queue.flushWithBeacon();
     expect(beacon).toHaveBeenCalledWith("a");
 
-    calls[0].reject(new Error("aborted by unload"));
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(save).toHaveBeenCalledTimes(1);
+    calls[0].reject(new Error("aborted"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.state).toBe("error");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith("a");
+    calls[1].resolve();
+    await vi.advanceTimersByTimeAsync(0);
     expect(queue.state).toBe("idle");
+  });
+
+  it("a beacon during an outage keeps the error and the retry", async () => {
+    const save = vi.fn<SaveFn>(async () => {}).mockRejectedValueOnce(new Error("server down"));
+    const beacon = vi.fn<BeaconFn>(() => true);
+    const queue = createSaveQueue({ save, beacon });
+
+    queue.push("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.state).toBe("error");
+    queue.flushWithBeacon();
+    expect(beacon).toHaveBeenCalledWith("a");
+    expect(queue.state).toBe("error");
+    expect(queue.error).toEqual({ message: "server down", retrying: true });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(queue.state).toBe("idle");
+    expect(queue.error).toBeNull();
   });
 
   it("a failed save sets state to error, then retries after 3 s", async () => {
@@ -232,6 +274,112 @@ describe("createSaveQueue", () => {
     const queue = createSaveQueue({ save, beacon: () => true });
     await expect(queue.flush()).resolves.toBeUndefined();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it("a permanent failure reports the message and stops retrying; the next change tries again", async () => {
+    const save = vi.fn<SaveFn>(async () => {}).mockRejectedValueOnce(new Error("Note is too long"));
+    const beacon = vi.fn<BeaconFn>(() => true);
+    const queue = createSaveQueue({ save, beacon, isPermanent: () => true });
+    const seen: SaveState[] = [];
+    queue.subscribe((state) => seen.push(state));
+
+    queue.push("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.state).toBe("error");
+    expect(queue.error).toEqual({ message: "Note is too long", retrying: false });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(save).toHaveBeenCalledTimes(1);
+    // The rejected payload is not re-sent on the way out either.
+    queue.flushWithBeacon();
+    expect(beacon).not.toHaveBeenCalled();
+    expect(queue.state).toBe("error");
+
+    queue.push("b");
+    expect(queue.state).toBe("error");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith("b");
+    expect(queue.state).toBe("idle");
+    expect(queue.error).toBeNull();
+    // "error" outranks "saving": the status keeps saying unsaved until a save succeeds.
+    expect(seen).toEqual(["pending", "saving", "error", "idle"]);
+  });
+
+  it("a permanent failure does not drop a newer change pushed while it was in flight", async () => {
+    const { save, calls } = controlledSave();
+    const queue = createSaveQueue({ save, beacon: () => true, isPermanent: () => true });
+
+    queue.push("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    queue.push("b");
+    calls[0].reject(new Error("bad request"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith("b");
+  });
+
+  it("only failures the predicate calls permanent stop the retries", async () => {
+    const save = vi
+      .fn<SaveFn>(async () => {})
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("rejected"));
+    const queue = createSaveQueue({
+      save,
+      beacon: () => true,
+      isPermanent: (err) => (err as Error).message === "rejected",
+    });
+
+    queue.push("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.error).toEqual({ message: "offline", retrying: true });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(queue.error).toEqual({ message: "rejected", retrying: false });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("subscribers hear about a change of error even when the state stays error", async () => {
+    const save = vi
+      .fn<SaveFn>(async () => {})
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("rejected"));
+    const queue = createSaveQueue({
+      save,
+      beacon: () => true,
+      isPermanent: (err) => (err as Error).message === "rejected",
+    });
+    const listener = vi.fn();
+    queue.push("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    queue.subscribe(listener);
+    await vi.advanceTimersByTimeAsync(3000);
+    // Still "error", but no longer retrying.
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith("error");
+    expect(queue.error?.retrying).toBe(false);
+  });
+
+  it("unsaved is the newest payload the server hasn't confirmed", async () => {
+    const { save, calls } = controlledSave();
+    const queue = createSaveQueue({ save, beacon: () => true });
+
+    expect(queue.unsaved).toBeNull();
+    queue.push("a");
+    expect(queue.unsaved).toBe("a");
+    await vi.advanceTimersByTimeAsync(1000);
+    // In flight is not stored yet.
+    expect(queue.unsaved).toBe("a");
+    queue.push("b");
+    expect(queue.unsaved).toBe("b");
+    // A beacon is not a confirmation either.
+    queue.flushWithBeacon();
+    expect(queue.unsaved).toBe("b");
+    calls[0].resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    calls[1].resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.unsaved).toBeNull();
   });
 
   it("uses the given delay", async () => {

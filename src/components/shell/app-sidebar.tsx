@@ -11,8 +11,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useLayoutEffect } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { sidebarRailFor } from "@/lib/sidebar-rail";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -37,9 +38,9 @@ function isActive(pathname: string | null, href: string): boolean {
 }
 
 /**
- * App navigation: a 224px sidebar on wide screens, an icon rail with tooltips below `lg` and on pages
- * that ask for it (see the `rail` variant in globals.css). Collapsing is pure CSS, so the first paint
- * already has the right shape.
+ * App navigation: a 224px sidebar on wide screens, an icon rail with tooltips below `lg` and on the
+ * practice workspace (see src/lib/sidebar-rail.ts). Collapsing is CSS, so the first paint already has
+ * the right shape.
  */
 export function AppSidebar() {
   return (
@@ -57,6 +58,10 @@ export function AppSidebar() {
         <span className="truncate text-sm font-semibold tracking-tight rail:sr-only">System Design Lab</span>
       </Link>
 
+      <Suspense fallback={null}>
+        <SidebarRailSync />
+      </Suspense>
+
       <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5 px-2">
         <NavLinks items={MAIN_NAV} />
       </nav>
@@ -72,6 +77,17 @@ export function AppSidebar() {
       </div>
     </aside>
   );
+}
+
+/** Keeps `<html data-sidebar>` in step with the URL on client navigation (the head script sets it on load). */
+function SidebarRailSync() {
+  const pathname = usePathname();
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (sidebarRailFor(pathname)) root.dataset.sidebar = "rail";
+    else delete root.dataset.sidebar;
+  }, [pathname]);
+  return null;
 }
 
 /**
