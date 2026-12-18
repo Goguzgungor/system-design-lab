@@ -4,18 +4,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { cache, Suspense, type ReactNode } from "react";
-import { Score, VerdictBadge } from "@/components/attempts/evaluation-result";
+import { Score } from "@/components/attempts/evaluation-result";
 import { Markdown } from "@/components/markdown/markdown";
 import { AttemptsTable, type AttemptRow } from "@/components/questions/attempts-table";
 import { DifficultyBadge } from "@/components/questions/difficulty-badge";
-import { QuestionStatusLabel, RevisitMarker } from "@/components/questions/question-status";
+import { QuestionStatusLabel } from "@/components/questions/question-status";
 import { StartAttemptButton } from "@/components/questions/start-attempt-button";
 import { RefreshOnReturn } from "@/components/refresh-on-return";
 import { RelativeTime } from "@/components/relative-time";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { computeProgress } from "@/lib/attempts/progress";
-import { computeQuality, needsRevisit } from "@/lib/dashboard/quality";
+import { computeQuality } from "@/lib/dashboard/quality";
 import { listAttempts } from "@/lib/attempts/store";
 import { getAllQuestions, getQuestion, toSummary } from "@/lib/content/load";
 import { runContext } from "@/lib/evaluation/run-context";
@@ -209,11 +209,7 @@ async function ProgressProperties({ slug }: { slug: string }) {
       </Property>
       <Property label="Best score">
         {quality ? (
-          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Score score={Math.round(quality.bestScore)} />
-            {quality.bestVerdict && <VerdictBadge verdict={quality.bestVerdict} />}
-            {needsRevisit(quality) && <RevisitMarker />}
-          </span>
+          <Score score={Math.round(quality.bestScore)} />
         ) : (
           <span className="text-muted-foreground">—</span>
         )}

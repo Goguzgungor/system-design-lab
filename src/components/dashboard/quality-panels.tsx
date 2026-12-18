@@ -60,13 +60,18 @@ export function RevisitPanel({ items }: { items: RevisitItem[] }) {
 
 /** The rubric dimensions with the lowest average, over the latest evaluation of each question. */
 export function WeakestAreasPanel({ areas }: { areas: WeakArea[] }) {
+  const evaluations = Math.max(0, ...areas.map((a) => a.count));
   return (
     <section aria-labelledby="weakest-heading" className="flex min-w-0 flex-col gap-3">
       <div className="flex h-6 items-center justify-between gap-3">
         <h2 id="weakest-heading" className="text-sm font-medium">
           Weakest areas
         </h2>
-        {areas.length > 0 && <span className="text-xs text-muted-foreground">average of 4</span>}
+        {areas.length > 0 && (
+          <span className="text-xs text-muted-foreground">
+            average of 4 · {evaluations} {evaluations === 1 ? "evaluation" : "evaluations"}
+          </span>
+        )}
       </div>
       {areas.length === 0 ? (
         <div className="rounded-xl border border-dashed px-4 py-3.5">
@@ -79,14 +84,10 @@ export function WeakestAreasPanel({ areas }: { areas: WeakArea[] }) {
           {areas.map((area) => (
             <li key={area.id} className="flex flex-col gap-1.5 text-[13px]">
               <div className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0 truncate">{area.label}</span>
-                <span className="shrink-0 tabular-nums">
-                  <span className="font-medium">{area.average.toFixed(1)}</span>
-                  <span className="text-muted-foreground">
-                    {" "}
-                    · {area.count} {area.count === 1 ? "evaluation" : "evaluations"}
-                  </span>
+                <span className="min-w-0 truncate" title={`${area.label}, over ${area.count} ${area.count === 1 ? "evaluation" : "evaluations"}`}>
+                  {area.label}
                 </span>
+                <span className="shrink-0 font-medium tabular-nums">{area.average.toFixed(1)}</span>
               </div>
               <div
                 role="meter"
