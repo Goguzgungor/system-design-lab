@@ -9,6 +9,15 @@ const STATUS_LABEL: Record<KeyPointStatus, string> = { covered: "Covered", parti
 /** One table cell: a single line with pipes escaped. */
 const cell = (s: string) => s.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|").trim();
 
+/** Text inside a list item: blank lines would end the item, so they collapse and later lines are indented under it. */
+const item = (s: string, indent = "  ") =>
+  s
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l, i) => i === 0 || l.trim() !== "")
+    .join(`\n${indent}`)
+    .trim();
+
 const NOT_FOUND = "Not found in the notes or diagram";
 const PARAPHRASE = "Interviewer's paraphrase:";
 
@@ -77,20 +86,20 @@ export function renderEvaluationMarkdown(r: EvaluationResult, question: Question
     lines.push(`| ${cell(kp.title)} | ${kp.weight} | ${status} |${evidence} ${cell(reason)} |`);
   }
 
-  lines.push("", "## Strengths", "", ...r.strengths.map((s) => `- ${s}`));
+  lines.push("", "## Strengths", "", ...r.strengths.map((s) => `- ${item(s)}`));
   lines.push("", "## Gaps", "");
   lines.push(
     ...(r.gaps.length
-      ? r.gaps.map((g) => `- **${g.title}** (${g.severity}): ${g.detail}` + gapEvidenceLine(shownEvidence(g, true)))
+      ? r.gaps.map((g) => `- **${g.title}** (${g.severity}): ${item(g.detail)}` + gapEvidenceLine(shownEvidence(g, true)))
       : ["None."]),
   );
   if (r.beyondTheBar?.length) {
-    lines.push("", "## Beyond the bar", "", ...r.beyondTheBar.map((b) => `- **${b.title}**: ${b.detail}`));
+    lines.push("", "## Beyond the bar", "", ...r.beyondTheBar.map((b) => `- **${b.title}**: ${item(b.detail)}`));
   }
   lines.push("", "## Valid alternatives", "");
   lines.push(
-    ...(r.validAlternatives.length ? r.validAlternatives.map((a) => `- **${a.title}**: ${a.detail}`) : ["None."]),
+    ...(r.validAlternatives.length ? r.validAlternatives.map((a) => `- **${a.title}**: ${item(a.detail)}`) : ["None."]),
   );
-  lines.push("", "## Follow-up questions", "", ...r.followUpQuestions.map((q, i) => `${i + 1}. ${q}`), "");
+  lines.push("", "## Follow-up questions", "", ...r.followUpQuestions.map((q, i) => `${i + 1}. ${item(q, "   ")}`), "");
   return lines.join("\n");
 }
