@@ -1,11 +1,44 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { INLINE_MIN_SCALE } from "@/components/diagram/fit";
-import { LABEL_FONT_SIZE } from "@/lib/canvas/layout";
-import { initialLayout, startView, VIEW_MARGIN } from "./compare-view";
+import { directionForBox, drawingSizes, INLINE_MIN_SCALE, type Size } from "@/components/diagram/fit";
+import { LABEL_FONT_SIZE, type Direction } from "@/lib/canvas/layout";
+import { parseQuestion } from "@/lib/content/parse";
+import type { Graph } from "@/lib/content/schema";
+import {
+  designView,
+  initialLayout,
+  referenceGeometry,
+  referenceView,
+  startView,
+  VIEW_MARGIN,
+  visibleShapes,
+  type Bounds,
+  type Layout,
+  type View,
+} from "./compare-view";
+
+const options = { minZoom: INLINE_MIN_SCALE, maxZoom: 1, coverage: 0.92 };
+
+/** Whether a box shows completely inside the viewport. */
+function inView(box: Bounds, view: View, viewport: Size): boolean {
+  const x0 = (box.minX + view.scrollX) * view.zoom;
+  const x1 = (box.maxX + view.scrollX) * view.zoom;
+  const y0 = (box.minY + view.scrollY) * view.zoom;
+  const y1 = (box.maxY + view.scrollY) * view.zoom;
+  return x0 >= 0 && y0 >= 0 && x1 <= viewport.width && y1 <= viewport.height;
+}
+
+const graph = (edges: [string, string][], direction: Direction = "TB"): Graph => {
+  const ids = [...new Set(edges.flat())];
+  return {
+    direction,
+    nodes: ids.map((id) => ({ id, type: "service" as const })),
+    edges: edges.map(([from, to]) => ({ from, to, style: "solid" as const })),
+  };
+};
 
 describe("startView", () => {
-  const options = { minZoom: INLINE_MIN_SCALE, maxZoom: 1, coverage: 0.92 };
-
   it("shows a small drawing whole and centred, never enlarged past 100 %", () => {
     const view = startView({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, { width: 800, height: 600 }, options);
     expect(view).toEqual({ zoom: 1, scrollX: 200, scrollY: 200 });
@@ -19,7 +52,15 @@ describe("startView", () => {
     expect(300 / view.zoom - view.scrollY).toBeCloseTo(150);
   });
 
-  it("never shrinks labels below 11px: a drawing too big for that opens at its start", () => {
+  it("never enlarges past maxZoom (the design pane opens at the reference's scale)", () => {
+    const view = startView({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, { width: 800, height: 600 }, {
+      ...options,
+      maxZoom: 0.8,
+    });
+    expect(view.zoom).toBe(0.8);
+  });
+
+  it("never shrinks labels below 11px: a drawing too big for that opens at its top-left", () => {
     const bounds = { minX: 100, minY: 50, maxX: 2100, maxY: 650 };
     const view = startView(bounds, { width: 1000, height: 600 }, options);
     expect(view.zoom).toBe(INLINE_MIN_SCALE);
@@ -30,37 +71,171 @@ describe("startView", () => {
     expect(300 / view.zoom - view.scrollY).toBeCloseTo(350);
   });
 
-  it("opens a drawing too tall for the view at its top", () => {
-    const bounds = { minX: -300, minY: -500, maxX: 300, maxY: 1500 };
-    const view = startView(bounds, { width: 900, height: 700 }, options);
-    expect(view.zoom).toBe(INLINE_MIN_SCALE);
-    expect((bounds.minY + view.scrollY) * view.zoom).toBeCloseTo(VIEW_MARGIN);
-    expect(450 / view.zoom - view.scrollX).toBeCloseTo(0);
-  });
-
   it("handles a drawing without width or height", () => {
     const view = startView({ minX: 10, minY: 20, maxX: 10, maxY: 20 }, { width: 800, height: 600 }, options);
     expect(view).toEqual({ zoom: 1, scrollX: 390, scrollY: 280 });
   });
+
+  describe("along a flow", () => {
+    const entry = (minX: number, minY: number): Bounds => ({ minX, minY, maxX: minX + 140, maxY: minY + 64 });
+
+    it("opens a top-to-bottom flow too tall for the view at its top", () => {
+      const bounds = { minX: 0, minY: 0, maxX: 600, maxY: 2000 };
+      const view = startView(bounds, { width: 900, height: 700 }, { ...options, flow: { direction: "TB", entries: [entry(230, 0)] } });
+      expect((bounds.minY + view.scrollY) * view.zoom).toBeCloseTo(VIEW_MARGIN);
+      // Fits sideways: centred.
+      expect(450 / view.zoom - view.scrollX).toBeCloseTo(300);
+    });
+
+    it("centres the entry, not the left edge, when a top-to-bottom flow is too wide", () => {
+      const bounds = { minX: 0, minY: 0, maxX: 2000, maxY: 600 };
+      const start = entry(900, 0);
+      const viewport = { width: 1000, height: 600 };
+      const view = startView(bounds, viewport, { ...options, flow: { direction: "TB", entries: [start] } });
+      expect(view.zoom).toBe(INLINE_MIN_SCALE);
+      expect(500 / view.zoom - view.scrollX).toBeCloseTo(970);
+      expect(inView(start, view, viewport)).toBe(true);
+    });
+
+    it("keeps as many entries in view as fit, starting from the first", () => {
+      const bounds = { minX: 0, minY: 0, maxX: 3000, maxY: 600 };
+      const entries = [entry(100, 0), entry(1200, 0), entry(2600, 0)];
+      const viewport = { width: 1000, height: 600 };
+      const view = startView(bounds, viewport, { ...options, flow: { direction: "TB", entries } });
+      expect(entries.map((e) => inView(e, view, viewport))).toEqual([true, true, false]);
+    });
+
+    it("does not scroll past the drawing's edge to centre an entry near it", () => {
+      const bounds = { minX: 0, minY: 0, maxX: 2000, maxY: 1200 };
+      const start = entry(0, 800);
+      const viewport = { width: 1000, height: 600 };
+      const view = startView(bounds, viewport, { ...options, flow: { direction: "LR", entries: [start] } });
+      // Left to right: the flow starts at the left edge.
+      expect((bounds.minX + view.scrollX) * view.zoom).toBeCloseTo(VIEW_MARGIN);
+      // The entry sits low in the drawing: the view stops a margin past the drawing's bottom.
+      expect((bounds.maxY + view.scrollY) * view.zoom).toBeCloseTo(viewport.height - VIEW_MARGIN);
+      expect(inView(start, view, viewport)).toBe(true);
+    });
+  });
+});
+
+describe("referenceGeometry", () => {
+  it("takes the sources of the first rank, in order across the flow, as entries", () => {
+    // a and b start the flow; e has no incoming arrow either but joins further down.
+    const g = graph([
+      ["a", "c"],
+      ["b", "c"],
+      ["c", "d"],
+      ["d", "f"],
+      ["e", "f"],
+    ]);
+    const geometry = referenceGeometry(g, "TB");
+    expect(geometry.entries).toHaveLength(2);
+    expect(geometry.entries[0].minY).toBe(geometry.entries[1].minY);
+    expect(geometry.entries[0].minX).toBeLessThan(geometry.entries[1].minX);
+    expect(geometry.shapes).toHaveLength(6);
+    for (const shape of geometry.shapes) {
+      expect(shape.minX).toBeGreaterThanOrEqual(geometry.bounds.minX);
+      expect(shape.maxY).toBeLessThanOrEqual(geometry.bounds.maxY);
+    }
+  });
+
+  it("falls back to the first rank when every shape has an incoming arrow", () => {
+    const geometry = referenceGeometry(
+      graph([
+        ["a", "b"],
+        ["b", "a"],
+      ]),
+      "LR",
+    );
+    expect(geometry.entries).toHaveLength(1);
+  });
+});
+
+describe("designView", () => {
+  it("opens the design no larger than the reference next to it", () => {
+    const view = designView({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, { width: 800, height: 600 }, 0.75);
+    expect(view.zoom).toBe(0.75);
+  });
+
+  it("keeps the design's labels at 11px or more", () => {
+    const view = designView({ minX: 0, minY: 0, maxX: 4000, maxY: 200 }, { width: 800, height: 600 }, 0.75);
+    expect(view.zoom).toBe(INLINE_MIN_SCALE);
+  });
 });
 
 describe("initialLayout", () => {
-  const gap = 12;
+  const measured = { width: 720, paneHeight: 586, gap: 12 };
 
-  it("stacks the panes when a full-width pane shows the reference larger", () => {
-    // Wide LR drawing: half the width squeezes it; the full width shows it at 0.71 instead of 0.54.
-    const sizes = { LR: { width: 1600, height: 600 }, TB: { width: 800, height: 1300 } };
-    expect(initialLayout("LR", sizes, { width: 1136, paneHeight: 700, gap })).toBe("stacked");
+  it("stacks the panes when both would show the reference the same", () => {
+    const g = graph([["a", "b"]]);
+    const geometries = { LR: referenceGeometry(g, "LR"), TB: referenceGeometry(g, "TB") };
+    expect(initialLayout("TB", drawingSizes(g), geometries, measured)).toBe("stacked");
   });
 
-  it("keeps the panes side by side when stacking would not show the reference larger", () => {
-    // Tall drawing: the pane's height limits it either way.
-    const sizes = { LR: { width: 400, height: 1000 }, TB: { width: 300, height: 1200 } };
-    expect(initialLayout("TB", sizes, { width: 1200, paneHeight: 500, gap })).toBe("side-by-side");
+  it("stacks the panes before anything is measured", () => {
+    const g = graph([["a", "b"]]);
+    const geometries = { LR: referenceGeometry(g, "LR"), TB: referenceGeometry(g, "TB") };
+    expect(initialLayout("TB", drawingSizes(g), geometries, { width: 0, paneHeight: 0, gap: 12 })).toBe("stacked");
+  });
+});
+
+describe("every question's reference on load", () => {
+  const dir = path.resolve(import.meta.dirname, "../../../content/questions");
+  const questions = fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith(".md") && !name.startsWith("_"))
+    .map((name) => {
+      const parsed = parseQuestion(name, fs.readFileSync(path.join(dir, name), "utf8"));
+      if (!parsed.value) throw new Error(`${name}: ${parsed.errors.join("; ")}`);
+      return parsed.value;
+    });
+  // The comparison section measured in the browser: its width and a pane's drawing area.
+  const screens = [
+    { name: "1440×900", width: 1136, paneHeight: 718, gap: 12 },
+    { name: "1024×768", width: 720, paneHeight: 586, gap: 12 },
+  ];
+  const paneBox = (layout: Layout, s: (typeof screens)[number]): Size =>
+    layout === "stacked" ? { width: s.width, height: s.paneHeight } : { width: (s.width - s.gap) / 2, height: s.paneHeight };
+
+  it("finds the content", () => {
+    expect(questions.length).toBeGreaterThan(30);
   });
 
-  it("keeps the panes side by side before anything is measured", () => {
-    const sizes = { LR: { width: 1600, height: 600 }, TB: { width: 800, height: 1300 } };
-    expect(initialLayout("LR", sizes, { width: 0, paneHeight: 0, gap })).toBe("side-by-side");
-  });
+  for (const s of screens) {
+    for (const layout of ["side-by-side", "stacked"] as const) {
+      it(`opens with legible labels and an entry shape in view at ${s.name}, ${layout}`, () => {
+        const failures: string[] = [];
+        for (const q of questions) {
+          const sizes = drawingSizes(q.graph);
+          const box = paneBox(layout, s);
+          const direction = directionForBox(q.graph.direction, sizes, box);
+          const geometry = referenceGeometry(q.graph, direction);
+          const view = referenceView(geometry, box);
+          if (view.zoom * LABEL_FONT_SIZE < 11) failures.push(`${q.slug}: labels ${view.zoom * LABEL_FONT_SIZE}px`);
+          if (!geometry.entries.some((entry) => inView(entry, view, box))) failures.push(`${q.slug}: no entry in view`);
+        }
+        expect(failures).toEqual([]);
+      });
+    }
+
+    it(`picks the layout that shows more of the reference at ${s.name} (stacked on a tie)`, () => {
+      for (const q of questions) {
+        const sizes = drawingSizes(q.graph);
+        const geometries = { LR: referenceGeometry(q.graph, "LR"), TB: referenceGeometry(q.graph, "TB") };
+        const shown = (layout: Layout) => {
+          const box = paneBox(layout, s);
+          const geometry = geometries[directionForBox(q.graph.direction, sizes, box)];
+          const view = referenceView(geometry, box);
+          return { shapes: visibleShapes(geometry.shapes, view, box), zoom: view.zoom };
+        };
+        const side = shown("side-by-side");
+        const stacked = shown("stacked");
+        const sideBetter = side.shapes > stacked.shapes || (side.shapes === stacked.shapes && side.zoom > stacked.zoom);
+        expect(initialLayout(q.graph.direction, sizes, geometries, s), q.slug).toBe(
+          sideBetter ? "side-by-side" : "stacked",
+        );
+      }
+    });
+  }
 });
