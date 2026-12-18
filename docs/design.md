@@ -68,11 +68,11 @@ cloud sync.
 | Topic | Decision |
 |---|---|
 | Framework | Next.js 16.5 App Router, TypeScript, Tailwind v4, shadcn/ui (base-nova), `cacheComponents: true`. Read `node_modules/next/dist/docs/` before writing Next code — APIs differ from older versions. |
-| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. Upgrade check: the review's read-only panes hide Excalidraw's menus by its internal class names `.App-bottom-bar` and `.layer-ui__wrapper` (`src/components/review/diagram-compare.tsx`). |
+| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. Upgrade check: the review's read-only panes hide Excalidraw's menus by its internal class names `.App-bottom-bar` and `.layer-ui__wrapper` (`src/components/review/read-only-canvas.tsx`). |
 | Content | Markdown in `content/` (format: `content/README.md`), validated by `npm run content:check`; parsed by `src/lib/content/`. |
 | Runtime data | Files under `data/` (git-ignored): `data/attempts/<slug>/<attemptId>/` with `attempt.json` (metadata, notes, timer, self-check), `scene.excalidraw` (Excalidraw JSON), `evaluation.json` + `evaluation.md`, `followups.json`. Written by route handlers / server actions with `node:fs`. Atomic writes (write temp + rename). |
 | Reference diagram | `graph` block → `@dagrejs/dagre` layout → Excalidraw elements via `convertToExcalidrawElements`, shown in view mode. |
-| Evaluation | `claude -p --safe-mode --tools "" --output-format json --json-schema <schema> --system-prompt <interviewer prompt>`, cwd = an empty temp dir, model selectable (default `opus`), timeout 5 min. `structured_output` holds the result; `session_id` is stored for follow-ups (`--resume <id>`). Verified working on 2026-12-18. |
+| Evaluation | `claude -p --safe-mode --tools "" --output-format json --json-schema <schema> --system-prompt <interviewer prompt>`, cwd = an empty temp dir, model selectable (default `opus`), timeout 10 min (opus structured runs take 4–5 min). `structured_output` holds the result; `session_id` is stored for follow-ups (`--resume <id>`). Verified working on 2026-12-18. |
 | Language | UI and content in English (interviews are in English). Evaluation feedback language is a setting: English (default) or Turkish. |
 | Theme | Light and dark (system default); Excalidraw theme follows. |
 

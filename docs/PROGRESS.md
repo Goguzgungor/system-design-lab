@@ -32,4 +32,36 @@ When the plan is done: verify the whole system is fully usable by a human (real 
 Then dispatch an independent evaluator agent that uses the app as a candidate would and judges whether
 it is genuinely good and useful. If it says not good enough → keep improving and re-run the gate.
 Only stop when the evaluator approves. Never stop before that.
-- [x] Gate round 1 — GOOD (docs/acceptance/round-1.md); improvements from it under way
+- [x] Gate round 1 — GOOD (docs/acceptance/round-1.md)
+- [x] Improvements from round 1: D progress quality, G grounded grading (+ polish), R readable
+      reference comparison, V review/dashboard polish, W workspace polish (placement, labels,
+      palette toggle and aliases, DPR repaint) — each reviewed and merged
+- [x] Final review of the post-gate work (264b37f..70c390d): no Critical/Important
+- [x] Gate round 2 — GOOD, no blockers (docs/acceptance/round-2.md)
+- [ ] Final bounded wave (owner asked to wind development down): exact palette drops with no
+      camera move, follow-up grading that survives a reload and can't run twice, clarifying
+      questions always in view, notes line breaks in the review, notes spellcheck off, three
+      copy/edge fixes from the final review
+
+## Backlog (not scheduled — pick up only if the owner asks)
+From gate round 2 (docs/acceptance/round-2.md):
+- Dense reference diagrams (18+ boxes): a one-flow-at-a-time view (write path, delivery, sync, …).
+- Small grading-text slips: a scoped item reported as missing although asked; a gap that
+  matches the reference; Partial vs "nothing delivers it"; a Major gap also listed under
+  "Beyond the bar"; an unrelated "In the library" link on a gap.
+- "Solved" counts a finished No hire attempt (owner-facing ruling: Solved = finished non-empty
+  attempt; Revisit flags weak ones).
+- Left panel width isn't remembered across reloads; widening it doesn't shift the canvas view.
+- Side by side lays a reference out top-to-bottom, Focus left-to-right (README says authored
+  direction).
+- Long labels wrap mid-word inside database ellipses.
+- Revisit card truncates the title with room to spare; tiny scrollbar on the solution tab row.
+- Paused state is only a dimmed timer; canvas and notes stay editable.
+- Below ~900 px both side panels stay open (canvas ~330 px, Excalidraw mobile toolbar).
+- Unknown question/attempt URLs render "not found" with HTTP 200.
+From the final review of the post-gate work:
+- Revisit overflow "and N more. All evaluations" links to every evaluation; there is no Revisit
+  filter on /questions (add `revisit` to STATUS_FILTERS and link to /questions?status=revisit).
+- Verbatim quote check errs towards "paraphrase": map `↔` to `<->`, strip leading "...", ignore
+  `*`/`_` emphasis (src/lib/evaluation/evidence.ts).
+- Dead code: `getProgress()` in src/lib/attempts/store.ts has no callers.
