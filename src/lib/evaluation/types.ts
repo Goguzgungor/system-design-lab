@@ -142,12 +142,30 @@ export interface FollowUpGrade {
   idealAnswer: string;
 }
 
+/**
+ * An answer being graded in the background, or whose grading failed: kept in followups.json, so a
+ * reloaded page shows it (and the answer is not lost), until the grade replaces it or the answer is
+ * submitted again.
+ */
+export interface FollowUpGrading {
+  status: "running" | "error";
+  /** The answer being graded; a graded one, if any, stays in `FollowUp.answer` until this one is graded. */
+  answer: string;
+  startedAt: string;
+  /** The server process that started it (see run-context.ts): a grading of another one died with it. */
+  bootId?: string;
+  finishedAt?: string;
+  error?: string;
+}
+
 export interface FollowUp {
   index: number;
   question: string;
+  /** The graded answer, with its grade. */
   answer?: string;
   grade?: FollowUpGrade;
   answeredAt?: string;
+  grading?: FollowUpGrading;
 }
 
 /**

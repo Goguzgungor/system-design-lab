@@ -41,6 +41,51 @@ describe("FollowUps", () => {
   it("renders nothing without follow-up questions", () => {
     expect(render([])).toBe("");
   });
+
+  const startedAt = "2026-12-18T10:06:00.000Z";
+  const submitButton = (html: string) => html.match(/<button[^>]*type="submit"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+
+  it("shows an answer being graded (say, after a reload) as grading: read-only, and no submit offered", () => {
+    const html = render([
+      { index: 0, question: "How do you handle a hot key?", grading: { status: "running", answer: "Shard the key.", startedAt } },
+    ]);
+    expect(html).toMatch(/<textarea[^>]*readOnly=""[^>]*>Shard the key.<\/textarea>/);
+    expect(submitButton(html)).toMatch(/disabled=""/);
+    expect(html).toContain("Grading your answer…");
+    expect(html).not.toContain("Couldn&#x27;t grade");
+  });
+
+  it("shows a failed grading with its reason, and the answer ready to submit again", () => {
+    const html = render([
+      {
+        index: 0,
+        question: "How do you handle a hot key?",
+        grading: { status: "error", answer: "Shard the key.", startedAt, error: "The server restarted while your answer was being graded. Try again." },
+      },
+    ]);
+    expect(html).toMatch(/role="alert"[\s\S]*Couldn&#x27;t grade your answer: The server restarted while your answer was being graded/);
+    expect(html).toMatch(/<textarea(?![^>]*readOnly)[^>]*>Shard the key.<\/textarea>/);
+    expect(submitButton(html)).not.toMatch(/disabled=""/);
+    expect(html).not.toContain("Grading your answer…");
+  });
+
+  it("shows a new answer to a graded question being graded in place of the collapsed grade", () => {
+    const html = render([{ ...followUps[1], grading: { status: "running", answer: "With coalescing.", startedAt } }]);
+    expect(html).toMatch(/<textarea[^>]*readOnly=""[^>]*>With coalescing.<\/textarea>/);
+    expect(submitButton(html)).toMatch(/disabled=""[\s\S]*Submit new answer/);
+    expect(html).not.toMatch(/aria-expanded/);
+    // Still answered: the previous grade counts until the new one replaces it.
+    expect(html).toContain("1 of 1 answered");
+  });
+
+  it("shows a failed new answer to a graded question with the reason and a way back to the grade", () => {
+    const html = render([
+      { ...followUps[1], grading: { status: "error", answer: "With coalescing.", startedAt, error: "boom" } },
+    ]);
+    expect(html).toContain("Couldn&#x27;t grade your answer: boom");
+    expect(html).toMatch(/<textarea[^>]*>With coalescing.<\/textarea>/);
+    expect(html).toMatch(/<button[^>]*>Cancel<\/button>/);
+  });
 });
 
 describe("GradedAnswer", () => {

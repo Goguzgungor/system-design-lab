@@ -1,4 +1,5 @@
 import type { EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
+import type { FollowUp } from "./types";
 
 /**
  * Whether a "running" evaluation can still finish, and what an evaluation last scored. Browser-safe and
@@ -34,6 +35,21 @@ export function deadRunError(summary: EvaluationSummary, { bootId, now, timeoutM
 export function settledSummary(summary: EvaluationSummary, ctx: RunContext): EvaluationSummary {
   const error = deadRunError(summary, ctx);
   return error ? failedRun(summary, error) : summary;
+}
+
+export const DEAD_GRADING_ERROR = "The server restarted while your answer was being graded. Try again.";
+export const STALE_GRADING_ERROR = "The grading did not finish (the server may have stopped). Try again.";
+
+/**
+ * A follow-up as the page shows it: a grading recorded as running reads as failed once no job of this
+ * server process is grading it (`hasJob`), as a running evaluation does in `getEvaluationState`.
+ * Another process started it (it died with that process), or this one could not record its end.
+ */
+export function settledGrading(followUp: FollowUp, { hasJob, bootId }: { hasJob: boolean; bootId: string }): FollowUp {
+  const { grading } = followUp;
+  if (grading?.status !== "running" || hasJob) return followUp;
+  const error = grading.bootId === bootId ? STALE_GRADING_ERROR : DEAD_GRADING_ERROR;
+  return { ...followUp, grading: { ...grading, status: "error", error } };
 }
 
 /** A running summary recorded as failed with `error`. */

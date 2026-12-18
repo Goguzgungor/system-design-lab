@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttempt, finishAttempt, getAttempt, saveScene } from "@/lib/attempts/store";
 import type { Attempt, EvaluationSummary } from "@/lib/attempts/types";
-import { getEvaluationState, startEvaluation } from "./runner";
+import { getEvaluationState, getFollowUps, startEvaluation, startFollowUpGrading } from "./runner";
 
 /**
  * A poll of the evaluation state reads attempt.json and looks for the job in this process. These tests
@@ -91,5 +91,25 @@ describe("getEvaluationState while a job starts or ends", () => {
     };
     expect((await getEvaluationState(SLUG, a.id)).summary).toMatchObject({ status: "running" });
     expect(await settled(a.id)).toMatchObject({ status: "done" });
+  });
+});
+
+describe("getFollowUps while a grading starts", () => {
+  it("does not call a grading dead when it started between checking for the job and reading followups.json", async () => {
+    const a = await finishedAttempt();
+    await startEvaluation(SLUG, a.id);
+    await settled(a.id);
+    process.env.FAKE_CLAUDE_DELAY_MS = "150";
+    gate.before = async () => {
+      await startFollowUpGrading(SLUG, a.id, 0, "An answer.");
+    };
+    expect((await getFollowUps(SLUG, a.id))[0].grading).toMatchObject({ status: "running" });
+    await vi.waitFor(
+      async () => {
+        const [followUp] = await getFollowUps(SLUG, a.id);
+        if (!followUp.grade) throw new Error("still grading");
+      },
+      { timeout: 10_000, interval: 25 },
+    );
   });
 });
