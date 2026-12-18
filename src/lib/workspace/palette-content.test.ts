@@ -1,7 +1,7 @@
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { getAllComponents } from "@/lib/content/load";
-import { firstSentence, groupPalette, type PaletteEntry } from "./palette";
+import { firstSentence, searchPalette, type PaletteEntry } from "./palette";
 
 // The palette over the real component cards: common interview words find the components they mean.
 let entries: PaletteEntry[] = [];
@@ -19,7 +19,7 @@ beforeAll(async () => {
   }));
 });
 
-const ids = (query: string) => groupPalette(entries, query).flatMap((group) => group.items.map((item) => item.id));
+const ids = (query: string) => searchPalette(entries, query).map((item) => item.id);
 
 describe("palette search over the component cards", () => {
   it("loads all 40 cards", () => {
@@ -49,6 +49,7 @@ describe("palette search over the component cards", () => {
     ["consistent hashing", ["sharded-db"]],
     ["search", ["search-index"]],
     ["queue", ["message-queue"]],
+    ["log", ["logging"]],
   ])("ranks the components %s means first", (query, expected) => {
     expect(ids(query).slice(0, expected.length).sort()).toEqual([...expected].sort());
   });

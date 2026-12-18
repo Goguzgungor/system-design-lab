@@ -5,9 +5,11 @@ import {
   drawingSignature,
   initialSceneData,
   insertionPoint,
+  revealScroll,
   revealScrollX,
   sceneSignature,
   scrollKeepingCenter,
+  shrinkBounds,
   toStoredScene,
   viewportCenter,
   visibleBounds,
@@ -170,6 +172,17 @@ describe("visibleBounds", () => {
     const view = { width: 800, height: 600, scrollX: -100, scrollY: 50, zoom: { value: 2 } };
     expect(visibleBounds(view)).toEqual({ minX: 100, minY: -50, maxX: 500, maxY: 250 });
     expect(visibleBounds(view, 240)).toEqual({ minX: 220, minY: -50, maxX: 500, maxY: 250 });
+  });
+
+  it("leaves out a top inset too (Excalidraw's toolbar)", () => {
+    const view = { width: 800, height: 600, scrollX: -100, scrollY: 50, zoom: { value: 2 } };
+    expect(visibleBounds(view, 240, 64)).toEqual({ minX: 220, minY: -18, maxX: 500, maxY: 250 });
+  });
+});
+
+describe("shrinkBounds", () => {
+  it("moves every side in", () => {
+    expect(shrinkBounds({ minX: 0, minY: 10, maxX: 100, maxY: 50 }, 10)).toEqual({ minX: 10, minY: 20, maxX: 90, maxY: 40 });
   });
 });
 
@@ -354,6 +367,86 @@ describe("revealScrollX", () => {
     expect(at(100, { scrollX: 0, zoom: { value: 1 } })).toBeCloseTo(240);
     expect(at(-50, { scrollX: 30, zoom: { value: 0.5 } })).toBeCloseTo(240);
     expect(revealScrollX(100, { scrollX: 0, zoom: { value: 1 } }, 240)).toBe(140);
+  });
+});
+
+describe("revealScroll", () => {
+  // 1280 x 800 with the side panel and the palette open: a 747 x 752 canvas.
+  const view = { width: 747, height: 752, scrollX: 0, scrollY: 0, zoom: { value: 1 } };
+  const shape = (x: number, y: number, width = 180, height = 72) => ({ minX: x, minY: y, maxX: x + width, maxY: y + height });
+  const inside = (b: ReturnType<typeof shape>, v: typeof view, margin = 0) => {
+    const shown = visibleBounds(v, 240, 64);
+    const m = margin / v.zoom.value;
+    return b.minX >= shown.minX + m && b.minY >= shown.minY + m && b.maxX <= shown.maxX - m && b.maxY <= shown.maxY - m;
+  };
+  const moved = (b: ReturnType<typeof shape>, v: typeof view) => {
+    const scroll = revealScroll(b, v, visibleBounds(v, 240, 64), 20);
+    expect(scroll).not.toBeNull();
+    return { ...v, ...scroll };
+  };
+
+  it("is null when the shape is already in view, the margin from the edges", () => {
+    expect(revealScroll(shape(300, 200), view, visibleBounds(view, 240, 64), 20)).toBeNull();
+    expect(revealScroll(shape(547, 84), view, visibleBounds(view, 240, 64), 20)).toBeNull();
+  });
+
+  it("moves a shape in view but closer to an edge than the margin out to the margin", () => {
+    // Its right edge at 737, 10 px from the canvas's.
+    const b = shape(557, 200);
+    expect(moved(b, view).scrollX).toBe(-10);
+  });
+
+  it("moves the view just enough to show a shape past the right edge, with a margin", () => {
+    // The reviewer's case: placed at scene x 603, clipped at 747.
+    const b = shape(603, 340);
+    const v = moved(b, view);
+    expect(v.scrollX).toBe(-56);
+    expect(v.scrollY).toBe(0);
+    expect(inside(b, v, 20)).toBe(true);
+  });
+
+  it("shows a shape under the properties panel, under the toolbar or below the bottom", () => {
+    for (const b of [shape(150, 300), shape(400, 20), shape(400, 720), shape(-500, -400), shape(900, 900)]) {
+      expect(inside(b, moved(b, view), 20)).toBe(true);
+    }
+  });
+
+  it("keeps the margin in screen pixels at any zoom", () => {
+    const zoomed = { ...view, scrollX: -100, zoom: { value: 2 } };
+    const b = shape(400, 200);
+    const v = moved(b, zoomed);
+    expect(inside(b, v, 20)).toBe(true);
+    expect((b.maxX + v.scrollX) * 2).toBeCloseTo(747 - 20);
+  });
+
+  it("shows the top-left corner of a shape too big to fit", () => {
+    const b = shape(100, 100, 900, 900);
+    const v = moved(b, view);
+    expect((b.minX + v.scrollX) * 1).toBeCloseTo(240 + 20);
+    expect((b.minY + v.scrollY) * 1).toBeCloseTo(64 + 20);
+  });
+
+  it("keeps ten components added one after another in view at 1280 x 800 with both panels open", () => {
+    let v = view;
+    const elements: ReturnType<typeof el>[] = [];
+    const size = { width: 180, height: 72 };
+    let pans = 0;
+    for (let i = 0; i < 10; i++) {
+      // As the palette does: a spot in view, the margin from its edges, or the nearest one shown by moving.
+      const visible = visibleBounds(v, 240, 64);
+      const area = shrinkBounds(visible, 20 / v.zoom.value);
+      const at = insertionPoint(viewportCenter(v, 240), size, elements, { minX: area.minX, visible: area });
+      elements.push({ ...el(`c${i}`, { x: at.x, y: at.y }), ...size });
+      const b = shape(at.x, at.y);
+      const scroll = revealScroll(b, v, visible, 20);
+      if (scroll) {
+        v = { ...v, ...scroll };
+        pans++;
+      }
+      expect(inside(b, v, 20)).toBe(true);
+    }
+    // The 507 px strip right of the panel fills up: later ones are shown by moving the view.
+    expect(pans).toBeGreaterThan(0);
   });
 });
 

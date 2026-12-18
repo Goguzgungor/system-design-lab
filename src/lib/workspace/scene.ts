@@ -149,15 +149,44 @@ export function visibleLeftEdge(view: Pick<View, "scrollX" | "zoom">, offset: nu
 
 /**
  * The scene rectangle shown on the canvas, or the part of it right of `leftInset` screen pixels (what
- * Excalidraw's properties panel covers while a shape is selected).
+ * Excalidraw's properties panel covers while a shape is selected) and below `topInset` (its toolbar).
  */
-export function visibleBounds(view: View, leftInset = 0): Bounds {
+export function visibleBounds(view: View, leftInset = 0, topInset = 0): Bounds {
   return {
     minX: visibleLeftEdge(view, leftInset),
-    minY: -view.scrollY,
+    minY: topInset / view.zoom.value - view.scrollY,
     maxX: view.width / view.zoom.value - view.scrollX,
     maxY: view.height / view.zoom.value - view.scrollY,
   };
+}
+
+/** `bounds` moved in by `by` on every side. */
+export function shrinkBounds(bounds: Bounds, by: number): Bounds {
+  return { minX: bounds.minX + by, minY: bounds.minY + by, maxX: bounds.maxX - by, maxY: bounds.maxY - by };
+}
+
+/**
+ * The scroll that brings `bounds` into `visible` (see `visibleBounds`), at least `margin` screen pixels
+ * from its edges, moving the view as little as it can; null when it is there already. Too big to fit,
+ * its top-left corner is shown.
+ */
+export function revealScroll(
+  bounds: Bounds,
+  view: View,
+  visible: Bounds,
+  margin = 0,
+): { scrollX: number; scrollY: number } | null {
+  const area = shrinkBounds(visible, margin / view.zoom.value);
+  // How far the view moves along one axis (scene units; positive moves the content right or down).
+  const shift = (min: number, max: number, low: number, high: number) => {
+    if (min >= low && max <= high) return 0;
+    if (min < low || max - min > high - low) return low - min;
+    return high - max;
+  };
+  const dx = shift(bounds.minX, bounds.maxX, area.minX, area.maxX);
+  const dy = shift(bounds.minY, bounds.maxY, area.minY, area.maxY);
+  if (dx === 0 && dy === 0) return null;
+  return { scrollX: view.scrollX + dx, scrollY: view.scrollY + dy };
 }
 
 /**

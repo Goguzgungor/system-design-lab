@@ -508,7 +508,25 @@ export function Workspace({
     if (readSideCollapsed()) sidePanelRef.current?.collapse();
   }, [sidePanelRef]);
 
-  const togglePalette = useCallback(() => setPaletteHidden(!paletteHidden), [paletteHidden, setPaletteHidden]);
+  // Hiding the palette while its search (or a component) has focus would drop the focus to the page:
+  // it moves to the strip that brings the palette back, and from there to the search when it does.
+  // Focus elsewhere (the canvas, the notes, the header button) stays where it is.
+  const paletteRef = useRef<HTMLElement>(null);
+  const paletteSearchRef = useRef<HTMLInputElement>(null);
+  const paletteStripRef = useRef<HTMLButtonElement>(null);
+  const paletteFocusRef = useRef<"strip" | "search" | null>(null);
+  const togglePalette = useCallback(() => {
+    const active = document.activeElement;
+    const from = paletteHidden ? paletteStripRef.current : paletteRef.current;
+    paletteFocusRef.current = active && from?.contains(active) ? (paletteHidden ? "search" : "strip") : null;
+    setPaletteHidden(!paletteHidden);
+  }, [paletteHidden, setPaletteHidden]);
+  useLayoutEffect(() => {
+    const target = paletteFocusRef.current;
+    paletteFocusRef.current = null;
+    if (target === "strip") paletteStripRef.current?.focus();
+    else if (target === "search") paletteSearchRef.current?.focus();
+  }, [paletteHidden]);
 
   // Ctrl/Cmd+S saves now, wherever the focus is (also inside Excalidraw, which would save a file);
   // Ctrl/Cmd+\ hides or shows the problem and notes, Ctrl/Cmd+Shift+\ the palette.
@@ -699,12 +717,19 @@ export function Workspace({
               />
             </div>
             {/* Read-only drawing: nothing to add to. Kept while hidden, with its search. */}
-            <Palette components={components} canvas={conflicted ? null : canvas} hidden={paletteHidden} />
+            <Palette
+              ref={paletteRef}
+              searchRef={paletteSearchRef}
+              components={components}
+              canvas={conflicted ? null : canvas}
+              hidden={paletteHidden}
+            />
             {paletteHidden && (
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <button
+                      ref={paletteStripRef}
                       type="button"
                       aria-label="Show components"
                       aria-keyshortcuts="Control+Shift+\ Meta+Shift+\"
