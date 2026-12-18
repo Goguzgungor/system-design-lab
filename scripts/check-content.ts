@@ -5,15 +5,12 @@
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { icons } from "lucide-react";
+import { pascalCase } from "../src/lib/icons";
 import { COMPONENT_IDS } from "../src/lib/content/constants";
 import { parseComponent, parseQuestion, type ParseResult } from "../src/lib/content/parse";
 
 const root = path.resolve(import.meta.dirname, "..", "content");
 const filters = process.argv.slice(2).map((a) => path.basename(a).replace(/\.md$/, ""));
-
-function pascal(kebab: string): string {
-  return kebab.replace(/(^|-)([a-z0-9])/g, (_, __, c: string) => c.toUpperCase());
-}
 
 function listMd(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -42,7 +39,7 @@ console.log(`\nComponents (${componentFiles.length}/${COMPONENT_IDS.length})`);
 for (const f of componentFiles) {
   const r = parseComponent(f, readFileSync(path.join(componentDir, f), "utf8"));
   const extra: string[] = [];
-  if (r.value && !(pascal(r.value.icon) in icons)) extra.push(`icon "${r.value.icon}" is not a lucide icon`);
+  if (r.value && !(pascalCase(r.value.icon) in icons)) extra.push(`icon "${r.value.icon}" is not a lucide icon`);
   report(`components/${f}`, r, extra);
 }
 if (!filters.length) {

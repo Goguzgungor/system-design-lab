@@ -3,6 +3,7 @@
 import { SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
+import { filterItems } from "@/lib/components/filter";
 import type { ComponentCategory } from "@/lib/content/constants";
 
 export interface LibraryItem {
@@ -22,8 +23,8 @@ interface Props {
 export function ComponentLibrary({ items, categories }: Props) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const needle = query.trim().toLowerCase();
-  const visible = needle ? items.filter((i) => i.searchText.includes(needle)) : items;
+  const needle = query.trim();
+  const visible = filterItems(items, query);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -39,7 +40,12 @@ export function ComponentLibrary({ items, categories }: Props) {
 
   // Re-apply the #hash scroll once after hydration in case layout shifted.
   useEffect(() => {
-    const id = decodeURIComponent(window.location.hash.slice(1));
+    let id = "";
+    try {
+      id = decodeURIComponent(window.location.hash.slice(1));
+    } catch {
+      return; // malformed fragment: leave the page where it is
+    }
     if (id) document.getElementById(id)?.scrollIntoView({ block: "start" });
   }, []);
 

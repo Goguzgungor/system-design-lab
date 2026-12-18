@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ComponentCard } from "@/components/library/component-card";
 import { ComponentLibrary, type LibraryItem } from "@/components/library/component-library";
+import { searchTextOf } from "@/lib/components/filter";
 import { COMPONENT_CATEGORIES } from "@/lib/content/constants";
 import { getAllComponents } from "@/lib/content/load";
 import { componentCategoryLabel } from "@/lib/labels";
@@ -13,7 +14,7 @@ export default async function ComponentsPage() {
   const items: LibraryItem[] = (await getAllComponents()).map((doc) => ({
     id: doc.id,
     category: doc.category,
-    searchText: [doc.name, doc.shortLabel, ...doc.aliases, ...doc.examples].join("\n").toLowerCase(),
+    searchText: searchTextOf(doc),
     card: <ComponentCard doc={doc} />,
   }));
   const categories = COMPONENT_CATEGORIES.map((id) => ({ id, label: componentCategoryLabel(id) }));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { QUESTION_CATEGORIES } from "@/lib/content/constants";
-import { categoryLabel, componentCategoryLabel,difficultyLabel, openAttemptsNote, statusFilterLabel, statusLabel, verdictLabel } from "./labels";
+import { categoryLabel, componentCategoryLabel, difficultyLabel, openAttemptsNote, statusFilterLabel, statusLabel, verdictLabel } from "./labels";
 
 describe("labels", () => {
   it("derives readable category names from their ids", () => {
