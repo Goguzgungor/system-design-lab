@@ -4,17 +4,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { cache, Suspense, type ReactNode } from "react";
-import { Score } from "@/components/attempts/evaluation-result";
+import { Score, VerdictBadge } from "@/components/attempts/evaluation-result";
 import { Markdown } from "@/components/markdown/markdown";
 import { AttemptsTable, type AttemptRow } from "@/components/questions/attempts-table";
 import { DifficultyBadge } from "@/components/questions/difficulty-badge";
-import { QuestionStatusLabel } from "@/components/questions/question-status";
+import { QuestionStatusLabel, RevisitMarker } from "@/components/questions/question-status";
 import { StartAttemptButton } from "@/components/questions/start-attempt-button";
 import { RefreshOnReturn } from "@/components/refresh-on-return";
 import { RelativeTime } from "@/components/relative-time";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { computeProgress } from "@/lib/attempts/progress";
+import { computeQuality, needsRevisit } from "@/lib/dashboard/quality";
 import { listAttempts } from "@/lib/attempts/store";
 import { getAllQuestions, getQuestion, toSummary } from "@/lib/content/load";
 import { runContext } from "@/lib/evaluation/run-context";
@@ -38,7 +39,7 @@ const loadAttempts = cache(async (slug: string) => {
   await connection();
   const attempts = await listAttempts(slug);
   const ctx = runContext();
-  return { attempts, progress: computeProgress(attempts)[slug], now: ctx.now, ctx };
+  return { attempts, progress: computeProgress(attempts)[slug], quality: computeQuality(attempts)[slug], now: ctx.now, ctx };
 });
 
 export async function generateMetadata({ params }: PageProps<"/questions/[slug]">): Promise<Metadata> {
@@ -195,11 +196,11 @@ async function HeaderActions({ slug }: { slug: string }) {
 }
 
 async function ProgressProperties({ slug }: { slug: string }) {
-  const { progress, now } = await loadAttempts(slug);
+  const { progress, quality, now } = await loadAttempts(slug);
   return (
     <>
       <Property label="Status">
-        <QuestionStatusLabel status={progress?.status ?? "not-started"} openAttempts={progress?.openAttempts} />
+        <QuestionStatusLabel status={progress?.status ?? "not-started"} quality={quality} openAttempts={progress?.openAttempts} />
         {progress?.lastActivity && (
           <span className="mt-0.5 block text-xs text-muted-foreground">
             Last activity <RelativeTime iso={progress.lastActivity} now={now} />
@@ -207,8 +208,12 @@ async function ProgressProperties({ slug }: { slug: string }) {
         )}
       </Property>
       <Property label="Best score">
-        {progress?.bestScore !== undefined ? (
-          <Score score={progress.bestScore} />
+        {quality ? (
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Score score={Math.round(quality.bestScore)} />
+            {quality.bestVerdict && <VerdictBadge verdict={quality.bestVerdict} />}
+            {needsRevisit(quality) && <RevisitMarker />}
+          </span>
         ) : (
           <span className="text-muted-foreground">—</span>
         )}
