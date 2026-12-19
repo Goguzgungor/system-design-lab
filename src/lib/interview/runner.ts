@@ -13,9 +13,11 @@ import { ClaudeCliError, resolveBin, runClaude, streamClaude } from "@/lib/evalu
 import { renderEvaluationMarkdown } from "@/lib/evaluation/render";
 import { getEvaluation, getEvaluationState } from "@/lib/evaluation/runner";
 import { getSettings } from "@/lib/settings";
+import { canvasQuestions } from "./canvas-questions";
 import { buildDebriefTurnPrompt, buildInterviewTurnPrompt, buildInterviewerSystemPrompt, checkInJsonSchema } from "./prompt";
-import { appendMessages, getConversation } from "./store";
+import { appendMessages, getConversation, getSeenWork, saveSeenWork } from "./store";
 import { CONVERSATION_BUSY, CONVERSATION_CLOSED, REPLY_INTERRUPTED, type ChatMessage, type ConversationState, type Thread } from "./types";
+import { hasChanges, workChanges, type WorkSnapshot } from "./work-changes";
 
 /** How long one interviewer turn (a reply or a check-in) may take. */
 export const TURN_TIMEOUT_MS = 180_000;
@@ -288,12 +290,15 @@ export function retry(slug: string, id: string, thread: Thread): Promise<Convers
 /** What is drawn, readable or not ("?" notes are not part of the design). */
 const liveElementCount = (elements: readonly unknown[]) => designElements(elements).length;
 
-/** The stored diagram as the prompts take it: its text (empty when nothing readable) and how much is on it. */
-async function readDiagram(slug: string, id: string): Promise<{ graphText: string; canvasElements: number }> {
+/**
+ * The stored diagram as the prompts take it: its text (empty when nothing readable), how much is on it,
+ * and the questions of the "?" notes on it (which are not part of it).
+ */
+async function readDiagram(slug: string, id: string): Promise<{ graphText: string; canvasElements: number; canvasQuestions: string[] }> {
   const elements = (await getScene(slug, id))?.elements ?? [];
   const graph = extractGraph(elements);
   const empty = !graph.nodes.length && !graph.edges.length && !graph.looseArrows.length && !graph.annotations.length;
-  return { graphText: empty ? "" : graphToText(graph), canvasElements: liveElementCount(elements) };
+  return { graphText: empty ? "" : graphToText(graph), canvasElements: liveElementCount(elements), canvasQuestions: canvasQuestions(elements) };
 }
 
 /** Everything a turn's prompt needs, read when the turn starts: the latest notes, diagram and transcript. */
@@ -306,7 +311,52 @@ async function turnContext(slug: string, id: string, thread: Thread) {
     readDiagram(slug, id),
   ]);
   if (!question) throw new AttemptNotFoundError(slug, id);
-  return { attempt, question, settings, messages, ...diagram };
+  // The work as this turn reads it, kept with the message it says (see `rememberSeenWork`).
+  const work: WorkSnapshot = { notes: attempt.notes, diagram: diagram.graphText };
+  return { attempt, question, settings, messages, work, ...diagram };
+}
+
+type TurnContext = Awaited<ReturnType<typeof turnContext>>;
+
+/** What every interview turn's prompt takes from its context, besides the mode. */
+const interviewTurnInput = (ctx: TurnContext) => ({
+  question: ctx.question,
+  notes: ctx.attempt.notes,
+  graphText: ctx.graphText,
+  canvasElements: ctx.canvasElements,
+  elapsedSeconds: ctx.attempt.elapsedSeconds,
+  messages: ctx.messages,
+  revealedClarifications: ctx.attempt.revealedClarifications,
+  canvasQuestions: ctx.canvasQuestions,
+});
+
+/**
+ * Keeps the work the interviewer read for its interview message `messageId` (once that message is
+ * stored), so the next check-in can tell what changed since. A failure only costs that: the message
+ * itself is stored.
+ */
+async function rememberSeenWork(slug: string, id: string, messageId: string, work: WorkSnapshot): Promise<void> {
+  try {
+    await saveSeenWork(slug, id, { messageId, work });
+  } catch (err) {
+    console.warn(`interview: couldn't keep what the interviewer read for ${slug}/${id}: ${(err as Error).message}`);
+  }
+}
+
+/** The interviewer's last message of its own in the interview (a reply or a check-in, not an authored answer). */
+const lastOwnMessage = (messages: readonly ChatMessage[]) =>
+  messages.findLast((m) => m.role === "interviewer" && m.kind !== "clarification");
+
+/**
+ * What the candidate changed since the interviewer's last message of its own, from the work kept with
+ * that message. Null when that isn't known: no such message, or none kept for it (a conversation from
+ * before they were kept, say).
+ */
+async function changesSinceLastMessage(slug: string, id: string, ctx: TurnContext) {
+  const last = lastOwnMessage(ctx.messages);
+  if (!last) return null;
+  const seen = await getSeenWork(slug, id);
+  return seen?.messageId === last.id ? workChanges(seen.work, ctx.work) : null;
 }
 
 async function reply(slug: string, id: string, thread: Thread, job: Job, env: JobEnv): Promise<void> {
@@ -314,7 +364,7 @@ async function reply(slug: string, id: string, thread: Thread, job: Job, env: Jo
   const base = { question: ctx.question, notes: ctx.attempt.notes, graphText: ctx.graphText, canvasElements: ctx.canvasElements };
   let prompt: string;
   if (thread === "interview") {
-    prompt = buildInterviewTurnPrompt({ ...base, elapsedSeconds: ctx.attempt.elapsedSeconds, messages: ctx.messages, mode: "reply" });
+    prompt = buildInterviewTurnPrompt({ ...interviewTurnInput(ctx), mode: "reply" });
   } else {
     const [interview, evaluation] = await Promise.all([getConversation(slug, id, "interview"), getEvaluation(slug, id)]);
     if (!evaluation) throw new ConversationClosedError("The debrief opens once the attempt is evaluated");
@@ -339,25 +389,26 @@ async function reply(slug: string, id: string, thread: Thread, job: Job, env: Jo
   const answer = text.trim();
   if (!answer) throw new ClaudeCliError("claude returned an empty reply");
   await appendMessages(slug, id, thread, [{ id: job.messageId, role: "interviewer", text: answer, at: now() }]);
+  if (thread === "interview") await rememberSeenWork(slug, id, job.messageId, ctx.work);
 }
 
 const checkInAnswerSchema = z.object({ interject: z.boolean(), message: z.string() });
 
+/**
+ * A check-in: the interviewer looks at the work and says one thing, or passes. Its last message may still
+ * be waiting for an answer: then it may speak about the work done since, which the prompt lists when it
+ * is known. With nothing written, changed or removed since its last message (only moved, say), it passes
+ * without being asked.
+ */
 async function checkIn(slug: string, id: string, job: Job, env: JobEnv): Promise<void> {
   const ctx = await turnContext(slug, id, "interview");
+  const changes = await changesSinceLastMessage(slug, id, ctx);
+  if (changes && !hasChanges(changes)) return;
   const run = await runClaude({
     // A one-off turn, never resumed; stopped when the candidate speaks first.
     persistSession: false,
     signal: job.superseded.signal,
-    prompt: buildInterviewTurnPrompt({
-      question: ctx.question,
-      notes: ctx.attempt.notes,
-      graphText: ctx.graphText,
-      canvasElements: ctx.canvasElements,
-      elapsedSeconds: ctx.attempt.elapsedSeconds,
-      messages: ctx.messages,
-      mode: "checkin",
-    }),
+    prompt: buildInterviewTurnPrompt({ ...interviewTurnInput(ctx), changes, mode: "checkin" }),
     systemPrompt: buildInterviewerSystemPrompt(),
     jsonSchema: checkInJsonSchema,
     model: ctx.settings.interviewerModel,
@@ -371,13 +422,14 @@ async function checkIn(slug: string, id: string, job: Job, env: JobEnv): Promise
   // Checked right before the append, with no await in between: once the candidate has spoken, it stays unsaid.
   if (!parsed.data.interject || !message || job.superseded.signal.aborted) return;
   // Only while the attempt is open (checked under the lock finishing takes): after Finish it stays unsaid.
-  await appendMessages(
+  const stored = await appendMessages(
     slug,
     id,
     "interview",
     [{ id: job.messageId, role: "interviewer", text: message, at: now(), kind: "checkin" }],
     { ifOpen: true },
   );
+  if (stored.some((m) => m.id === job.messageId)) await rememberSeenWork(slug, id, job.messageId, ctx.work);
 }
 
 /**

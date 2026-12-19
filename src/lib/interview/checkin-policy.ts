@@ -24,7 +24,7 @@ export interface CheckInInput {
   lastInterviewerAt: number | null;
   /** When this tab last asked for a check-in, whether or not the interviewer spoke. */
   lastCheckInAt: number | null;
-  /** The work as it is now (see `workSignature`) and as it was at the last check-in. */
+  /** The work as it is now (see `workSignature`) and as the interviewer last read it (every turn reads it). */
   signature: string;
   lastCheckInSignature: string | null;
   /** An interviewer turn is running, or the candidate's own request is on its way. */
@@ -45,6 +45,10 @@ export interface CheckInInput {
  * Whether the interviewer should take a look at the work now. Only while the candidate is working in
  * view and not talking, never sooner than the interval after opening or after the interviewer last
  * spoke or looked, and only when the work changed since that look. Pure: the workspace asks every tick.
+ *
+ * A question of the interviewer's still waiting for an answer doesn't hold a check-in back: a candidate
+ * who keeps working instead of answering gets a check-in about that new work (the server skips it when
+ * nothing was written, changed or removed since the interviewer's last message; see runner.ts).
  */
 export function shouldCheckIn(input: CheckInInput): boolean {
   if (input.frequency === "off") return false;

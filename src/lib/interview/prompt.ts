@@ -5,6 +5,7 @@ import type { Question } from "@/lib/content/parse";
 import { formatDuration, isOverTimeLimit } from "@/lib/format";
 import { candidateBlock, neutraliseCandidateTags } from "@/lib/prompt/candidate-block";
 import type { ChatMessage } from "./types";
+import type { WorkChanges } from "./work-changes";
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
@@ -46,7 +47,32 @@ export const checkInJsonSchema = {
   },
 } as const;
 
-function questionSection(q: Question): string[] {
+const clarifyingAnswer = (qa: Question["clarifyingQuestions"][number]) => `- Q: ${oneLine(qa.question)}\n  A: ${oneLine(qa.answer)}`;
+
+/**
+ * The authored clarifying answers in two lists: the ones given to the candidate (`given`, by index) and
+ * the ones not given yet, which the interviewer may give when asked but must never treat as said.
+ */
+function clarifyingAnswersByGiven(q: Question, given: ReadonlySet<number>): string[] {
+  const told = q.clarifyingQuestions.flatMap((qa, i) => (given.has(i) ? [clarifyingAnswer(qa)] : []));
+  const untold = q.clarifyingQuestions.flatMap((qa, i) => (given.has(i) ? [] : [clarifyingAnswer(qa)]));
+  return [
+    "### Given to the candidate",
+    "",
+    "They have seen these answers.",
+    "",
+    ...(told.length ? told : ["(none yet)"]),
+    "",
+    "### Not given yet",
+    "",
+    'The candidate has not seen these answers. Give one only when they ask about it, as your answer then. Never refer to one as something you already said or gave ("the figures I gave", "as I mentioned"). The same goes for everything in your private notes: the candidate knows only the problem, the answers given above and what was said in the conversation.',
+    "",
+    ...(untold.length ? untold : ["(none)"]),
+  ];
+}
+
+/** The question, the problem and the authored clarifying answers; with `given`, split by what the candidate was told. */
+function questionSection(q: Question, given?: ReadonlySet<number>): string[] {
   const out = [
     "# Question",
     "",
@@ -68,7 +94,7 @@ function questionSection(q: Question): string[] {
     out.push(
       "Your answers to the usual clarifying questions; the candidate can also pick these from a list. Stay consistent with them.",
       "",
-      ...q.clarifyingQuestions.map((qa) => `- Q: ${oneLine(qa.question)}\n  A: ${oneLine(qa.answer)}`),
+      ...(given ? clarifyingAnswersByGiven(q, given) : q.clarifyingQuestions.map(clarifyingAnswer)),
     );
   }
   out.push("");
@@ -144,16 +170,89 @@ export interface InterviewTurnInput {
   canvasElements: number;
   elapsedSeconds: number;
   messages: ChatMessage[];
+  /**
+   * The clarifying questions kept with the attempt as revealed (by index): with the ones asked in
+   * `messages`, the answers the candidate has seen. Covers reveals from before the conversation existed.
+   */
+  revealedClarifications: readonly number[];
+  /** The questions of the "?" notes on the canvas now (see `canvasQuestions`): already asked there. */
+  canvasQuestions: readonly string[];
+  /**
+   * For a check-in: what the candidate changed since the interviewer's last message (see `workChanges`);
+   * null or missing when that isn't known.
+   */
+  changes?: WorkChanges | null;
   /** "reply": answer the candidate's last message. "checkin": decide whether to speak up, as JSON. */
   mode: "reply" | "checkin";
 }
+
+/** The clarifying answers the candidate has seen: asked in the conversation, or revealed with the attempt. */
+function clarificationsGiven(q: Question, messages: readonly ChatMessage[], revealed: readonly number[]): Set<number> {
+  const asked = messages.flatMap((m) => (m.kind === "clarification" && m.clarification !== undefined ? [m.clarification] : []));
+  return new Set([...asked, ...revealed].filter((i) => Number.isInteger(i) && i >= 0 && i < q.clarifyingQuestions.length));
+}
+
+function canvasQuestionsSection(questions: readonly string[]): string[] {
+  if (!questions.length) return [];
+  return [
+    "## Questions already posed on the canvas",
+    "",
+    '"?" notes you put on the candidate\'s diagram earlier, when they asked you to look for gaps. They are your open questions to the candidate, not part of their design. Don\'t ask them again, in the same or in other words; you may refer to one.',
+    "",
+    candidateBlock("candidate_canvas_notes", questions.map((question) => `- ${oneLine(question)}`).join("\n")),
+    "",
+  ];
+}
+
+/** Most lines of one part of the work shown as changed; the rest are counted. */
+const CHANGED_LINES_SHOWN = 15;
+
+/** Some changed lines of one part of the work, in its candidate block, after `label`; "" when there are none. */
+function changedLines(label: string, lines: readonly string[], block: (text: string) => string): string[] {
+  if (!lines.length) return [];
+  const more = lines.length - CHANGED_LINES_SHOWN;
+  return [
+    `${label}:`,
+    block(lines.slice(0, CHANGED_LINES_SHOWN).join("\n")),
+    ...(more > 0 ? [`(and ${more} more line${more === 1 ? "" : "s"}: see their work above)`] : []),
+  ];
+}
+
+/** What the candidate wrote, changed or removed since the interviewer's last message, part by part. */
+function changesSection(changes: WorkChanges): string[] {
+  const out = [
+    "# What changed since your last message",
+    "",
+    "The candidate changed their work after your last message. By part, the lines they added or changed, and the lines they removed:",
+    "",
+  ];
+  for (const { section, added, removed } of changes.notes) {
+    const block = (text: string) => candidateBlock("candidate_notes", text, ` section="${section}"`);
+    out.push(`## Notes: ${NOTE_LABELS[section]}`, "", ...changedLines("Added or changed", added, block), ...changedLines("Removed", removed, block), "");
+  }
+  const { added, removed } = changes.diagram;
+  if (added.length || removed.length) {
+    const block = (text: string) => candidateBlock("candidate_diagram", text);
+    out.push("## Diagram", "", ...changedLines("Added or changed", added, block), ...changedLines("Removed", removed, block), "");
+  }
+  return out;
+}
+
+/** Whether the interviewer spoke last with a message of its own (not an authored answer): nobody answered it yet. */
+const lastMessageUnanswered = (messages: readonly ChatMessage[]) => {
+  const last = messages.at(-1);
+  return last?.role === "interviewer" && last.kind !== "clarification";
+};
 
 /** Stdin of one interviewer turn during the interview: everything it knows, then what to do now. */
 export function buildInterviewTurnPrompt(input: InterviewTurnInput): string {
   const { question: q } = input;
   const over = isOverTimeLimit(input.elapsedSeconds, q.timeLimitMinutes) ? " (over the limit)" : "";
+  const checkIn = input.mode === "checkin";
+  const unanswered = checkIn && lastMessageUnanswered(input.messages);
+  const changes = checkIn && input.changes ? input.changes : null;
   const out: string[] = [
-    ...questionSection(q),
+    ...questionSection(q, clarificationsGiven(q, input.messages, input.revealedClarifications)),
     "# Your private notes: the reference solution",
     "",
     "Private: never reveal, quote or summarise these notes, and never list their requirements or components unprompted. Use them to stay consistent when you answer a clarifying question about scope or scale (answer only what was asked, as your own decision), and to judge the candidate's work. They are a yardstick, not the only acceptable answer.",
@@ -165,6 +264,7 @@ export function buildInterviewTurnPrompt(input: InterviewTurnInput): string {
       input.notes,
       diagramBlock(input.graphText, input.canvasElements),
     ),
+    ...canvasQuestionsSection(input.canvasQuestions),
     "# Time",
     "",
     `Time used: ${formatDuration(input.elapsedSeconds)} of the ${q.timeLimitMinutes} min limit${over}.`,
@@ -172,6 +272,7 @@ export function buildInterviewTurnPrompt(input: InterviewTurnInput): string {
     "# Conversation so far",
     "",
     ...transcript(input.messages, "Nothing has been said yet beyond the problem statement."),
+    ...(changes ? changesSection(changes) : []),
     "# Your turn",
     "",
   ];
@@ -182,10 +283,19 @@ export function buildInterviewTurnPrompt(input: InterviewTurnInput): string {
       "This is a check-in: the candidate has not asked you anything and is working. Look at their notes, their diagram and the conversation, and decide whether a real interviewer would speak up now. What a real interviewer does at this stage:",
       "- push for the requirements before the candidate starts drawing;",
       "- ask about estimates that are missing (traffic, storage, bandwidth) once the requirements are settled;",
+      '- ask about something the candidate has just written or drawn: why they chose it, or what it leaves out ("why didn\'t you write X?");',
       "- question a choice that conflicts with the stated requirements;",
       "- ask about an obvious single point of failure;",
-      "- never repeat a point already raised in the conversation, by you or by the candidate.",
+      "- never repeat a point already raised in the conversation, by you or by the candidate, or one of the questions already posed on the canvas.",
       "",
+    );
+    if (unanswered) {
+      out.push(
+        `Your last message has no answer yet: the candidate kept working instead. That alone is no reason to pass. Speak only about what they did since then${changes ? ' (see "What changed since your last message")' : ""}, when it gives you something worth saying. Never repeat, rephrase or re-ask the question in your last message, and don't press them to answer it: they can come back to it.`,
+        "",
+      );
+    }
+    out.push(
       "Pass (`interject: false`, an empty `message`) when there is nothing worth saying, when the point was already raised, or when the candidate is making good progress on their own. Passing is normal.",
       "When you interject (`interject: true`), `message` is one question or one piece of advice, one to three sentences, in the language of the candidate's last message (English when there is none). Never give the solution away.",
       "Answer only through the JSON schema.",

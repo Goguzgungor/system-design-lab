@@ -62,6 +62,16 @@ describe("shouldCheckIn", () => {
     expect(shouldCheckIn({ ...passing, signature: "same", lastCheckInSignature: "same" })).toBe(false);
   });
 
+  it("checks in after the interviewer's own unanswered question once the candidate kept working, after the usual gap", () => {
+    // The interviewer asked something (its reply read the work as "asked"); the candidate worked on instead of answering.
+    const asked = { ...passing, lastInterviewerAt: passing.now - CHECK_IN_INTERVALS.occasional.gapMs, lastCheckInSignature: "asked" };
+    expect(shouldCheckIn({ ...asked, signature: "worked on" })).toBe(true);
+    // Nothing new since that question: silent, as before.
+    expect(shouldCheckIn({ ...asked, signature: "asked" })).toBe(false);
+    // And never sooner than the gap after it.
+    expect(shouldCheckIn({ ...asked, signature: "worked on", lastInterviewerAt: passing.now - 60_000 })).toBe(false);
+  });
+
   it("stops after two failed check-ins in a row", () => {
     expect(MAX_FAILED_CHECK_INS).toBe(2);
     expect(shouldCheckIn({ ...passing, failedCheckIns: 1 })).toBe(true);
