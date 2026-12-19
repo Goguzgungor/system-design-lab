@@ -1,6 +1,9 @@
+"use client";
+
 import { useId } from "react";
 import { CandidateMessage, InterviewerMessage } from "@/components/interview/message-list";
-import type { ChatMessage } from "@/lib/interview/types";
+import { useConversation } from "@/components/interview/use-conversation";
+import type { ChatMessage, ConversationState } from "@/lib/interview/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -51,7 +54,7 @@ function Clarification({ question, answer }: { question?: string; answer?: strin
  * problem statement aside), with each authored clarifying question and its answer kept compact.
  * Nothing when nothing was said.
  */
-export function InterviewTranscript({ messages }: { messages: readonly ChatMessage[] }) {
+export function InterviewTranscript({ messages, replying = false }: { messages: readonly ChatMessage[]; replying?: boolean }) {
   const headingId = useId();
   if (messages.length === 0) return null;
   return (
@@ -81,8 +84,23 @@ export function InterviewTranscript({ messages }: { messages: readonly ChatMessa
               </article>
             ),
           )}
+          {replying && (
+            <p aria-live="polite" className="text-[12px] text-muted-foreground">
+              The interviewer is still replying to your last message…
+            </p>
+          )}
         </div>
       </div>
     </section>
   );
+}
+
+/**
+ * The transcript of `initial` (the interview as the server read it), following a reply still running when
+ * the attempt was finished (it is stored after Finish): the thread is read until that reply is in, then
+ * no more (see `useConversation`; nothing is ever posted from here).
+ */
+export function LiveInterviewTranscript({ slug, attemptId, initial }: { slug: string; attemptId: string; initial: ConversationState }) {
+  const { state } = useConversation(slug, attemptId, "interview", initial);
+  return <InterviewTranscript messages={state.messages} replying={state.pending?.kind === "reply"} />;
 }

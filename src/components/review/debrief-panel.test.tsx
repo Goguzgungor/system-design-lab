@@ -135,6 +135,38 @@ describe("DebriefPanel", () => {
     expect(reevaluate()).toBeNull();
   });
 
+  it("holds “Run again” and “Re-evaluate” while the interviewer is replying, says why, and frees them once it replied", async () => {
+    const FOLLOW_UP = msg("d3", "candidate", "And the cache: my notes say write-through.");
+    const ANSWER = msg("d4", "interviewer", "Yes, write-through is there.");
+    const replying: ConversationState = { messages: [DISPUTE, REPLY, FOLLOW_UP], pending: { kind: "reply", partial: "" }, error: null };
+    let settled = false;
+    vi.mocked(getConversationRequest).mockImplementation(async () =>
+      settled ? { messages: [DISPUTE, REPLY, FOLLOW_UP, ANSWER], pending: null, error: null } : replying,
+    );
+    render(<Page debrief={replying} />);
+    const runAgain = () => screen.getByRole("button", { name: "Run again" });
+    const WHY = /Wait for the interviewer's reply: a new evaluation reads the whole discussion/;
+
+    await waitFor(() => expect(runAgain().getAttribute("aria-disabled")).toBe("true"));
+    expect(reevaluate()!.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(runAgain());
+    fireEvent.click(reevaluate()!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(startMock).not.toHaveBeenCalled();
+    // Why, on hover (they stay focusable so it can be read).
+    fireEvent.pointerEnter(runAgain(), { pointerType: "mouse" });
+    fireEvent.mouseEnter(runAgain());
+    fireEvent.pointerMove(runAgain(), { pointerType: "mouse" });
+    fireEvent.mouseMove(runAgain());
+    expect((await screen.findByText(WHY, {}, { timeout: 2000 })).textContent).toMatch(WHY);
+
+    settled = true;
+    await waitFor(() => expect(debriefRegion()!.textContent).toContain(ANSWER.text), { timeout: 3000 });
+    await waitFor(() => expect(runAgain().getAttribute("aria-disabled")).toBeNull());
+    expect((runAgain() as HTMLButtonElement).disabled).toBe(false);
+    expect(reevaluate()!.getAttribute("aria-disabled")).toBeNull();
+  });
+
   it("says the evaluation already reads the discussion when it ran after the last reply", () => {
     const after = { ...EVALUATED, summary: { ...done, startedAt: "2026-12-19T10:15:00.000Z" } };
     render(<Page state={after} debrief={{ messages: [DISPUTE, REPLY], pending: null, error: null }} />);

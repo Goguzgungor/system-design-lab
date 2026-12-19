@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api/attempts-client";
-import { CONVERSATION_CLOSED, REPLY_INTERRUPTED } from "./types";
+import { CONVERSATION_CLOSED, CONVERSATION_UNREADABLE, REPLY_INTERRUPTED } from "./types";
 import { conversationErrorView, failedTurn, interviewerModelHint, messagePreview, requestErrorMessage } from "./view";
 import type { ChatMessage } from "./types";
 
@@ -35,6 +35,13 @@ describe("conversationErrorView", () => {
     for (const raw of ["claude returned an empty reply", "claude exited with code 2: boom", "Failed to fetch"]) {
       expect(conversationErrorView(raw, "reply")).toEqual({ message: "Something went wrong.", hint: null });
     }
+  });
+
+  it("says a thread whose saved file can't be read takes no more messages, and the work is safe", () => {
+    expect(conversationErrorView(CONVERSATION_UNREADABLE, "reply")).toEqual({
+      message: "This conversation's saved file can't be read, so new messages can't be added. Your drawing and notes are safe.",
+      hint: null,
+    });
   });
 
   it("shows the interrupted-reply message as it is", () => {
@@ -91,6 +98,13 @@ describe("requestErrorMessage", () => {
     expect(requestErrorMessage(new TypeError("Failed to fetch"))).toBe("Couldn't reach the server. Try again in a moment.");
     expect(requestErrorMessage(new ApiError("x", 404))).toBe("This attempt can't be found anymore.");
     expect(requestErrorMessage(new ApiError("x", 500))).toBe("Something went wrong. Try again in a moment.");
+  });
+
+  it("says when the conversation's saved file can't be read", () => {
+    const corrupt = new ApiError("Corrupt data file data/attempts/x/interview.json: fix or remove it", 500, "corrupt-file");
+    expect(requestErrorMessage(corrupt)).toBe(
+      "This conversation's saved file can't be read, so new messages can't be added. Your drawing and notes are safe.",
+    );
   });
 
   it("shows a closed thread's reason, which is written for the candidate", () => {

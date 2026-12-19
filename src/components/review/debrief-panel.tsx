@@ -1,16 +1,17 @@
 "use client";
 
 import { LoaderCircleIcon, MessagesSquareIcon, RotateCwIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Composer } from "@/components/interview/composer";
-import { SettingsLink, TurnError } from "@/components/interview/interview-panel";
+import { SettingsLink, TurnError, isUnreadableThread } from "@/components/interview/interview-panel";
 import { MessageList } from "@/components/interview/message-list";
 import { useConversation } from "@/components/interview/use-conversation";
-import { Button } from "@/components/ui/button";
+import { composerDraftKey } from "@/lib/interview/composer-draft";
 import type { ChatMessage, ConversationState } from "@/lib/interview/types";
 import { conversationErrorView, failedTurn } from "@/lib/interview/view";
 import { cn } from "@/lib/utils";
 import { useEvaluationRun, type EvaluationRun } from "./evaluation-panel";
+import { HeldButton } from "./held-button";
 import { MESSAGE_COLUMN } from "./interview-transcript";
 
 /**
@@ -48,6 +49,12 @@ function Debrief({
 }) {
   const conversation = useConversation(slug, attemptId, "debrief", initial);
   const { state, busy } = conversation;
+  // The evaluation panel holds new runs while a reply is coming (they read the whole discussion).
+  const { setReplying } = run;
+  useEffect(() => {
+    setReplying(busy);
+    return () => setReplying(false);
+  }, [busy, setReplying]);
   const headingId = useId();
   const [retrying, setRetrying] = useState(false);
 
@@ -63,6 +70,7 @@ function Debrief({
   // A new run reads the debrief as it stands, so the discussion waits for it.
   const reevaluating = run.phase === "running";
   const error = state.error && !state.pending ? conversationErrorView(state.error, failedTurn(state.messages)) : null;
+  const unreadable = isUnreadableThread(state.error);
   const shown = state.messages.length > 0 || state.pending !== null || error !== null;
   const replied = state.messages.some((m) => m.role === "interviewer");
   const unread = hasUnreadReply(state.messages, run.currentSince);
@@ -85,7 +93,14 @@ function Debrief({
           messages={state.messages}
           pending={state.pending}
           after={
-            error && <TurnError message={error.message} hint={error.hint} onRetry={() => void retry()} retrying={retrying || busy} />
+            error && (
+              <TurnError
+                message={error.message}
+                hint={error.hint}
+                onRetry={unreadable ? undefined : () => void retry()}
+                retrying={retrying || busy}
+              />
+            )
           }
         />
       )}
@@ -93,9 +108,10 @@ function Debrief({
         <div className={cn(MESSAGE_COLUMN, "flex flex-col gap-2.5")}>
           <Composer
             onSend={conversation.send}
-            disabled={reevaluating || run.unavailable}
+            disabled={reevaluating || run.unavailable || unreadable}
             disabledReason={
-              reevaluating ? (
+              // An unreadable thread says why above.
+              unreadable ? null : reevaluating ? (
                 "The interviewer is evaluating your attempt again; the discussion continues when it's done."
               ) : (
                 <>
@@ -104,6 +120,7 @@ function Debrief({
               )
             }
             busy={busy}
+            draftKey={composerDraftKey(slug, attemptId, "debrief")}
             placeholder="Which gap or score do you disagree with, and why?"
           />
           {replied && !reevaluating && (
@@ -114,10 +131,16 @@ function Debrief({
                   : "The evaluation above includes this discussion."}
               </p>
               {unread && (
-                <Button variant="outline" size="sm" onClick={run.reevaluate} disabled={busy || run.starting || run.unavailable}>
+                <HeldButton
+                  variant="outline"
+                  size="sm"
+                  onClick={run.reevaluate}
+                  disabled={run.starting || run.unavailable}
+                  heldFor={run.heldFor}
+                >
                   {run.starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
                   Re-evaluate with this discussion
-                </Button>
+                </HeldButton>
               )}
             </div>
           )}

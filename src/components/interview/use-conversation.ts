@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import { ApiError } from "@/lib/api/attempts-client";
 import { getConversationRequest, isConversationBusy, postConversationRequest } from "@/lib/api/conversation-client";
 import type { ConversationPost } from "@/lib/api/schemas";
-import { CANDIDATE_MESSAGE_MAX, type ConversationState, type Thread } from "@/lib/interview/types";
+import { isUnreadable } from "@/lib/interview/error-copy";
+import { CANDIDATE_MESSAGE_MAX, CONVERSATION_UNREADABLE, type ConversationState, type Thread } from "@/lib/interview/types";
 import { requestErrorMessage } from "@/lib/interview/view";
 
 /** How often the thread is read while an interviewer turn is running. */
@@ -69,6 +70,10 @@ function useTabVisible(): boolean {
  * A pending check-in is silent: it doesn't make the thread busy, and anything the candidate does takes
  * over from it (the server drops it). A message sent while a reply is still running (from another tab)
  * is refused with 409: the toast says the interviewer is still answering, and the thread is read again.
+ *
+ * A thread whose saved file the server can't read takes no more messages, and asking again won't help:
+ * once a read or a post finds that, its `error` is `CONVERSATION_UNREADABLE` and nothing is read, posted
+ * or checked in again (until the page is loaded again).
  */
 export function useConversation(
   slug: string,
@@ -98,17 +103,29 @@ export function useConversation(
     setState(next);
   }, []);
 
+  /** The saved file can't be read: the thread shows what it has, and says so. */
+  const markUnreadable = useCallback(() => {
+    apply({ messages: stateRef.current.messages, pending: null, error: CONVERSATION_UNREADABLE });
+  }, [apply]);
+  const unreadable = () => stateRef.current.error === CONVERSATION_UNREADABLE;
+
   /** Reads the thread; resolves false when the answer was dropped as out of date. */
   const read = useCallback(
     async (signal?: AbortSignal): Promise<boolean> => {
       const generation = generationRef.current;
-      const next = await getConversationRequest(slug, attemptId, thread, signal);
+      let next: ConversationState;
+      try {
+        next = await getConversationRequest(slug, attemptId, thread, signal);
+      } catch (err) {
+        if (isUnreadable(err) && !signal?.aborted) markUnreadable();
+        throw err;
+      }
       // A candidate action or a post under way has a newer answer coming (and shows its message already).
       if (signal?.aborted || generation !== generationRef.current || inFlightRef.current || postingRef.current) return false;
       apply(next);
       return true;
     },
-    [slug, attemptId, thread, apply],
+    [slug, attemptId, thread, apply, markUnreadable],
   );
 
   const refetch = useCallback(() => {
@@ -164,13 +181,14 @@ export function useConversation(
       refetch();
     } else {
       toast.error(what, { description: requestErrorMessage(err) });
-      if (err instanceof ApiError && err.status === 409) refetch();
+      if (isUnreadable(err)) markUnreadable();
+      else if (err instanceof ApiError && err.status === 409) refetch();
     }
   };
 
   const send = async (text: string): Promise<boolean> => {
     const trimmed = text.trim();
-    if (!trimmed || trimmed.length > CANDIDATE_MESSAGE_MAX || inFlightRef.current) return false;
+    if (!trimmed || trimmed.length > CANDIDATE_MESSAGE_MAX || inFlightRef.current || unreadable()) return false;
     if (replyRunning()) {
       toast(STILL_ANSWERING);
       return false;
@@ -197,7 +215,7 @@ export function useConversation(
   };
 
   const clarify = async (index: number): Promise<void> => {
-    if (inFlightRef.current) return;
+    if (inFlightRef.current || unreadable()) return;
     if (replyRunning()) {
       toast(STILL_ANSWERING);
       return;
@@ -213,7 +231,7 @@ export function useConversation(
   };
 
   const retry = async (): Promise<void> => {
-    if (inFlightRef.current) return;
+    if (inFlightRef.current || unreadable()) return;
     startCandidateAction();
     try {
       await beforeTurn();
@@ -228,7 +246,7 @@ export function useConversation(
   };
 
   const checkIn = async (): Promise<boolean> => {
-    if (inFlightRef.current || stateRef.current.pending) return false;
+    if (inFlightRef.current || stateRef.current.pending || unreadable()) return false;
     try {
       await beforeTurn();
       if (inFlightRef.current || stateRef.current.pending) return false;
@@ -237,6 +255,7 @@ export function useConversation(
       // Silent, like the check-in itself: a busy thread means a turn is running anyway.
       if (isConversationBusy(err)) refetch();
       else optionsRef.current.onTurnEnd?.("checkin", false);
+      if (isUnreadable(err)) markUnreadable();
       return false;
     }
   };
@@ -265,8 +284,9 @@ export function useConversation(
           (applied) => {
             if (!applied && !controller.signal.aborted) schedule(POLL_MS);
           },
-          () => {
-            if (!controller.signal.aborted) schedule(Math.min(delay * 2, 10_000));
+          (err: unknown) => {
+            // An unreadable file stays unreadable: no more reads (see `markUnreadable`).
+            if (!controller.signal.aborted && !isUnreadable(err)) schedule(Math.min(delay * 2, 10_000));
           },
         );
       }, delay);

@@ -10,16 +10,13 @@ import {
   SceneChangedError,
   isValidAttemptId,
 } from "@/lib/attempts/store";
-import { SCENE_CHANGED } from "@/lib/attempts/types";
+import { CORRUPT_FILE, SCENE_CHANGED } from "@/lib/attempts/types";
 import { questionExists } from "@/lib/content/load";
 import { foreignRequestReason } from "./request-guard";
 
 export function jsonError(status: number, message: string, code?: string): Response {
   return Response.json(code ? { error: message, code } : { error: message }, { status });
 }
-
-/** The `code` of the 500 for a data file that can't be read; the workspace stops retrying on it. */
-export const CORRUPT_FILE = "corrupt-file";
 
 class BadRequestError extends Error {}
 

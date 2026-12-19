@@ -1,9 +1,20 @@
 "use client";
 
 import { ArrowUpIcon } from "lucide-react";
-import { useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { readComposerDraft, writeComposerDraft } from "@/lib/interview/composer-draft";
 import { CANDIDATE_MESSAGE_MAX } from "@/lib/interview/types";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +22,17 @@ import { cn } from "@/lib/utils";
 const LENGTH_WARNING_AT = 0.9;
 
 const formatCount = (n: number) => n.toLocaleString("en-US");
+
+function sessionStore(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    // Storage disabled for this site.
+    return null;
+  }
+}
+
+const neverChanges = () => () => {};
 
 export interface ComposerHandle {
   focus(): void;
@@ -20,7 +42,9 @@ export interface ComposerHandle {
  * Where the candidate writes to the interviewer. Enter sends, Shift+Enter starts a new line. A message
  * over the limit can't be sent, and says so (nothing typed is cut). `disabled` turns it off with
  * `disabledReason` shown; `busy` keeps it open for typing but holds the send (the interviewer is still
- * answering). The text is cleared on send and comes back if the message wasn't taken.
+ * answering). The text is cleared on send and comes back if the message wasn't taken. With `draftKey`
+ * (see `composerDraftKey`), what is typed is kept in the tab's sessionStorage until it is sent, so a
+ * reload doesn't lose it.
  */
 export function Composer({
   onSend,
@@ -32,6 +56,7 @@ export function Composer({
   label = "Message the interviewer",
   actions,
   onDraftChange,
+  draftKey,
   ref,
 }: {
   onSend: (text: string) => Promise<boolean> | boolean;
@@ -45,9 +70,18 @@ export function Composer({
   actions?: ReactNode;
   /** Whether there is text in the box: the candidate is in the middle of writing. */
   onDraftChange?: (hasText: boolean) => void;
+  /** Where the draft is kept in the tab's sessionStorage; none without it. */
+  draftKey?: string;
   ref?: Ref<ComposerHandle>;
 }) {
-  const [text, setText] = useState("");
+  // The stored draft is read after hydration (the server has none); typing takes over from it.
+  const stored = useSyncExternalStore(
+    neverChanges,
+    () => (draftKey ? readComposerDraft(sessionStore(), draftKey) : ""),
+    () => "",
+  );
+  const [typed, setTyped] = useState<string | null>(null);
+  const text = typed ?? stored;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
   const lengthId = useId();
@@ -57,19 +91,36 @@ export function Composer({
   const tooLong = length > CANDIDATE_MESSAGE_MAX;
   const canSend = !disabled && !busy && length > 0 && !tooLong;
 
-  const change = (next: string) => {
-    if (Boolean(next.trim()) !== Boolean(text.trim())) onDraftChange?.(Boolean(next.trim()));
-    setText(next);
+  const keep = (next: string) => {
+    if (draftKey) writeComposerDraft(sessionStore(), draftKey, next);
   };
+  const change = (next: string) => {
+    setTyped(next);
+    keep(next);
+  };
+
+  // The workspace hears whether there is a draft, a stored one included (no check-in interrupts it).
+  const hasText = Boolean(text.trim());
+  const onDraftChangeRef = useRef(onDraftChange);
+  useEffect(() => {
+    onDraftChangeRef.current = onDraftChange;
+  });
+  useEffect(() => {
+    onDraftChangeRef.current?.(hasText);
+  }, [hasText]);
 
   async function submit() {
     if (!canSend) return;
     const sent = text;
     change("");
     const ok = await onSend(sent);
+    if (ok) return;
     // Back in the box, unless something new was typed meanwhile.
-    if (!ok) setText((current) => (current ? current : sent));
-    if (!ok) onDraftChange?.(true);
+    setTyped((current) => {
+      const restored = current ? current : sent;
+      keep(restored);
+      return restored;
+    });
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {

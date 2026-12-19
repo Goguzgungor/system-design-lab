@@ -10,16 +10,13 @@ import {
   sendSceneBeacon,
 } from "@/lib/api/attempts-client";
 import { sceneSavedSince } from "@/lib/attempts/scene-version";
-import type { StoredScene } from "@/lib/attempts/types";
+import { CORRUPT_FILE, type StoredScene } from "@/lib/attempts/types";
 import { applyAttemptPatch, attemptPatch, type AttemptFields } from "@/lib/workspace/attempt-patch";
 import { drawingSignature } from "@/lib/workspace/scene";
 import { createSaveQueue, type SaveError, type SaveState } from "@/lib/workspace/save-queue";
 
 /** Statuses worth retrying although they are 4xx: the server is busy or slow, not refusing the data. */
 const TRANSIENT_4XX = new Set([408, 425, 429]);
-
-/** The server's `code` for a data file it can't read (a 500 that retrying won't fix). */
-const CORRUPT_FILE = "corrupt-file";
 
 /**
  * A save the server refused (validation, unknown attempt) or can't store (its file is corrupt): sending

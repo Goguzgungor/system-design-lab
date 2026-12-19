@@ -33,6 +33,7 @@ import type { Difficulty } from "@/lib/content/constants";
 import type { QA } from "@/lib/content/parse";
 import type { CheckInFrequency, ConversationState } from "@/lib/interview/types";
 import { workSignature } from "@/lib/interview/work-signature";
+import { composerDraftKey } from "@/lib/interview/composer-draft";
 import { isEmptyAttempt } from "@/lib/review/empty-attempt";
 import { attemptHref, questionHref, reviewHref } from "@/lib/routes";
 import type { AttemptFields } from "@/lib/workspace/attempt-patch";
@@ -532,7 +533,7 @@ export function Workspace({
   // The interview (see `useInterview`): the conversation, the check-ins, and the clarifying questions
   // asked there kept as revealed.
   const evaluator = useEvaluatorStatus();
-  const { conversation, onDraftChange } = useInterview({
+  const { conversation, onDraftChange, hasDraft } = useInterview({
     slug,
     attemptId,
     initial: initialConversation,
@@ -729,7 +730,7 @@ export function Workspace({
           )}
           <div aria-hidden className="h-4 w-px bg-border" />
           <Timer stopwatch={stopwatch} timeLimitMinutes={question.timeLimitMinutes} />
-          <FinishDialog onFinish={finish} isEmpty={isEmpty} />
+          <FinishDialog onFinish={finish} isEmpty={isEmpty} hasUnsent={hasDraft} />
         </div>
       </header>
 
@@ -759,7 +760,9 @@ export function Workspace({
                 conversation={conversation}
                 available={!evaluator.unavailable}
                 onDraftChange={onDraftChange}
+                draftKey={composerDraftKey(slug, attemptId, "interview")}
                 onAtBottomChange={notices.onAtBottomChange}
+                revealed={attempt.revealedClarifications}
               />
             </ResizablePanel>
             <ResizableHandle />

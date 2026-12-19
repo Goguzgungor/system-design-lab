@@ -39,6 +39,12 @@ export const CONVERSATION_BUSY = "conversation-busy";
 export const CONVERSATION_CLOSED = "conversation-closed";
 
 /**
+ * The `error` of a thread whose saved file can't be read: no message can be added and retrying won't help
+ * (see `failureCopy` for what it says). Set by the pages and the client, never stored.
+ */
+export const CONVERSATION_UNREADABLE = "conversation-unreadable";
+
+/**
  * The `error` of a thread whose last message is the candidate's with no turn running: the reply never
  * came (the server restarted meanwhile, say). Written for the candidate: shown as it is.
  */

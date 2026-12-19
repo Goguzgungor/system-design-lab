@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/attempts-client";
 import { getConversationRequest, postConversationRequest } from "@/lib/api/conversation-client";
 import type { QA } from "@/lib/content/parse";
-import { CANDIDATE_MESSAGE_MAX, CONVERSATION_BUSY, type ChatMessage, type ConversationState } from "@/lib/interview/types";
+import {
+  CANDIDATE_MESSAGE_MAX,
+  CONVERSATION_BUSY,
+  CONVERSATION_UNREADABLE,
+  type ChatMessage,
+  type ConversationState,
+} from "@/lib/interview/types";
 import { InterviewPanel } from "./interview-panel";
 import { useConversation } from "./use-conversation";
 
@@ -34,14 +40,29 @@ const msg = (id: string, role: ChatMessage["role"], text: string, extra: Partial
 });
 const EMPTY: ConversationState = { messages: [], pending: null, error: null };
 
-function Harness({ initial = EMPTY, available = true }: { initial?: ConversationState; available?: boolean }) {
+function Harness({
+  initial = EMPTY,
+  available = true,
+  revealed,
+}: {
+  initial?: ConversationState;
+  available?: boolean;
+  revealed?: number[];
+}) {
   const conversation = useConversation("url-shortener", "20261219-100000-abcd", "interview", initial);
   return (
-    <InterviewPanel problem={PROBLEM} clarifications={CLARIFICATIONS} conversation={conversation} available={available} />
+    <InterviewPanel
+      problem={PROBLEM}
+      clarifications={CLARIFICATIONS}
+      conversation={conversation}
+      available={available}
+      revealed={revealed}
+    />
   );
 }
 
 const composer = () => screen.getByRole("textbox", { name: "Message the interviewer" });
+const UNREADABLE = "This conversation's saved file can't be read, so new messages can't be added. Your drawing and notes are safe.";
 const sendButton = () => screen.getByRole("button", { name: "Send" });
 
 beforeEach(() => {
@@ -82,6 +103,27 @@ describe("InterviewPanel", () => {
     await screen.findByText("Not by default.");
     expect(screen.queryByRole("button", { name: CLARIFICATIONS[1].question })).toBeNull();
     expect(screen.getByRole("button", { name: CLARIFICATIONS[0].question })).toBeTruthy();
+  });
+
+  it("shows the clarifying questions revealed before the interview (v1) as answered, with no chip for them", () => {
+    render(<Harness revealed={[1]} />);
+    const log = screen.getByRole("log", { name: "Conversation" });
+    expect(log.textContent).toContain(CLARIFICATIONS[1].question);
+    expect(log.textContent).toContain(CLARIFICATIONS[1].answer);
+    expect(screen.queryByRole("button", { name: CLARIFICATIONS[1].question })).toBeNull();
+    expect(screen.getByRole("button", { name: CLARIFICATIONS[0].question })).toBeTruthy();
+    cleanup();
+
+    // One asked in the conversation shows once, where it was asked; an index out of range is ignored.
+    const asked = [
+      msg("q", "candidate", CLARIFICATIONS[0].question, { kind: "clarification", clarification: 0 }),
+      msg("a", "interviewer", CLARIFICATIONS[0].answer, { kind: "clarification", clarification: 0 }),
+    ];
+    render(<Harness initial={{ ...EMPTY, messages: asked }} revealed={[0, 1, 9]} />);
+    const text = screen.getByRole("log", { name: "Conversation" }).textContent ?? "";
+    expect(text.split(CLARIFICATIONS[0].question)).toHaveLength(2);
+    expect(text.indexOf(CLARIFICATIONS[1].question)).toBeLessThan(text.indexOf(CLARIFICATIONS[0].question));
+    expect(screen.queryByRole("group", { name: "Clarifying questions" })).toBeNull();
   });
 
   it("sends on Enter and keeps Shift+Enter for a new line", async () => {
@@ -196,6 +238,29 @@ describe("InterviewPanel", () => {
       }),
     );
     expect(JSON.stringify(toast.error.mock.calls)).not.toMatch(/invalid input|fetch/i);
+  });
+
+  it("says when the conversation's saved file can't be read: nothing more can be sent, nothing to retry", () => {
+    render(<Harness initial={{ messages: [], pending: null, error: CONVERSATION_UNREADABLE }} />);
+    expect(screen.getByRole("alert").textContent).toContain(UNREADABLE);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect((composer() as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: CLARIFICATIONS[0].question }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "How am I doing?" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.body.textContent).not.toMatch(/conversation-unreadable|corrupt/i);
+  });
+
+  it("stops sending once the server says the saved file can't be read, and says so in the candidate's terms", async () => {
+    postMock.mockRejectedValue(new ApiError("Corrupt data file data/attempts/x/interview.json: fix or remove it", 500, "corrupt-file"));
+    render(<Harness />);
+    fireEvent.change(composer(), { target: { value: "Can I shard by user id?" } });
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't send your message", { description: UNREADABLE }));
+    expect(screen.getByRole("alert").textContent).toContain(UNREADABLE);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect((composer() as HTMLTextAreaElement).disabled).toBe(true);
+    // What was typed is kept.
+    expect((composer() as HTMLTextAreaElement).value).toBe("Can I shard by user id?");
   });
 
   it("without the interviewer, disables the composer and says why; the chips still work", async () => {

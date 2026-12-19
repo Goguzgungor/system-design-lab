@@ -190,6 +190,19 @@ describe("useInterview check-in memory", () => {
     expect(checkIns()).toBe(2);
   });
 
+  it("stops checking in once the conversation's saved file can't be read", async () => {
+    postMock.mockRejectedValue(new ApiError("Corrupt data file data/x/interview.json: fix or remove it", 500, "corrupt-file"));
+    render(<Page />);
+    page.work = "drew a load balancer";
+    await ticksUntil(firstAfterMs);
+    expect(checkIns()).toBe(1);
+    for (const work of ["added a cache", "added a queue", "added replicas"]) {
+      page.work = work;
+      await advance(gapMs + CHECK_IN_TICK_MS);
+    }
+    expect(checkIns()).toBe(1);
+  });
+
   it("asks once at a time: no second check-in while the first is on its way", async () => {
     let answer: (state: ConversationState) => void = () => {};
     postMock.mockImplementation(() => new Promise((resolve) => (answer = resolve)));

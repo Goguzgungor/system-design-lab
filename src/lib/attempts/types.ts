@@ -69,6 +69,9 @@ export interface Attempt {
   evaluation?: EvaluationSummary;
 }
 
+/** The `code` of the 500 for a data file that can't be read: retrying won't fix it, so nothing retries it. */
+export const CORRUPT_FILE = "corrupt-file";
+
 /** The `error` of the 409 a scene save gets when another tab saved a newer drawing since this tab's base. */
 export const SCENE_CHANGED = "scene-changed";
 

@@ -49,6 +49,13 @@ describe("gapsErrorMessage", () => {
     expect(gapsErrorMessage(new TypeError("Load failed"))).toBe("Couldn't reach the server. Try again in a moment.");
   });
 
+  it("says when the conversation's saved file can't be read", () => {
+    const corrupt = new ApiError("Corrupt data file data/attempts/x/interview.json: fix or remove it", 500, "corrupt-file");
+    expect(gapsErrorMessage(corrupt)).toBe(
+      "This conversation's saved file can't be read, so the interviewer can't look for gaps. Your drawing and notes are safe.",
+    );
+  });
+
   it("does not blame the connection for what went wrong in the page", () => {
     expect(gapsErrorMessage(new Error("invalid order key: a40"))).toBe("Something went wrong. Try again in a moment.");
     expect(gapsErrorMessage(new TypeError("Cannot read properties of undefined (reading 'x')"))).toBe(

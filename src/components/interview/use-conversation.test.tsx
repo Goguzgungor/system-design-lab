@@ -2,8 +2,9 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/attempts-client";
 import { getConversationRequest } from "@/lib/api/conversation-client";
-import type { ConversationState } from "@/lib/interview/types";
+import { CONVERSATION_UNREADABLE, type ConversationState } from "@/lib/interview/types";
 import { POLL_MS, useConversation } from "./use-conversation";
 
 vi.mock("@/lib/api/conversation-client", async (importOriginal) => ({
@@ -85,5 +86,29 @@ describe("useConversation polling", () => {
     expect(getMock).toHaveBeenCalledTimes(3);
     await poll(2);
     expect(getMock).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe("useConversation with a saved file that can't be read", () => {
+  function Shown() {
+    const { state } = useConversation("url-shortener", "20261219-100000-abcd", "interview", replying());
+    return <p data-testid="error">{state.error ?? ""}</p>;
+  }
+
+  it("stops reading at once (retrying won't help) and says the thread can't be read", async () => {
+    getMock.mockRejectedValue(new ApiError("Corrupt data file data/x/interview.json: fix or remove it", 500, "corrupt-file"));
+    const { getByTestId } = render(<Shown />);
+    await poll(1);
+    expect(getMock).toHaveBeenCalledTimes(1);
+    await advance(60_000);
+    expect(getMock).toHaveBeenCalledTimes(1);
+    expect(getByTestId("error").textContent).toBe(CONVERSATION_UNREADABLE);
+  });
+
+  it("keeps trying, a little later each time, after any other failed read", async () => {
+    getMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    render(<Shown />);
+    await advance(60_000);
+    expect(getMock.mock.calls.length).toBeGreaterThan(3);
   });
 });

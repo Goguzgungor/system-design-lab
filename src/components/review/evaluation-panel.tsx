@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { CliErrorFix, EvaluatorStatusLine, useEvaluatorStatus } from "@/components/evaluator-status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { HeldButton } from "./held-button";
 import {
   Dialog,
   DialogClose,
@@ -57,7 +58,17 @@ export interface EvaluationRun {
   starting: boolean;
   /** Asks for a new run that reads the discussion: the panel's own start, confirming first like "Run again". */
   reevaluate: () => void;
+  /**
+   * The debrief tells whether the interviewer is replying in it: a new run waits for the reply, as it reads
+   * the whole discussion (see `REPLY_PENDING`).
+   */
+  setReplying: (replying: boolean) => void;
+  /** Why a new run can't start now, if it can't: the debrief's reply is still coming. */
+  heldFor: string | null;
 }
+
+/** Why "Run again" and "Re-evaluate with this discussion" wait while the debrief's reply is still coming. */
+export const REPLY_PENDING = "Wait for the interviewer's reply: a new evaluation reads the whole discussion.";
 
 const EvaluationRunContext = createContext<EvaluationRun | null>(null);
 
@@ -203,13 +214,20 @@ export function EvaluationPanel({
   }
 
   const startDisabled = starting || unavailable;
+  // A new run reads the whole debrief: it waits for a reply still coming there.
+  const [debriefReplying, setDebriefReplying] = useState(false);
+  const heldFor = debriefReplying ? REPLY_PENDING : null;
   const run: EvaluationRun = {
     phase: view.phase,
     evaluated: Boolean(view.current ?? view.previous),
     currentSince: view.current && view.summary ? view.summary.startedAt : null,
     unavailable,
     starting,
-    reevaluate: () => requestStart("debrief"),
+    reevaluate: () => {
+      if (!heldFor) requestStart("debrief");
+    },
+    setReplying: setDebriefReplying,
+    heldFor,
   };
   const fromDebrief = confirmFor === "debrief" && !empty;
   const startErrorNote = startError && (
@@ -227,10 +245,10 @@ export function EvaluationPanel({
             Interviewer evaluation
           </h2>
           {view.phase === "done" && (
-            <Button variant="outline" size="sm" onClick={() => requestStart()} disabled={startDisabled}>
+            <HeldButton variant="outline" size="sm" onClick={() => requestStart()} disabled={startDisabled} heldFor={heldFor}>
               {starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
               Run again
-            </Button>
+            </HeldButton>
           )}
         </div>
 
@@ -296,10 +314,10 @@ export function EvaluationPanel({
                 </AlertDescription>
               </Alert>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <Button onClick={() => requestStart()} disabled={startDisabled}>
+                <HeldButton onClick={() => requestStart()} disabled={startDisabled} heldFor={heldFor}>
                   {starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
                   Try again
-                </Button>
+                </HeldButton>
                 {statusLine}
               </div>
               {startErrorNote}

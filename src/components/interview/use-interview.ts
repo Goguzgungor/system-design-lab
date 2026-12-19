@@ -53,6 +53,8 @@ export interface Interview {
   conversation: Conversation;
   /** Whether the composer holds a draft: no check-in interrupts one. */
   onDraftChange: (hasText: boolean) => void;
+  /** Whether the composer holds a message not sent yet (finishing would leave it unsaid). */
+  hasDraft: () => boolean;
 }
 
 /**
@@ -143,6 +145,7 @@ export function useInterview(options: InterviewOptions): Interview {
   const onDraftChange = useCallback((hasText: boolean) => {
     composingRef.current = hasText;
   }, []);
+  const hasDraft = useCallback(() => composingRef.current, []);
 
   const openedAtRef = useRef<number | null>(null);
   // A check-in asked for, until the server answers.
@@ -185,5 +188,5 @@ export function useInterview(options: InterviewOptions): Interview {
     return () => window.clearInterval(timer);
   }, [frequency]);
 
-  return { conversation, onDraftChange };
+  return { conversation, onDraftChange, hasDraft };
 }

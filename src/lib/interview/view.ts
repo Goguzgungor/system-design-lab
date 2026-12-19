@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api/attempts-client";
-import { cliErrorHint } from "@/lib/evaluation/view";
-import { CONVERSATION_CLOSED, REPLY_INTERRUPTED, type ChatMessage } from "./types";
+import { failureCopy, interviewerFailure, requestFailure, type FailureCopy } from "./error-copy";
+import { CONVERSATION_CLOSED, CONVERSATION_UNREADABLE, REPLY_INTERRUPTED, type ChatMessage } from "./types";
 
 /** The kind of turn an error belongs to. */
 export type FailedTurn = "reply" | "checkin";
@@ -13,37 +13,17 @@ export function failedTurn(messages: readonly ChatMessage[]): FailedTurn {
   return messages.at(-1)?.role === "candidate" ? "reply" : "checkin";
 }
 
-export interface ConversationErrorView {
-  message: string;
-  /** What to do about it, when the candidate can do something. */
-  hint: string | null;
-}
+export type ConversationErrorView = FailureCopy;
 
 /**
  * What the conversation says about a failed turn. The server's reason is technical (the CLI's exit,
- * its stderr); the conversation never shows it, only what it means for the candidate. The Settings
- * page's status line shows the technical reason. The interrupted-reply message is already written for
- * the candidate and shows as it is.
+ * its stderr); the conversation never shows it, only what it means for the candidate (see
+ * `failureCopy`). The Settings page's status line shows the technical reason. The interrupted-reply
+ * message is already written for the candidate and shows as it is.
  */
 export function conversationErrorView(error: string, turn: FailedTurn): ConversationErrorView {
   if (error === REPLY_INTERRUPTED) return { message: error, hint: null };
-  const checkIn = turn === "checkin";
-  switch (cliErrorHint(error)) {
-    case "login":
-      return {
-        message: checkIn ? "The interviewer couldn't check in." : "The interviewer couldn't answer.",
-        hint: "Sign-in needed: check Settings",
-      };
-    case "timeout":
-      return {
-        message: checkIn ? "The interviewer's check-in took too long." : "The interviewer took too long to answer.",
-        hint: null,
-      };
-    case "install":
-      return { message: "The interviewer is unavailable: check Settings", hint: null };
-  }
-  if (/could not start claude/i.test(error)) return { message: "The interviewer is unavailable: check Settings", hint: null };
-  return { message: "Something went wrong.", hint: null };
+  return failureCopy(error === CONVERSATION_UNREADABLE ? "unreadable" : interviewerFailure(error), turn);
 }
 
 /**
@@ -53,18 +33,8 @@ export function conversationErrorView(error: string, turn: FailedTurn): Conversa
  * the candidate and shows as it is. A busy thread has its own toast (see `useConversation`).
  */
 export function requestErrorMessage(err: unknown): string {
-  if (!(err instanceof ApiError)) return "Couldn't reach the server. Try again in a moment.";
-  if (err.status === 409 && err.code === CONVERSATION_CLOSED) return err.message;
-  switch (err.status) {
-    case 400:
-      return "That wasn't accepted. Reload the page and try again.";
-    case 404:
-      return "This attempt can't be found anymore.";
-    case 409:
-      return "The conversation changed meanwhile. It's up to date now.";
-    default:
-      return "Something went wrong. Try again in a moment.";
-  }
+  if (err instanceof ApiError && err.status === 409 && err.code === CONVERSATION_CLOSED) return err.message;
+  return failureCopy(requestFailure(err), "request").message;
 }
 
 /** How much of an interviewer message a notification shows. */
