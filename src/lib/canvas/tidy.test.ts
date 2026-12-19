@@ -374,6 +374,13 @@ describe("tidyElements on a messy drawing", () => {
     }
   });
 
+  it("says “Already tidy” when run again: nothing comes back changed, the shape joined to a node included", () => {
+    const once = tidied();
+    const twice = tidied(once);
+    const changed = twice.filter((el, i) => el !== once[i]).map((el) => el.id);
+    expect(changed).toEqual([]);
+  });
+
   it("changes nothing when run again", () => {
     const once = tidied();
     const twice = tidied(once);
@@ -555,3 +562,123 @@ function crossesBox(points: Point[], b: Box): boolean {
 
 const lengthOf = (points: Point[]) =>
   points.reduce((sum, p, i) => (i ? sum + Math.hypot(p.x - points[i - 1].x, p.y - points[i - 1].y) : 0), 0);
+
+describe("tidyElements and the shapes joined to the graph", () => {
+  it("keeps a shape joined to a node in a frame inside that frame, laid out next to its node", () => {
+    const input = scene();
+    // An unlabelled box (no node) in the frame, joined to the database by an arrow.
+    const box = { ...input.find((e) => e.id === "auth")!, id: "cache", x: 520, y: 640, frameId: "backend", boundElements: [{ type: "arrow", id: "a-cache" }] };
+    input.find((e) => e.id === "db")!.boundElements.push({ type: "arrow", id: "a-cache" });
+    input.push(box, { ...edge("a-cache", "db", "cache"), frameId: "backend" });
+    const after = byId(tidied(input));
+    const [frame, cache, db] = [boxOf(after.get("backend")!), boxOf(after.get("cache")!), boxOf(after.get("db")!)];
+    expect(inside(cache, frame)).toBe(true);
+    // In the column after the database (past the ? note and the image that go with it in the frame).
+    expect(cache.minX).toBeGreaterThan(db.maxX);
+    for (const id of [...NODES, "fm", "frame-icon"]) expect(overlap(cache, boxOf(after.get(id)!)), id).toBe(false);
+    const points = absolute(after.get("a-cache")!);
+    expect(offOutline(points[0], db)).toBeLessThanOrEqual(1);
+    expect(offOutline(points[points.length - 1], cache)).toBeLessThanOrEqual(1);
+    expect(extractGraph([...after.values()])).toEqual(extractGraph(input));
+  });
+
+  it("lays out joined shapes that join each other in a cycle, each once, and is done", () => {
+    const input = scene();
+    const base = input.find((e) => e.id === "auth")!;
+    // logo → box2 → box3 → logo: neither box is a node, and the chain comes back to where it started.
+    input.push(
+      { ...base, id: "box2", x: 1600, y: 900, boundElements: [{ type: "arrow", id: "a-2" }, { type: "arrow", id: "a-3" }] },
+      { ...base, id: "box3", x: 1800, y: 1100, boundElements: [{ type: "arrow", id: "a-3" }, { type: "arrow", id: "a-4" }] },
+      edge("a-2", JOINED.shape, "box2"),
+      edge("a-3", "box2", "box3"),
+      edge("a-4", "box3", JOINED.shape),
+    );
+    input.find((e) => e.id === JOINED.shape)!.boundElements.push({ type: "arrow", id: "a-2" }, { type: "arrow", id: "a-4" });
+    const after = byId(tidied(input));
+    const shapes = [...NODES, JOINED.shape, "box2", "box3"];
+    for (let i = 0; i < shapes.length; i++) {
+      for (let j = i + 1; j < shapes.length; j++) {
+        expect(overlap(boxOf(after.get(shapes[i])!), boxOf(after.get(shapes[j])!)), `${shapes[i]} / ${shapes[j]}`).toBe(false);
+      }
+    }
+    for (const id of ["box2", "box3"]) for (const rest of REST) expect(boxOf(after.get(id)!).maxY).toBeLessThan(boxOf(after.get(rest)!).minY);
+    expect(extractGraph([...after.values()])).toEqual(extractGraph(input));
+    // Run again, it is already tidy.
+    const once = tidied(input);
+    expect(tidied(once).filter((el, i) => el !== once[i]).map((el) => el.id)).toEqual([]);
+  });
+});
+
+describe("tidyElements and groups", () => {
+  /** Puts `ids` in group `group` (outermost last, as Excalidraw keeps them). */
+  const group = (elements: El[], group: string, ids: string[]) => {
+    for (const el of elements) if (ids.includes(el.id)) el.groupIds = [...(el.groupIds ?? []), group];
+  };
+  const freeText = (id: string, x: number, y: number): El => ({
+    ...scene().find((e) => e.id === "far-note")!,
+    id,
+    x,
+    y,
+    text: id,
+    originalText: id,
+  });
+  const smallBox = (id: string, x: number, y: number): El => ({ ...scene().find((e) => e.id === "auth")!, id, x, y, width: 40, height: 40, boundElements: null });
+
+  it("moves what is grouped with a node with that node, however far from it, and keeps room for it", () => {
+    const input = scene();
+    // The load balancer's caption 150 units below it and a badge off to its left: grouped with it.
+    input.push(freeText("lb-caption", 120, 520), smallBox("lb-badge", -100, 300));
+    group(input, "g-lb", ["lb", "lb-label", "lb-caption", "lb-badge"]);
+    const before = byId(input);
+    const after = byId(tidied(input));
+    const lb = delta(before.get("lb")!, after.get("lb")!);
+    expect(Math.hypot(lb.x, lb.y)).toBeGreaterThan(1);
+    for (const id of ["lb-label", "lb-caption", "lb-badge"]) expectMove(delta(before.get(id)!, after.get(id)!), lb);
+    for (const id of ["lb-caption", "lb-badge"]) {
+      for (const node of NODES) {
+        if (node !== "lb") expect(overlap(boxOf(after.get(id)!), boxOf(after.get(node)!)), `${id} / ${node}`).toBe(false);
+      }
+    }
+    // Run again, it is already tidy.
+    const once = [...after.values()];
+    expect(tidied(once).filter((el, i) => el !== once[i]).map((el) => el.id)).toEqual([]);
+  });
+
+  it("moves a nested group inside a node's group as one block, with the node", () => {
+    const input = scene();
+    input.push(smallBox("icon-a", 100, 420), smallBox("icon-b", 150, 420));
+    group(input, "g-icons", ["icon-a", "icon-b"]);
+    group(input, "g-lb", ["lb", "lb-label", "icon-a", "icon-b"]);
+    const before = byId(input);
+    const after = byId(tidied(input));
+    const lb = delta(before.get("lb")!, after.get("lb")!);
+    for (const id of ["icon-a", "icon-b"]) expectMove(delta(before.get(id)!, after.get(id)!), lb);
+  });
+
+  it("moves a group with no node as one block, with what is left over, though one of its parts is next to a node", () => {
+    const input = scene();
+    // A legend: one line of it right under the database (close enough to go with it on its own), the
+    // other far away.
+    input.push(freeText("legend-1", 330, 690), freeText("legend-2", 1200, 900));
+    group(input, "g-legend", ["legend-1", "legend-2"]);
+    const before = byId(input);
+    const out = tidied(input);
+    const after = byId(out);
+    const moved = ["legend-1", "legend-2", ...REST].map((id) => delta(before.get(id)!, after.get(id)!));
+    for (const d of moved) expectMove(d, moved[0]);
+    const layout = union(out.filter((e) => !e.isDeleted && ![...REST, "legend-1", "legend-2"].includes(e.id)).map(boxOf));
+    for (const id of ["legend-1", "legend-2"]) expect(boxOf(after.get(id)!).minY).toBeGreaterThan(layout.maxY);
+  });
+
+  it("keeps a group with no node drawn inside a node with that node", () => {
+    const input = scene();
+    // Two marks drawn inside the client box, grouped.
+    input.push(smallBox("mark-a", 525, 45), smallBox("mark-b", 655, 45));
+    for (const el of input) if (el.id === "mark-a" || el.id === "mark-b") Object.assign(el, { width: 20, height: 20 });
+    group(input, "g-marks", ["mark-a", "mark-b"]);
+    const before = byId(input);
+    const after = byId(tidied(input));
+    const client = delta(before.get("client")!, after.get("client")!);
+    for (const id of ["mark-a", "mark-b"]) expectMove(delta(before.get(id)!, after.get(id)!), client);
+  });
+});

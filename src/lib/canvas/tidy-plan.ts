@@ -1,5 +1,5 @@
 import { graphElements } from "./extract";
-import { area, boundsOf, contains, distanceTo, gapBetween, isEl, type El } from "./geometry";
+import { area, boundsOf, contains, distanceTo, gapBetween, isEl, union, type Bounds, type El } from "./geometry";
 import { elementsById, isMarker } from "./markers";
 
 /**
@@ -96,14 +96,13 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
   // The node something goes with: free text whose centre is inside a node or near it, anything else
   // drawn entirely inside one (the innermost).
   const nodeBounds = new Map(graphNodes.map((id) => [id, boundsOf(get(id))]));
-  const nodeFor = (el: El, candidates: readonly string[]): string | undefined => {
-    if (isFrame(el) || el.type === "selection") return undefined;
-    const own = boundsOf(el);
+  /** The node of `candidates` that what takes up `own` goes with (text: by its centre, see above). */
+  const nodeForBounds = (own: Bounds, text: boolean, candidates: readonly string[]): string | undefined => {
     let best: { id: string; distance: number; area: number } | undefined;
     for (const id of candidates) {
       const node = nodeBounds.get(id)!;
       let distance: number;
-      if (el.type === "text") {
+      if (text) {
         distance = distanceTo({ x: (own.minX + own.maxX) / 2, y: (own.minY + own.maxY) / 2 }, node);
         if (distance > NEAR_NODE) continue;
       } else {
@@ -116,6 +115,8 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
     }
     return best?.id;
   };
+  const nodeFor = (el: El, candidates: readonly string[]): string | undefined =>
+    isFrame(el) || el.type === "selection" ? undefined : nodeForBounds(boundsOf(el), el.type === "text", candidates);
   // Shapes joined to the graph by arrows (bound at both ends; a note's arrow does not count), directly or
   // through each other: laid out with it. Not one inside a node (it goes with the node), nor one in a
   // frame the layout does not place (it goes with its frame).
@@ -161,9 +162,8 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
   ];
   const edges = new Set(layoutEdges.map((e) => e.arrowId));
 
-  /** The nearest of a frame's nodes: what anything else in the frame goes with. */
-  const nearestOf = (el: El, candidates: readonly string[]): string => {
-    const own = boundsOf(el);
+  /** The nearest of a frame's (or a group's) nodes to what takes up `own`: what it goes with. */
+  const nearestOf = (own: Bounds, candidates: readonly string[]): string => {
     return candidates.reduce((best, id) =>
       gapBetween(own, nodeBounds.get(id)!) < gapBetween(own, nodeBounds.get(best)!) ? id : best,
     );
@@ -180,6 +180,40 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
   };
   const isNote = (el: El) => marker(el) && el.type !== "arrow" && el.type !== "text";
 
+  // Excalidraw's groups (an element's `groupIds`, innermost first), with their members and their nodes.
+  const groupsOf = (el: El): string[] => (Array.isArray(el.groupIds) ? el.groupIds.filter((g): g is string => typeof g === "string") : []);
+  const groupMembers = new Map<string, El[]>();
+  for (const el of live) for (const g of groupsOf(el)) groupMembers.set(g, [...(groupMembers.get(g) ?? []), el]);
+  const groupNodes = new Map([...groupMembers].map(([g, members]) => [g, members.flatMap((m) => (isNode.has(m.id as string) ? [m.id as string] : []))]));
+  /**
+   * What a grouped element goes with, so its group stays together; undefined when it is in no group. Its
+   * largest group without a node moves as one block (or just the element, when its own group has a node):
+   * with a node of the innermost group around it that has one (the one it goes with, else the nearest);
+   * else where something drawn as that block would go (inside a node, in a frame), or with the rest.
+   */
+  const groupOwner = (el: El): string | undefined => {
+    const groups = groupsOf(el);
+    if (!groups.length || isFrame(el) || marker(el)) return undefined;
+    const withNode = groups.findIndex((g) => groupNodes.get(g)!.length > 0);
+    const blockGroup = withNode === -1 ? groups.at(-1) : groups[withNode - 1];
+    const block = blockGroup ? groupMembers.get(blockGroup)! : [el];
+    const own = union(block.map(boundsOf));
+    const text = block.every((m) => m.type === "text");
+    if (withNode !== -1) {
+      const nodes = groupNodes.get(groups[withNode])!;
+      return nodeForBounds(own, text, nodes) ?? nearestOf(own, nodes);
+    }
+    const inNode = nodeForBounds(own, text, nodeIds);
+    if (inNode) return inNode;
+    const frames = new Set(block.map(frameOf));
+    const frame = frames.size === 1 ? [...frames][0] : undefined;
+    if (frame && frameNodes.has(frame)) {
+      const members = frameNodes.get(frame)!;
+      return nodeForBounds(own, text, members) ?? nearestOf(own, members);
+    }
+    return frame ?? REST;
+  };
+
   /** What an element goes with: another element's id, or REST; null for an arrow bound at both ends. */
   const ownerOf = (el: El): string | null => {
     const container = str(el.containerId);
@@ -189,13 +223,15 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
       if (start && end && start !== end) return null;
       if (start ?? end) return (start ?? end)!;
     }
+    const grouped = groupOwner(el);
+    if (grouped) return grouped;
     const frame = frameOf(el);
     if (frame && frameNodes.has(frame)) {
       // In a frame around nodes: with one of its nodes, so the frame keeps it and the layout makes room.
       const members = frameNodes.get(frame)!;
       const anchor = isNote(el) ? noteAnchor(el) : undefined;
       if (anchor && members.includes(anchor)) return anchor;
-      return nodeFor(el, members) ?? nearestOf(el, members);
+      return nodeFor(el, members) ?? nearestOf(boundsOf(el), members);
     }
     if (frame) return frame;
     if (isFrame(el)) return REST;

@@ -32,6 +32,8 @@ import { boundId, planTidy, REST, type Plan } from "./tidy-plan";
  *   free text whose centre is inside the node or within 40 units of it, anything else drawn entirely
  *   inside it, an arrow bound at one end to it. So does anything in a frame around nodes (with the
  *   nearest of them).
+ * - A group (Excalidraw's `groupIds`) stays together: what is grouped with a node moves with it, a
+ *   group without a node moves as one block (with a node when it is drawn inside one, else with the rest).
  * - Edges get the routed points, from outline to outline, with their bindings kept (focused on the
  *   shapes' middles, as the routes are). Elbow arrows become plain ones. An edge's label goes to its new
  *   middle, where the layout made room for it and where Excalidraw puts it.
