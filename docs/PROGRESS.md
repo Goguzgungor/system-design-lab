@@ -68,3 +68,13 @@ From the final review of the post-gate work:
 - Verbatim quote check errs towards "paraphrase": map `↔` to `<->`, strip leading "...", ignore
   `*`/`_` emphasis (src/lib/evaluation/evidence.ts).
 - Dead code: `getProgress()` in src/lib/attempts/store.ts has no callers.
+
+## v2 — interactive interview (spec: `docs/superpowers/specs/2026-12-19-v2-interactive-interview-design.md`; plan: `docs/superpowers/plans/2026-12-19-v2-interactive-interview.md`; branch `v2`)
+- [x] T1 recognisable component badges and Primary DB (Writes)
+- [x] T2 conversation store, runner and API
+- [x] T3 interview panel: chips, composer, check-ins, "How am I doing?", settings
+- [x] T4 fair grading that reads the interview; transcript and debrief on the review page ("Re-evaluate with this discussion")
+- [x] T5 canvas assistant: Tidy up and Find gaps
+- [x] T6 documentation and full verification
+- [ ] Acceptance gate (same rule as above): verify v2 end to end in a real browser, then an independent evaluator agent uses it as a candidate would and judges whether it is genuinely good and useful. Not good enough means keep improving and re-run; stop only when it approves.
+- Decisions taken on the owner's behalf during v2 are in `docs/rulings.md`.
