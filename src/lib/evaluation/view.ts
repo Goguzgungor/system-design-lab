@@ -1,4 +1,5 @@
 import type { EvaluationSummary } from "@/lib/attempts/types";
+import { THREADS, type Thread } from "@/lib/interview/types";
 import { verdictLabel } from "@/lib/labels";
 import {
   DIMENSIONS,
@@ -135,6 +136,16 @@ export function cliErrorHint(error: string): CliErrorHint | null {
   if (/claude CLI not found|\bENOENT\b/i.test(error)) return "install";
   if (/\btimed out after\b/i.test(error)) return "timeout";
   return null;
+}
+
+const UNREADABLE_THREAD_NOTE: Record<Thread, string> = {
+  interview: "The interview conversation couldn't be read, so this evaluation didn't include it.",
+  debrief: "The discussion with the interviewer couldn't be read, so this evaluation didn't include it.",
+};
+
+/** What the evaluation went without, one line per thread that couldn't be read when grading. */
+export function unreadableThreadNotes({ unreadableThreads }: Pick<EvaluationResult, "unreadableThreads">): string[] {
+  return THREADS.filter((t) => unreadableThreads?.includes(t)).map((t) => UNREADABLE_THREAD_NOTE[t]);
 }
 
 /** Critical first, then major, then minor; the evaluator's order within a severity. */

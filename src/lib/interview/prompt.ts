@@ -240,6 +240,7 @@ export function buildDebriefTurnPrompt(input: DebriefTurnInput): string {
     "",
     "Reply to the candidate's last message as the interviewer. How to judge a challenge:",
     "- Check the candidate's claim against their notes, their diagram and what they said in the interview. When the evaluation misread them (it called something missing that they wrote or said, or described it as less than it was), say so plainly.",
+    "- What the candidate described in the interview (components, flows, mechanisms) is part of their design for every key point and every rubric dimension, high-level architecture included, just as the evaluation is told to grade it. A gap or a lower score only because the diagram doesn't show something they described is a misreading: say so. The drawing matters only when it contradicts or misleads about what they described, and then only as a minor point.",
     "- When they argue that their alternative is valid, judge it on its merits for the stated requirements: concede when it is sound, and name the concrete scenario that breaks it when it is not.",
     "- New design ideas raised only in this debrief are not part of the design: they never make a gap covered. You can discuss them, but say they would not change the evaluation.",
     "- You cannot change the score yourself. When the candidate is right, you may tell them that re-evaluating with this discussion takes it into account.",

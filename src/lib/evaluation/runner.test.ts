@@ -438,12 +438,21 @@ describe("startEvaluation with the conversation", () => {
     process.env.FAKE_CLAUDE_GAP_EVIDENCE = "hash the long URL with a salt and retry on a collision";
     await startEvaluation(SLUG, a.id);
     expect((await settled(a.id)).status).toBe("done");
-    expect((await getEvaluation(SLUG, a.id))?.gaps[0]).toMatchObject({ verbatim: true });
+    // Found only in what they said: shown as "You said:", so the source is saved with the result.
+    expect((await getEvaluation(SLUG, a.id))?.gaps[0]).toMatchObject({ verbatim: true, quotedFrom: "said" });
 
     process.env.FAKE_CLAUDE_GAP_EVIDENCE = "collisions are unhandled, but I said salt and retry";
     await startEvaluation(SLUG, a.id);
     expect((await settled(a.id)).status).toBe("done");
-    expect((await getEvaluation(SLUG, a.id))?.gaps[0]).toMatchObject({ verbatim: false });
+    const fromDebrief = (await getEvaluation(SLUG, a.id))?.gaps[0];
+    expect(fromDebrief).toMatchObject({ verbatim: false });
+    expect(fromDebrief).not.toHaveProperty("quotedFrom");
+
+    // A quote of the notes is written, conversation or not.
+    delete process.env.FAKE_CLAUDE_GAP_EVIDENCE;
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect((await getEvaluation(SLUG, a.id))?.gaps[0]).toMatchObject({ verbatim: true, quotedFrom: "written" });
   });
 
   it("grades without the conversation when interview.json can't be read, with a warning", async () => {
@@ -454,7 +463,20 @@ describe("startEvaluation with the conversation", () => {
     expect((await settled(a.id)).status).toBe("done");
     expect((await calls())[0].prompt).not.toContain("# Interview conversation");
     expect(evaluatorWarnings(warn).join("\n")).toMatch(/interview\.json/);
+    // Recorded with the result, so the review can say that the evaluation went without it.
+    expect((await getEvaluation(SLUG, a.id))?.unreadableThreads).toEqual(["interview"]);
+    expect(await fs.readFile(path.join(attemptDir(SLUG, a.id), "evaluation.md"), "utf8")).toContain(
+      "The interview conversation couldn't be read, so this evaluation didn't include it.",
+    );
     warn.mockRestore();
+  });
+
+  it("records no unread thread when every thread could be read, or there is none", async () => {
+    const a = await finishedAttempt();
+    await appendMessages(SLUG, a.id, "interview", interview);
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect(await getEvaluation(SLUG, a.id)).not.toHaveProperty("unreadableThreads");
   });
 });
 

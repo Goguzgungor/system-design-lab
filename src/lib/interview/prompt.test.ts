@@ -183,6 +183,14 @@ describe("buildDebriefTurnPrompt", () => {
     expect(prompt).toMatch(/concede/i);
   });
 
+  it("counts a design described in the interview for the architecture too, drawn or not, as the evaluation does", () => {
+    expect(prompt).toMatch(
+      /What the candidate described in the interview \(components, flows, mechanisms\) is part of their design for every key point and every rubric dimension, high-level architecture included/,
+    );
+    expect(prompt).toMatch(/A gap or a lower score only because the diagram doesn't show something they described is a misreading/);
+    expect(prompt).toMatch(/only when it contradicts or misleads about what they described, and then only as a minor point/);
+  });
+
   it("lets the interviewer refer to the reference, which the candidate now sees", () => {
     expect(prompt).toContain("## High-Level Design");
     expect(prompt).toMatch(/candidate can see it now/i);

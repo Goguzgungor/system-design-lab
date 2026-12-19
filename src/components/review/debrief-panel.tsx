@@ -11,6 +11,7 @@ import type { ChatMessage, ConversationState } from "@/lib/interview/types";
 import { conversationErrorView, failedTurn } from "@/lib/interview/view";
 import { cn } from "@/lib/utils";
 import { useEvaluationRun, type EvaluationRun } from "./evaluation-panel";
+import { MESSAGE_COLUMN } from "./interview-transcript";
 
 /**
  * Whether the discussion has an interviewer reply that the current evaluation has not read: one after its
@@ -80,6 +81,7 @@ function Debrief({
       {shown && (
         <MessageList
           className="max-h-[28rem]"
+          contentClassName={MESSAGE_COLUMN}
           messages={state.messages}
           pending={state.pending}
           after={
@@ -87,37 +89,39 @@ function Debrief({
           }
         />
       )}
-      <div className={cn("flex flex-col gap-2.5 px-4 pt-3 pb-4", shown && "border-t")}>
-        <Composer
-          onSend={conversation.send}
-          disabled={reevaluating || run.unavailable}
-          disabledReason={
-            reevaluating ? (
-              "The interviewer is evaluating your attempt again; the discussion continues when it's done."
-            ) : (
-              <>
-                The interviewer is unavailable: check <SettingsLink />.
-              </>
-            )
-          }
-          busy={busy}
-          placeholder="Which gap or score do you disagree with, and why?"
-        />
-        {replied && !reevaluating && (
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <p className="max-w-prose text-[12px] text-muted-foreground">
-              {unread
-                ? "Replies here don't change the scores. A new evaluation reads this discussion; ideas first raised here don't count as covered."
-                : "The evaluation above includes this discussion."}
-            </p>
-            {unread && (
-              <Button variant="outline" size="sm" onClick={run.reevaluate} disabled={busy || run.starting || run.unavailable}>
-                {run.starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
-                Re-evaluate with this discussion
-              </Button>
-            )}
-          </div>
-        )}
+      <div className={cn("px-4 pt-3 pb-4", shown && "border-t")}>
+        <div className={cn(MESSAGE_COLUMN, "flex flex-col gap-2.5")}>
+          <Composer
+            onSend={conversation.send}
+            disabled={reevaluating || run.unavailable}
+            disabledReason={
+              reevaluating ? (
+                "The interviewer is evaluating your attempt again; the discussion continues when it's done."
+              ) : (
+                <>
+                  The interviewer is unavailable: check <SettingsLink />.
+                </>
+              )
+            }
+            busy={busy}
+            placeholder="Which gap or score do you disagree with, and why?"
+          />
+          {replied && !reevaluating && (
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <p className="max-w-prose text-[12px] text-muted-foreground">
+                {unread
+                  ? "Replies here don't change the scores. A new evaluation reads this discussion; ideas first raised here don't count as covered."
+                  : "The evaluation above includes this discussion."}
+              </p>
+              {unread && (
+                <Button variant="outline" size="sm" onClick={run.reevaluate} disabled={busy || run.starting || run.unavailable}>
+                  {run.starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
+                  Re-evaluate with this discussion
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );

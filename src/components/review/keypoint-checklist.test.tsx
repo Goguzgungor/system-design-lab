@@ -53,6 +53,16 @@ describe("KeypointChecklist", () => {
     expect(html.split("You wrote:").length - 1).toBe(1);
   });
 
+  it("labels a quote of what the candidate said in the interview “You said”", () => {
+    const html = render({
+      keyPoints: [
+        { id: "kp-a", evidence: "Kafka, then Flink", verbatim: true, quotedFrom: "said", status: "covered", reason: "Said." },
+      ],
+    });
+    expect(html).toMatch(/You said:[\s\S]*“Kafka, then Flink”/);
+    expect(html).not.toContain("You wrote");
+  });
+
   it("never says nothing was found beside a covered or partial status, and marks a non-verbatim quote as a paraphrase", () => {
     const html = render({
       keyPoints: [

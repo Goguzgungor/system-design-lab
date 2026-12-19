@@ -74,7 +74,8 @@ function TypingIndicator() {
  * A conversation thread, oldest first, scrolled to the newest message as it arrives, unless the reader
  * scrolled up to read earlier ones. A reply being written shows as "Interviewer is typing…" and then
  * its text so far; a check-in in progress shows nothing. `lead` comes before the messages (the problem,
- * say) and `after` after them (why the last turn failed).
+ * say) and `after` after them (why the last turn failed). `className` styles the scrolling viewport,
+ * `contentClassName` the column of messages inside it (a reading measure in a wide panel, say).
  */
 export function MessageList({
   messages,
@@ -83,6 +84,7 @@ export function MessageList({
   after,
   onAtBottomChange,
   className,
+  contentClassName,
   ref,
 }: {
   messages: readonly ChatMessage[];
@@ -91,6 +93,7 @@ export function MessageList({
   after?: ReactNode;
   onAtBottomChange?: (atBottom: boolean) => void;
   className?: string;
+  contentClassName?: string;
   ref?: Ref<MessageListHandle>;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -165,7 +168,7 @@ export function MessageList({
       onScroll={measure}
       className={cn("min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin]", className)}
     >
-      <div className="flex flex-col gap-4 px-4 pt-3 pb-4">
+      <div className={cn("flex flex-col gap-4 px-4 pt-3 pb-4", contentClassName)}>
         {lead}
         {/* The finished messages are a live log; the reply being written is not read out until it is done. */}
         <div role="log" aria-label="Conversation" className="flex flex-col gap-4 empty:hidden">

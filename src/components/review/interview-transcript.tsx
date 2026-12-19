@@ -1,6 +1,13 @@
 import { useId } from "react";
 import { CandidateMessage, InterviewerMessage } from "@/components/interview/message-list";
 import type { ChatMessage } from "@/lib/interview/types";
+import { cn } from "@/lib/utils";
+
+/**
+ * The column a conversation reads in on the review page: a comfortable measure (about 78 characters a
+ * line of the messages' 13px text), centred in the full-width card, the candidate's messages on its right.
+ */
+export const MESSAGE_COLUMN = "mx-auto w-full max-w-lg";
 
 type TranscriptItem =
   | { kind: "message"; message: ChatMessage }
@@ -58,7 +65,7 @@ export function InterviewTranscript({ messages }: { messages: readonly ChatMessa
         </p>
       </div>
       <div className="max-h-[36rem] overflow-y-auto overscroll-contain rounded-xl border [scrollbar-width:thin]">
-        <div role="log" aria-label="Interview transcript" className="flex max-w-3xl flex-col gap-4 px-5 py-4">
+        <div role="log" aria-label="Interview transcript" className={cn(MESSAGE_COLUMN, "flex flex-col gap-4 px-5 py-4")}>
           {transcriptItems(messages).map((item) =>
             item.kind === "clarification" ? (
               <article key={item.id} aria-label="Clarifying question">

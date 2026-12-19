@@ -18,7 +18,7 @@ import { getQuestion } from "@/lib/content/load";
 import type { Question } from "@/lib/content/parse";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
 import { getConversation } from "@/lib/interview/store";
-import type { ChatMessage, Thread } from "@/lib/interview/types";
+import { THREADS, type ChatMessage, type Thread } from "@/lib/interview/types";
 import { getSettings, type Settings } from "@/lib/settings";
 import { ClaudeCliError, resolveBin, runClaude } from "./claude-cli";
 import { backShortcomings } from "./backing";
@@ -156,16 +156,17 @@ async function readValidated<T>(file: string, schema: z.ZodType<T>): Promise<T |
 }
 
 /**
- * A conversation thread of the attempt, for grading. An unreadable one doesn't keep the attempt from being
- * graded: it reads as empty, with a warning (as the workspace does with an unreadable interview).
+ * A conversation thread of the attempt, for grading; null when it can't be read. An unreadable one doesn't
+ * keep the attempt from being graded: it goes without it, with a warning (as the workspace does with an
+ * unreadable interview), and the result records it (`unreadableThreads`) so the review says so.
  */
-async function readThread(slug: string, id: string, thread: Thread): Promise<ChatMessage[]> {
+async function readThread(slug: string, id: string, thread: Thread): Promise<ChatMessage[] | null> {
   try {
     return await getConversation(slug, id, thread);
   } catch (err) {
     if (!(err instanceof CorruptFileError)) throw err;
     console.warn(`evaluation: grading ${slug}/${id} without its unreadable ${thread}.json`);
-    return [];
+    return null;
   }
 }
 
@@ -259,7 +260,9 @@ async function runEvaluation(
   try {
     const attempt = await requireAttempt(slug, id);
     const elements = (await getScene(slug, id))?.elements ?? [];
-    const [interview, debrief] = await Promise.all([readThread(slug, id, "interview"), readThread(slug, id, "debrief")]);
+    const threads = await Promise.all(THREADS.map((thread) => readThread(slug, id, thread)));
+    const unreadableThreads = THREADS.filter((_, i) => threads[i] === null);
+    const [interview, debrief] = threads.map((messages) => messages ?? []);
     const graph = extractGraph(elements);
     const keyPointIds = question.keyPoints.map((k) => k.id);
     const graphText = isEmptyGraph(graph) ? "" : graphToText(graph);
@@ -283,17 +286,19 @@ async function runEvaluation(
       bin: env.bin,
     });
     // Quotes are checked against what the model was shown, so only the candidate's words read as theirs
-    // (what they said in the interview too, never the debrief); a shortcoming no key point or gap backs is
+    // (written, or said in the interview, never in the debrief); a shortcoming no key point or gap backs is
     // beyond the bar, so it is dropped (and recorded).
     const output = backShortcomings(
       markVerbatim(
         validated(() => parseEvaluationOutput(run.structured, keyPointIds)),
-        candidateText(graphText, attempt.notes, candidateSaid(interview)),
+        candidateText(graphText, attempt.notes),
+        candidateSaid(interview),
       ),
       question.keyPoints,
     );
     const result: EvaluationResult = {
       ...output,
+      ...(unreadableThreads.length > 0 && { unreadableThreads }),
       score: computeScore(output.dimensions, question.keyPoints, output.keyPoints),
       model,
       sessionId: run.sessionId,

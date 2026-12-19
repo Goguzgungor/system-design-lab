@@ -130,6 +130,35 @@ describe("renderEvaluationMarkdown with evidence", () => {
     expect(md).toMatch(/Point 4 \| \d \| Covered \| – \| Covered without a quote\. \|/);
   });
 
+  it("labels a quote of what the candidate said in the interview as said, not written", () => {
+    const said = renderEvaluationMarkdown(
+      {
+        ...result,
+        keyPoints: [
+          { id: "point-1", evidence: "Kafka, then Flink", verbatim: true, quotedFrom: "said", status: "covered", reason: "Said." },
+          { id: "point-2", evidence: "one Postgres", verbatim: true, quotedFrom: "written", status: "partial", reason: "Written." },
+        ],
+        gaps: [
+          { title: "Thin", evidence: "salt and retry", verbatim: true, quotedFrom: "said", detail: "No sizing.", severity: "minor" },
+          { title: "Single", evidence: "one Postgres", verbatim: true, quotedFrom: "written", detail: "No replicas.", severity: "major" },
+        ],
+      },
+      question,
+    );
+    expect(said).toMatch(/Point 1 \| \d \| Covered \| You said: “Kafka, then Flink” \| Said\. \|/);
+    expect(said).toMatch(/Point 2 \| \d \| Partial \| “one Postgres” \| Written\. \|/);
+    expect(said).toContain("- **Thin** (minor): No sizing.\n  - You said: “salt and retry”");
+    expect(said).toContain("- **Single** (major): No replicas.\n  - You wrote: “one Postgres”");
+  });
+
+  it("says when a conversation thread couldn't be read for the evaluation, and nothing otherwise", () => {
+    const unread = renderEvaluationMarkdown({ ...result, unreadableThreads: ["interview", "debrief"] }, question);
+    expect(unread).toContain("> The interview conversation couldn't be read, so this evaluation didn't include it.");
+    expect(unread).toContain("> The discussion with the interviewer couldn't be read, so this evaluation didn't include it.");
+    expect(unread.indexOf("couldn't be read")).toBeLessThan(unread.indexOf("## Dimensions"));
+    expect(md).not.toContain("couldn't be read");
+  });
+
   it("lists depth beyond the bar in its own section, after the gaps", () => {
     expect(md).toContain("## Beyond the bar");
     expect(md).toContain("- **Bijective scrambling**: Reference-only; not expected in 35 minutes.");
