@@ -4,23 +4,34 @@ import { z } from "zod";
 import { getDataDir } from "@/lib/attempts/store";
 import { FEEDBACK_LANGUAGES } from "@/lib/evaluation/types";
 import { readJson, writeFileAtomic } from "@/lib/fs/atomic";
+import { CHECK_IN_FREQUENCIES } from "@/lib/interview/types";
+
+// Passed to `claude --model`: an alias or full model name; never something that reads as a flag.
+const modelName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^(?!-)[A-Za-z0-9._:[\]-]+$/, "use a model alias or name (letters, digits, . _ : [ ] -), not starting with -");
 
 export const settingsSchema = z.object({
-  // Passed to `claude --model`: an alias or full model name; never something that reads as a flag.
-  evaluatorModel: z
-    .string()
-    .trim()
-    .min(1)
-    .max(64)
-    .regex(/^(?!-)[A-Za-z0-9._:[\]-]+$/, "use a model alias or name (letters, digits, . _ : [ ] -), not starting with -"),
+  evaluatorModel: modelName,
   feedbackLanguage: z.enum(FEEDBACK_LANGUAGES),
+  /** The interviewer's replies, check-ins and gap finding; the evaluation keeps its own model. */
+  interviewerModel: modelName,
+  checkIns: z.enum(CHECK_IN_FREQUENCIES),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
 /** Body of `PUT /api/settings`: any subset of the settings, nothing else. */
 export const settingsPatchSchema = z.strictObject(settingsSchema.partial().shape);
 
-export const DEFAULT_SETTINGS: Settings = { evaluatorModel: "opus", feedbackLanguage: "en" };
+export const DEFAULT_SETTINGS: Settings = {
+  evaluatorModel: "opus",
+  feedbackLanguage: "en",
+  interviewerModel: "sonnet",
+  checkIns: "occasional",
+};
 
 const settingsFile = () => path.join(getDataDir(), "settings.json");
 

@@ -1,0 +1,33 @@
+/** The conversation threads of an attempt: the interview during practice, the debrief on the review page. */
+export const THREADS = ["interview", "debrief"] as const;
+export type Thread = (typeof THREADS)[number];
+
+/** How often the interviewer may speak up on its own while an attempt is open. */
+export const CHECK_IN_FREQUENCIES = ["off", "occasional", "frequent"] as const;
+export type CheckInFrequency = (typeof CHECK_IN_FREQUENCIES)[number];
+
+/** Longest message the candidate can send. */
+export const CANDIDATE_MESSAGE_MAX = 4000;
+
+export interface ChatMessage {
+  id: string;
+  role: "candidate" | "interviewer";
+  text: string;
+  at: string;
+  /** "checkin": the interviewer spoke up on its own. "clarification": an authored question or its answer. */
+  kind?: "checkin" | "clarification";
+  /** The authored clarifying question's index, with `kind: "clarification"`. */
+  clarification?: number;
+}
+
+/** What `GET …/conversation?thread=` returns. */
+export interface ConversationState {
+  messages: ChatMessage[];
+  /** The interviewer's turn in progress: a reply streams into `partial`; a check-in shows nothing until it ends. */
+  pending: { kind: "reply" | "checkin"; partial: string } | null;
+  /** Why the last turn failed (or that a reply never came), while it can be retried. */
+  error: string | null;
+}
+
+/** The `code` of the 409 for a turn started while another one is still running (another tab, a double send). */
+export const CONVERSATION_BUSY = "conversation-busy";
