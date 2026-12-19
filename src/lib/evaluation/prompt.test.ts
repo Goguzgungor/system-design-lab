@@ -216,15 +216,19 @@ describe("buildEvaluationPrompt with the interview conversation", () => {
     const line = (field: string) => instructions.split("\n").find((l) => l.startsWith(`- \`${field}\``)) ?? "";
     expect(line("keyPoints")).toContain("`missing` = nothing in the notes, the diagram or the interview conversation addresses it");
     expect(line("dimensions")).toMatch(/absent when the diagram or notes contain it under another name or the candidate described it in the interview/);
-    // Said again where gaps and shortcomings are written: a real run still listed an undrawn, spoken
-    // analytics path in a craft gap and an architecture shortcoming with the rule above alone.
+    // A check where each gap and shortcoming is written: real runs bundled a spoken but undrawn component
+    // into a gap or shortcoming about real omissions. What was described comes out; the rest stays.
     expect(line("gaps")).toMatch(
-      /Never a gap, nor part of one, that the diagram doesn't show something the candidate described in the conversation, unless the diagram contradicts or misleads about it \(then a `minor` gap at most\)/,
+      /Before writing a gap about something missing from the diagram, check the interview conversation: what the candidate described there is part of their design, so leave it out of the gap, and drop the gap when nothing else is left/,
     );
-    expect(line("dimensions")).toMatch(/Never list as a shortcoming that the diagram doesn't show something the candidate described in the conversation/);
+    expect(line("gaps")).toMatch(/a `minor` gap may still say that the diagram contradicts or misleads about what they described/);
+    expect(line("dimensions")).toMatch(
+      /Before writing a shortcoming about something missing from the diagram, check the interview conversation the same way: leave out what the candidate described there, and drop the shortcoming when nothing else is left/,
+    );
     const without = instructionsOf(buildEvaluationPrompt({ ...base, interview: [] }));
     expect(without).toContain("`missing` = nothing in the notes or diagram addresses it");
     expect(without).not.toMatch(/described in the (conversation|interview)/);
+    expect(without).not.toMatch(/Before writing a (gap|shortcoming) about something missing from the diagram/);
   });
 
   it("lets the debrief correct a gap or score held against a design described in the interview but not drawn", () => {
