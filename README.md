@@ -67,6 +67,39 @@ Routes:
 | `/evaluations` | All evaluations, newest first |
 | `/settings` | Evaluator model (opus, sonnet or fable, with guidance on each) and feedback language (English or Türkçe) |
 
+## Run it in Docker
+
+`Dockerfile` and `compose.yaml` run the production build in a container, so the app
+can be started from Docker Desktop instead of a terminal:
+
+```
+docker compose up -d --build     # first time, and after any code or content change
+```
+
+Then open http://localhost:3000. After that the `system-design-lab` container shows
+up in Docker Desktop; start and stop it there. It has `restart: unless-stopped`, so
+it comes back by itself whenever Docker Desktop starts, until you stop it.
+
+- The port is published on 127.0.0.1 only; the server listens on 0.0.0.0 inside
+  the container, and the API's localhost Host check still applies.
+- `./data` is mounted as `DATA_DIR`, so Docker and `npm run dev` share the same
+  attempts. Don't run both on port 3000 at once.
+- `content/` is baked into the image; rebuild after editing it.
+- `TZ` defaults to `Europe/Istanbul` (attempt ids and times use local time); set
+  `TZ` in the shell to override.
+- Evaluations: the image has the Claude Code CLI, but the Mac's login lives in the
+  macOS Keychain and can't be shared with the container. Run `claude setup-token`
+  once on the Mac and put the token it prints in a `.env.docker` file next to
+  `compose.yaml` (git-ignored, kept out of the image by `.dockerignore`):
+
+  ```
+  CLAUDE_CODE_OAUTH_TOKEN=<token>
+  ```
+
+  then `docker compose up -d`. Without it everything except evaluations works; an
+  evaluation fails with "Not logged in". CLI sessions live in the `claude-state`
+  volume, so follow-up grading survives a container restart.
+
 ## Where data lives
 
 Runtime data is plain files under `DATA_DIR`, which defaults to `./data` in the

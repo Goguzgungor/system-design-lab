@@ -1,0 +1,14 @@
+node_modules
+.next
+data
+coverage
+.git
+.env*
+.claude
+.superpowers
+docs/acceptance
+*.tsbuildinfo
+next-env.d.ts
+Dockerfile
+compose.yaml
+.dockerignore

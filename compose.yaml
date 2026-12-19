@@ -1,0 +1,33 @@
+name: system-design-lab
+
+services:
+  app:
+    build: .
+    image: system-design-lab:local
+    container_name: system-design-lab
+    init: true
+    # Comes back by itself whenever Docker Desktop starts, until you stop it.
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      # Attempt ids and server-rendered times use local time; the container would otherwise be on UTC.
+      TZ: ${TZ:-Europe/Istanbul}
+    # CLAUDE_CODE_OAUTH_TOKEN for evaluations (from `claude setup-token`). Optional: without it
+    # practice, review and history work, and only evaluations fail.
+    env_file:
+      - path: .env.docker
+        required: false
+    volumes:
+      # Same folder `npm run dev` uses, so attempts are shared between Docker and a local run.
+      - ./data:/app/data
+      # CLI sessions, so follow-up grading can resume an evaluation after a container restart.
+      - claude-state:/home/node/.claude
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/favicon.ico').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+
+volumes:
+  claude-state:
