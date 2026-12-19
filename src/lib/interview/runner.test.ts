@@ -329,6 +329,113 @@ describe("startCheckIn", () => {
   });
 });
 
+describe("a check-in after the interviewer's last message", () => {
+  /** The interviewer has asked something (a reply that read the work as it was) and the candidate hasn't answered. */
+  async function askedAQuestion(): Promise<string> {
+    const id = await openAttempt();
+    await updateAttempt(SLUG, id, { notes: { requirements: "Shorten links" } });
+    await saveScene(SLUG, id, { elements: component("api", "app-server", "Shortener API"), appState: {}, files: {} });
+    await say(SLUG, id, "interview", "What scale should I design for?");
+    await settled(id);
+    await fs.rm(record);
+    return id;
+  }
+
+  it("speaks about the work changed since then, which the prompt lists, even with the question unanswered", async () => {
+    const id = await askedAQuestion();
+    await updateAttempt(SLUG, id, { notes: { dataModel: "links(code PK, url)" } });
+    await saveScene(SLUG, id, {
+      elements: [...component("api", "app-server", "Shortener API"), ...component("db", "sql-db", "Links DB")],
+      appState: {},
+      files: {},
+    });
+    await startCheckIn(SLUG, id);
+    const done = await settled(id);
+    expect(done.messages.at(-1)).toEqual(expect.objectContaining({ kind: "checkin", text: "What are the functional requirements?" }));
+    const { stdin } = await recorded();
+    expect(stdin).toMatch(/your last message has no answer yet/i);
+    const changed = stdin.slice(stdin.indexOf("# What changed since your last message"), stdin.indexOf("# Your turn"));
+    expect(changed).toContain('<candidate_notes section="dataModel">\nlinks(code PK, url)\n</candidate_notes>');
+    expect(changed).toContain("- [Relational Database] Links DB");
+    expect(changed).not.toContain("Shortener API");
+    expect(changed).not.toContain("Shorten links");
+  });
+
+  it("stays silent without asking the interviewer when nothing changed since then", async () => {
+    const id = await askedAQuestion();
+    // Moving a box is no new work.
+    const moved = component("api", "app-server", "Shortener API").map((el) => ({ ...el, x: 400 }));
+    await saveScene(SLUG, id, { elements: moved, appState: {}, files: {} });
+    expect((await startCheckIn(SLUG, id)).pending?.kind).toBe("checkin");
+    const done = await settled(id);
+    expect(done.messages.map((m) => m.role)).toEqual(["candidate", "interviewer"]);
+    expect(done.error).toBeNull();
+    expect(await wasCalled()).toBe(false);
+  });
+
+  it("counts from the interviewer's last message, not from a check-in that passed", async () => {
+    const id = await askedAQuestion();
+    await updateAttempt(SLUG, id, { notes: { estimation: "100M links a month" } });
+    process.env.FAKE_CHECKIN = "pass";
+    await startCheckIn(SLUG, id);
+    expect((await settled(id)).messages).toHaveLength(2);
+    delete process.env.FAKE_CHECKIN;
+    await updateAttempt(SLUG, id, { notes: { api: "POST /v1/links" } });
+    await startCheckIn(SLUG, id);
+    await settled(id);
+    const changed = (await recorded()).stdin.split("# What changed since your last message")[1];
+    expect(changed).toContain("100M links a month");
+    expect(changed).toContain("POST /v1/links");
+  });
+
+  it("counts from a check-in that spoke: with nothing new since, the next one stays silent", async () => {
+    const id = await askedAQuestion();
+    await updateAttempt(SLUG, id, { notes: { estimation: "100M links a month" } });
+    await startCheckIn(SLUG, id);
+    expect((await settled(id)).messages.at(-1)?.kind).toBe("checkin");
+    await fs.rm(record);
+    await startCheckIn(SLUG, id);
+    expect((await settled(id)).messages).toHaveLength(3);
+    expect(await wasCalled()).toBe(false);
+  });
+
+  it("asks the interviewer as before when it can't tell what changed (a conversation from before this was kept)", async () => {
+    const id = await openAttempt();
+    await appendMessages(SLUG, id, "interview", [
+      { id: "q", role: "candidate", text: "What scale?", at: "2026-12-19T10:00:00.000Z" },
+      { id: "a", role: "interviewer", text: "Let's say 100M links a month. How would you store them?", at: "2026-12-19T10:00:05.000Z" },
+    ]);
+    await startCheckIn(SLUG, id);
+    await settled(id);
+    const { stdin } = await recorded();
+    expect(stdin).toMatch(/your last message has no answer yet/i);
+    expect(stdin).not.toContain("# What changed since your last message");
+  });
+});
+
+describe("what the interviewer knows the candidate has been told", () => {
+  it("marks the clarifying answers revealed with the attempt or asked in the thread, and gives the \"?\" notes on the canvas", async () => {
+    const id = await openAttempt();
+    await updateAttempt(SLUG, id, { revealedClarifications: [2] });
+    await clarify(SLUG, id, 4);
+    const marker = [
+      { id: "m1", type: "rectangle", customData: { sdlMarker: true } },
+      { id: "m1-label", type: "text", containerId: "m1", text: "? How do links\nexpire?", originalText: "? How do links expire?", customData: { sdlMarker: true } },
+    ];
+    await saveScene(SLUG, id, { elements: [...component("api", "app-server", "Shortener API"), ...marker], appState: {}, files: {} });
+    await say(SLUG, id, "interview", "Where should I start?");
+    await settled(id);
+    const { stdin } = await recorded();
+    const given = stdin.slice(stdin.indexOf("### Given to the candidate"), stdin.indexOf("### Not given yet"));
+    expect(given).toContain("Question 2?");
+    expect(given).toContain("Question 4?");
+    expect(given).not.toContain("Question 0?");
+    expect(stdin).toContain("<candidate_canvas_notes>\n- How do links expire?\n</candidate_canvas_notes>");
+    // A "?" note is never part of the design.
+    expect(stdin.slice(stdin.indexOf("<candidate_diagram>"), stdin.indexOf("</candidate_diagram>"))).not.toContain("expire");
+  });
+});
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Whether something holds the thread right now: a running turn, or a clarification being added. */

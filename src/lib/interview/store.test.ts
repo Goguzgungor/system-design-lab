@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AttemptNotFoundError, CorruptFileError, attemptDir, createAttempt, deleteAttempt } from "@/lib/attempts/store";
 import { restoreSafeEnv } from "@/test/safe-env";
-import { appendMessages, getConversation } from "./store";
+import { appendMessages, getConversation, getSeenWork, saveSeenWork } from "./store";
 import type { ChatMessage } from "./types";
 
 const SLUG = "url-shortener";
@@ -72,6 +72,40 @@ describe("conversation store", () => {
     const a = await createAttempt(SLUG);
     await deleteAttempt(SLUG, a.id);
     await expect(appendMessages(SLUG, a.id, "interview", [message(0)])).rejects.toBeInstanceOf(AttemptNotFoundError);
+    await expect(fs.stat(attemptDir(SLUG, a.id))).rejects.toThrow(/ENOENT/);
+  });
+});
+
+describe("the work the interviewer last read", () => {
+  const work = {
+    notes: { requirements: "Shorten links", estimation: "", api: "", dataModel: "", deepDives: "" },
+    diagram: "Components:\n- [Cache] Redis",
+  };
+
+  it("is kept per attempt in interview-seen.json, each one replacing the one before", async () => {
+    const a = await createAttempt(SLUG);
+    expect(await getSeenWork(SLUG, a.id)).toBeNull();
+    await saveSeenWork(SLUG, a.id, { messageId: "m1", work });
+    const later = { ...work, diagram: "" };
+    await saveSeenWork(SLUG, a.id, { messageId: "m3", work: later });
+    expect(await getSeenWork(SLUG, a.id)).toEqual({ messageId: "m3", work: later });
+    const file = JSON.parse(await fs.readFile(path.join(attemptDir(SLUG, a.id), "interview-seen.json"), "utf8"));
+    expect(file).toEqual({ messageId: "m3", work: later });
+  });
+
+  it("reads as not known when its file can't be read: it is only a hint", async () => {
+    const a = await createAttempt(SLUG);
+    const file = path.join(attemptDir(SLUG, a.id), "interview-seen.json");
+    for (const content of ["{", "[]", '{"messageId":"m1"}', '{"messageId":"m1","work":{"notes":{"requirements":""},"diagram":""}}']) {
+      await fs.writeFile(file, content);
+      expect(await getSeenWork(SLUG, a.id)).toBeNull();
+    }
+  });
+
+  it("is never saved into a deleted attempt's folder", async () => {
+    const a = await createAttempt(SLUG);
+    await deleteAttempt(SLUG, a.id);
+    await saveSeenWork(SLUG, a.id, { messageId: "m1", work });
     await expect(fs.stat(attemptDir(SLUG, a.id))).rejects.toThrow(/ENOENT/);
   });
 });

@@ -100,6 +100,23 @@ describe("attempts", () => {
     expect(await getScene("url-shortener", copy.id)).toEqual(scene);
   });
 
+  it("starts a new interview when duplicating: neither the conversation nor what the interviewer last read is copied", async () => {
+    const src = await createAttempt("url-shortener");
+    await saveScene("url-shortener", src.id, scene);
+    const srcDir = attemptDir("url-shortener", src.id);
+    await writeFileAtomic(path.join(srcDir, "interview.json"), JSON.stringify({ messages: [] }));
+    await writeFileAtomic(
+      path.join(srcDir, "interview-seen.json"),
+      JSON.stringify({ messageId: "m1", work: { notes: {}, diagram: "" } }),
+    );
+
+    const copy = await createAttempt("url-shortener", { fromAttemptId: src.id });
+    const files = await fs.readdir(attemptDir("url-shortener", copy.id));
+    expect(files).not.toContain("interview.json");
+    expect(files).not.toContain("interview-seen.json");
+    expect(files.sort()).toEqual(["attempt.json", "scene.excalidraw"]);
+  });
+
   it("throws when duplicating a missing attempt", async () => {
     await expect(
       createAttempt("url-shortener", { fromAttemptId: "20261218-020304-abcd" }),

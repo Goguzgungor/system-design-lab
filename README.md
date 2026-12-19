@@ -132,6 +132,8 @@ data/
     evaluation.md                the same evaluation as readable Markdown
     followups.json               follow-up questions, your answers, their grading
     interview.json               the workspace conversation with the interviewer
+    interview-seen.json          optional: the work as the interviewer last read it,
+                                 so a check-in can tell what changed; safe to lose
     debrief.json                 the review-page discussion after an evaluation
   .evaluator/                    empty working directory the CLI runs in for evaluations
   .interviewer/                  empty working directory the CLI runs in for the

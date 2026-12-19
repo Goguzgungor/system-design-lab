@@ -160,7 +160,9 @@ function ClarifyingChips({
         ref={rowRef}
         role="group"
         aria-labelledby={labelId}
-        className={cn("flex flex-wrap gap-1.5 overflow-hidden", showAll ? "max-h-40 overflow-y-auto" : "max-h-[54px]")}
+        // All of them scroll within a fifth of the interview's height (at most 10rem), so the conversation
+        // keeps most of it (the panel is a size container: see `InterviewPanel`).
+        className={cn("flex flex-wrap gap-1.5 overflow-hidden", showAll ? "max-h-[min(10rem,20cqh)] overflow-y-auto" : "max-h-[54px]")}
       >
         {chips.map(({ index, question }) => (
           <Button
@@ -272,7 +274,8 @@ export function InterviewPanel({
   const unreadable = isUnreadableThread(state.error);
 
   return (
-    <section aria-labelledby={headingId} className="flex h-full min-h-0 flex-col">
+    // A size container: the expanded clarifying questions take at most a share of its height.
+    <section aria-labelledby={headingId} className="flex h-full min-h-0 flex-col [container-type:size]">
       <h2 id={headingId} className="shrink-0 px-4 pt-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
         Interview
       </h2>
