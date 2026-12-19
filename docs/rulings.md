@@ -118,3 +118,7 @@ Ruling: ports — T1 3100, T2 3110, T3 3120, T5 3130, T4 3140, T6 3101; 3000 is 
 - Ruling: model names and timing hints on the evaluation card stay (settings-like affordances, not interview copy; owner's ask was about the interview) — cost if wrong: copy change later
 
 - Ruling: Find gaps "?" notes never make a point "prompted" (A1 is scoped to the conversation; notes aren't graded) — cost if wrong: candidates who fix a "?" gap get full credit
+
+- Post-gate fix wave: re-review clean (8/8). Controller fixed the one new minor (import cycle runner→canvas-questions→gaps→runner) by moving shownQuestion to src/lib/interview/shown-question.ts (commit above); full suite + typecheck green. Ruling: trivial mechanical move done by controller, no separate re-review — cost if wrong: caught by gate/build
+
+- Ruling: gate round 2's three important improvements (tidy off-screen on 20-box drawings, persistent Next note, interview pacing) go to the v2 backlog instead of another round — the owner's rule stops at the evaluator's approval, and v1 did the same after its round 2 — cost if wrong: the owner asks for them as a follow-up
