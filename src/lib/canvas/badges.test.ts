@@ -190,8 +190,14 @@ describe("screenBadges", () => {
         top: (box.y - 10) * 2,
         size: BADGE_SIZE * 2,
         angle: 0,
+        opacity: 100,
       },
     ]);
+  });
+
+  it("takes the shape's opacity, so a faded shape has a faded badge, as in read-only views", () => {
+    const placed = screenBadges([shape("faded", "cache", { opacity: 40 }), shape("solid", "cache")], view);
+    expect(placed.map((b) => b.opacity)).toEqual([40, 100]);
   });
 
   it("hides the badge of a shape whose label is being edited", () => {

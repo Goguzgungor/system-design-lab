@@ -129,11 +129,14 @@ export interface ScreenBadge {
   size: number;
   /** Radians, clockwise, around the badge's centre. */
   angle: number;
+  /** The shape's opacity, 0–100 as Excalidraw stores it. */
+  opacity: number;
 }
 
 /**
  * The badges the editor's overlay shows for a scene in a view: one per live component shape, except
- * the shape whose label is being edited (the badge would sit on the text editor).
+ * the shape whose label is being edited (the badge would sit on the text editor). Each takes its
+ * shape's opacity, as in read-only views (see withBadges).
  */
 export function screenBadges(elements: readonly unknown[], view: BadgeView): ScreenBadge[] {
   const editing = view.editingTextElement?.containerId ?? null;
@@ -149,6 +152,7 @@ export function screenBadges(elements: readonly unknown[], view: BadgeView): Scr
         top: (box.y + view.scrollY) * zoom,
         size: box.size * zoom,
         angle: box.angle,
+        opacity: shape.opacity,
       };
     });
 }

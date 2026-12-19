@@ -18,6 +18,7 @@ interface Shown {
   look: string;
   transform: string;
   size: number;
+  opacity: number;
 }
 
 const BADGE_CLASS = "absolute top-0 left-0 [&>svg]:block [&>svg]:size-full";
@@ -33,7 +34,7 @@ function paint(layer: HTMLElement, shown: Map<string, Shown>, elements: readonly
       const element = document.createElement("div");
       element.className = BADGE_CLASS;
       layer.appendChild(element);
-      entry = { element, look: "", transform: "", size: -1 };
+      entry = { element, look: "", transform: "", size: -1, opacity: 100 };
       shown.set(badge.shapeId, entry);
     }
     const look = `${badge.componentId} ${theme}`;
@@ -49,6 +50,10 @@ function paint(layer: HTMLElement, shown: Map<string, Shown>, elements: readonly
     if (entry.size !== badge.size) {
       entry.element.style.width = entry.element.style.height = `${badge.size}px`;
       entry.size = badge.size;
+    }
+    if (entry.opacity !== badge.opacity) {
+      entry.element.style.opacity = badge.opacity === 100 ? "" : String(badge.opacity / 100);
+      entry.opacity = badge.opacity;
     }
   }
   for (const [shapeId, entry] of shown) {
@@ -68,7 +73,8 @@ function paint(layer: HTMLElement, shown: Map<string, Shown>, elements: readonly
  * - It sits on Excalidraw's canvas layer (`--zIndex-canvas`, after its canvases in the DOM): above the
  *   drawing, below the interactive canvas (selection handles), the text editor and the UI.
  * - It takes no pointer events, and hides the badge of a shape whose label is being edited.
- * - Badges take the editor's theme: in dark mode, the colours Excalidraw's dark filter gives its canvas.
+ * - Badges take the editor's theme (in dark mode, the colours Excalidraw's dark filter gives its canvas)
+ *   and their shape's opacity, as in read-only views.
  */
 export function ComponentBadges({ host, ref }: { host: HTMLElement | null; ref: Ref<ComponentBadgesHandle> }) {
   const layerRef = useRef<HTMLDivElement>(null);
