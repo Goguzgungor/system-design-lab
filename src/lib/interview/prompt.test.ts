@@ -320,11 +320,18 @@ describe("a check-in while the interviewer's last message has no answer", () => 
     expect(changed).toMatch(/15 more lines/);
   });
 
-  it("without a record of what it saw last, still may speak about what the candidate did since, without the list", () => {
+  it("without a record of what it saw last, doesn't push to speak (the changes are unknown), but still never re-asks", () => {
     const unknown = buildInterviewTurnPrompt({ ...input, messages: asked, changes: null, mode: "checkin" });
-    expect(unknown).toMatch(/that alone is no reason to pass/i);
+    expect(unknown).toMatch(/your last message has no answer yet: the candidate kept working instead/i);
+    expect(unknown).not.toMatch(/that alone is no reason to pass/i);
+    expect(unknown).not.toMatch(/speak only about what they did since then/i);
     expect(unknown).toMatch(/never repeat, rephrase or re-ask the question in your last message/i);
     expect(unknown).not.toContain("# What changed since your last message");
+  });
+
+  it("tells the check-in not to name a component to add when asking what a piece of work leaves out", () => {
+    const p = buildInterviewTurnPrompt({ ...input, mode: "checkin" });
+    expect(p).toContain("what it leaves out (\"why didn't you write X?\"), without naming a component to add;");
   });
 
   it("says nothing of an unanswered question when the candidate spoke last or nothing was said", () => {

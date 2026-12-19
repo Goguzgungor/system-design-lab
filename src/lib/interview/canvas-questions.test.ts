@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canvasQuestions } from "./canvas-questions";
+import { shownQuestion } from "./gaps";
 
 const flag = { sdlMarker: true };
 
@@ -65,6 +66,14 @@ describe("canvasQuestions", () => {
     expect(long.startsWith(kept)).toBe(true);
     // At a word: what comes next in the original is the space before the next word.
     expect(long[kept.length]).toBe(" ");
+  });
+
+  it("cuts exactly as the note shows it: after a sentence when one fits, as shownQuestion does", () => {
+    const first = `${"Why does the cache hold".padEnd(95, " this")} stale links?`;
+    const long = `${first} ${"And what about the second part ".repeat(5)}of it?`;
+    expect(long.length).toBeGreaterThan(160);
+    expect(canvasQuestions(note("m1", long))).toEqual([shownQuestion(long)]);
+    expect(shownQuestion(long)).toBe(`${first} …`);
   });
 
   it("cuts a question without spaces where it must, and keeps one of exactly 160 characters whole", () => {

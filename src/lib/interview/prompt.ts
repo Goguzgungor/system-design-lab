@@ -284,7 +284,7 @@ export function buildInterviewTurnPrompt(input: InterviewTurnInput): string {
       "This is a check-in: the candidate has not asked you anything and is working. Look at their notes, their diagram and the conversation, and decide whether a real interviewer would speak up now. What a real interviewer does at this stage:",
       "- push for the requirements before the candidate starts drawing;",
       "- ask about estimates that are missing (traffic, storage, bandwidth) once the requirements are settled;",
-      '- ask about something the candidate has just written or drawn: why they chose it, or what it leaves out ("why didn\'t you write X?");',
+      '- ask about something the candidate has just written or drawn: why they chose it, or what it leaves out ("why didn\'t you write X?"), without naming a component to add;',
       "- question a choice that conflicts with the stated requirements;",
       "- ask about an obvious single point of failure;",
       "- never repeat a point already raised in the conversation, by you or by the candidate, or one of the questions already posed on the canvas.",
@@ -292,7 +292,7 @@ export function buildInterviewTurnPrompt(input: InterviewTurnInput): string {
     );
     if (unanswered) {
       out.push(
-        `Your last message has no answer yet: the candidate kept working instead. That alone is no reason to pass. Speak only about what they did since then${changes ? ' (see "What changed since your last message")' : ""}, when it gives you something worth saying. Never repeat, rephrase or re-ask the question in your last message, and don't press them to answer it: they can come back to it.`,
+        `Your last message has no answer yet: the candidate kept working instead.${changes ? ' That alone is no reason to pass. Speak only about what they did since then (see "What changed since your last message"), when it gives you something worth saying.' : ""} Never repeat, rephrase or re-ask the question in your last message, and don't press them to answer it: they can come back to it.`,
         "",
       );
     }

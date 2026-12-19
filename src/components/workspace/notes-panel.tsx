@@ -103,6 +103,7 @@ export function NotesPanel({
               type="button"
               aria-label={collapsed ? "Show notes" : "Hide notes"}
               aria-expanded={!collapsed}
+              data-notes-toggle
               aria-controls={contentId}
               title={collapsed ? "Show notes" : "Hide notes: the interview gets the whole height"}
               onClick={() => onCollapsedChange(!collapsed)}

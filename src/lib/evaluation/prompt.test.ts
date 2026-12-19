@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { NoteSection } from "@/lib/attempts/types";
 import { parseQuestion } from "@/lib/content/parse";
 import type { ChatMessage } from "@/lib/interview/types";
+import { buildDebriefTurnPrompt } from "@/lib/interview/prompt";
 import { PROMPTED_RULES } from "@/lib/prompt/prompted";
 import { buildEvaluationPrompt, buildFollowUpPrompt, buildSystemPrompt } from "./prompt";
 import { evaluationJsonSchemaFor } from "./schema";
@@ -356,6 +357,18 @@ describe("buildEvaluationPrompt with the interview conversation", () => {
     expect(sha(buildSystemPrompt("tr"))).toBe("9d96bc53112bf3ad0a656dffdd0110b4f8e4919d0a0082df0dc8c2f352eebf39");
     expect(sha(JSON.stringify(evaluationJsonSchemaFor(ids)))).toBe(
       "7eeb35e749aa1fd54fa5d63c5e0e3e7b1b6c2e1cc362d7c3603b89a3796e3122",
+    );
+  });
+
+  it("keeps the debrief turn without an interview, and an evaluation with a debrief but no interview, on 765501e's prompts byte for byte", () => {
+    const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+    const debrief: ChatMessage[] = [{ id: "d1", role: "candidate", text: "I did cover replication: see my deep dives.", at: "2026-12-19T10:00:00.000Z" }];
+    const evaluationMarkdown = "# Evaluation: Design a URL Shortener\n\n**Score:** 62/100\n\n## Gaps\n\n- No replication";
+    expect(sha(buildDebriefTurnPrompt({ question, notes, graphText, interview: [], evaluationMarkdown, messages: debrief }))).toBe(
+      "8279a96c98c88a4e5fd94e0576ed5723ca876226ad9caa68eef00caa997babb1",
+    );
+    expect(sha(buildEvaluationPrompt({ question, graphText, notes, elapsedSeconds: 1500, revealedClarifications: [0, 2], interview: [], debrief }))).toBe(
+      "f3b008de078b7c70a94bf4ba5502a69371d0852d6feeecfd7e36c1ff2675208d",
     );
   });
 

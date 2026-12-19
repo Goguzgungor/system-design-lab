@@ -27,7 +27,7 @@ function renderSplit() {
       interview={<p>The conversation</p>}
       notes={({ collapsed, setCollapsed }) => (
         <div>
-          <button type="button" onClick={() => setCollapsed(!collapsed)}>
+          <button type="button" data-notes-toggle onClick={() => setCollapsed(!collapsed)}>
             {collapsed ? "Show notes" : "Hide notes"}
           </button>
           {!collapsed && <textarea aria-label="Requirements" />}
@@ -137,6 +137,23 @@ describe("SideSplit", () => {
     fireEvent.keyDown(divider(), { key: "Enter" });
     expect(stored()).toEqual({ notesCollapsed: true });
     expect(screen.queryByRole("separator")).toBeNull();
+  });
+
+  it("moves keyboard focus to the Show button when Enter collapses, and back to the divider when it is shown again", () => {
+    renderSplit();
+    divider().focus();
+    fireEvent.keyDown(divider(), { key: "Enter" });
+    const show = screen.getByRole("button", { name: "Show notes" });
+    expect(document.activeElement).toBe(show);
+    fireEvent.click(show);
+    expect(document.activeElement).toBe(divider());
+  });
+
+  it("leaves focus alone when the notes are collapsed and shown with the mouse", () => {
+    renderSplit();
+    fireEvent.click(screen.getByRole("button", { name: "Hide notes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show notes" }));
+    expect(document.activeElement).not.toBe(divider());
   });
 
   it("follows a change made in another workspace of the tab (one Next keeps hidden)", () => {

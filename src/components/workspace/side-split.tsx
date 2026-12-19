@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -39,6 +40,10 @@ export function SideSplit({ interview, notes }: { interview: ReactNode; notes: (
   const dragRef = useRef<{ pointerId: number; top: number; height: number } | null>(null);
   const [dragShare, setDragShare] = useState<number | null>(null);
   const dragShareRef = useRef<number | null>(null);
+  const dividerRef = useRef<HTMLDivElement>(null);
+  const notesRef = useRef<HTMLDivElement>(null);
+  // Set when Enter collapsed the notes: keyboard focus follows the divider to the notes' toggle and back.
+  const keyboardCollapse = useRef(false);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -51,6 +56,16 @@ export function SideSplit({ interview, notes }: { interview: ReactNode; notes: (
     return () => observer.disconnect();
   }, []);
 
+  const collapsedNow = split.notesCollapsed;
+  useEffect(() => {
+    if (!keyboardCollapse.current) return;
+    if (collapsedNow) notesRef.current?.querySelector<HTMLElement>("[data-notes-toggle]")?.focus();
+    else {
+      keyboardCollapse.current = false;
+      dividerRef.current?.focus();
+    }
+  }, [collapsedNow]);
+
   const measured = () => containerRef.current?.getBoundingClientRect().height ?? height;
   const collapsed = split.notesCollapsed;
   const share = clampSplit(dragShare ?? interviewShare(split), height);
@@ -62,6 +77,7 @@ export function SideSplit({ interview, notes }: { interview: ReactNode; notes: (
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Enter") {
       event.preventDefault();
+      keyboardCollapse.current = true;
       setCollapsed(true);
       return;
     }
@@ -109,6 +125,7 @@ export function SideSplit({ interview, notes }: { interview: ReactNode; notes: (
       </div>
       {!collapsed && (
         <div
+          ref={dividerRef}
           role="separator"
           aria-label="Resize the interview and the notes"
           aria-orientation="horizontal"
@@ -133,7 +150,7 @@ export function SideSplit({ interview, notes }: { interview: ReactNode; notes: (
         />
       )}
       {/* Collapsed, the divider is gone: a line still sets the notes' strip apart. */}
-      <div className={cn("min-h-0", collapsed ? "flex-none border-t" : "flex-1")}>{notes({ collapsed, setCollapsed })}</div>
+      <div ref={notesRef} className={cn("min-h-0", collapsed ? "flex-none border-t" : "flex-1")}>{notes({ collapsed, setCollapsed })}</div>
     </div>
   );
 }
