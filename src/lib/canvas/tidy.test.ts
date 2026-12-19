@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, expect, it } from "vitest";
 import messy from "./__fixtures__/messy-scene.json";
+import { extractGraph } from "./extract";
 import { FRAME_TITLE_ROOM, tidyElements, tidyScene } from "./tidy";
 
 type El = Record<string, any>;
@@ -19,16 +20,21 @@ const EDGES = [
   { id: "a-read", from: "api", to: "db", labelId: "a-read-label" },
 ];
 const EDGE_LABELS = EDGES.flatMap((e) => (e.labelId ? [e.labelId] : []));
-/** What is not part of the graph and does not go with a shape. */
-const REST = ["far-note", "line", "scribble", "logo"];
-/** An arrow from a shape to something of the rest. */
-const SPLIT = ["a-split"];
+/** What is not part of the graph, does not go with a shape and is joined to none. */
+const REST = ["far-note", "line", "scribble"];
+/** No node (an image), but joined to one by an arrow: laid out with the graph. */
+const JOINED = { shape: "logo", arrow: "a-split", node: "client" };
 /** The ? note in the frame: its box, label and arrow. */
 const FRAME_NOTE = ["fm", "fm-text", "fm-arrow"];
 /** Text that goes with a shape: free text near it, and the free text labelling it. */
 const ATTACHED_TEXT = { "near-db": "db", "auth-text": "auth" } as Record<string, string>;
-/** The laid-out part: everything but the rest and the arrow into it. */
-const laidOut = (elements: El[]) => elements.filter((e) => !e.isDeleted && !REST.includes(e.id) && !SPLIT.includes(e.id));
+/**
+ * Next to a shape in the layout: in the column after it. With labelled arrows, each column is two of the
+ * layout's ranks apart (one for the labels), about 220 units between the boxes.
+ */
+const NEXT_TO = 300;
+/** The laid-out part: everything but the rest. */
+const laidOut = (elements: El[]) => elements.filter((e) => !e.isDeleted && !REST.includes(e.id));
 
 const absolute = (e: El): Point[] => (e.points as number[][]).map(([px, py]) => ({ x: e.x + px, y: e.y + py }));
 
@@ -251,35 +257,103 @@ describe("tidyElements on a messy drawing", () => {
     expect(inside(boxOf(after.get("fm-text")!), boxOf(after.get("fm")!))).toBe(true);
   });
 
-  it("makes an elbow arrow from a shape to the rest a plain one, still bound at both ends", () => {
-    const before = byId(scene());
+  it("lays out a shape joined to a node by an arrow next to it, though it is no node, and routes the arrow", () => {
     const after = byId(tidied());
-    const arrow = after.get("a-split")!;
+    const shape = boxOf(after.get(JOINED.shape)!);
+    const node = boxOf(after.get(JOINED.node)!);
+    // In the layout, next to its node, not below with the rest.
+    expect(shape.minX).toBeGreaterThan(node.maxX);
+    expect(gap(shape, node)).toBeLessThan(NEXT_TO);
+    for (const id of REST) expect(shape.maxY, id).toBeLessThan(boxOf(after.get(id)!).minY);
+    // Its arrow is routed like an edge: plain, from outline to outline, still bound at both ends.
+    const arrow = after.get(JOINED.arrow)!;
     expect(arrow.elbowed).toBe(false);
     expect(arrow.roundness).toEqual({ type: 2 });
-    expect(arrow.startBinding.elementId).toBe("client");
-    expect(arrow.endBinding.elementId).toBe("logo");
+    expect(arrow.startBinding).toMatchObject({ elementId: JOINED.node, focus: 0, gap: 1 });
+    expect(arrow.endBinding).toMatchObject({ elementId: JOINED.shape, focus: 0, gap: 1 });
     expect(arrow.startBinding.fixedPoint).toBeUndefined();
     expect(arrow.endBinding.fixedPoint).toBeUndefined();
     for (const key of ["fixedSegments", "startIsSpecial", "endIsSpecial"]) expect(arrow[key], key).toBeUndefined();
+    const points = absolute(arrow);
+    expect(offOutline(points[0], node)).toBeLessThanOrEqual(1);
+    expect(offOutline(points[points.length - 1], shape)).toBeLessThanOrEqual(1);
+    // It crosses no shape, and is short: sent below with the rest, the image pulled it ~700 units across
+    // the whole layout.
+    for (const id of [...NODES, JOINED.shape]) expect(crossesBox(points, boxOf(after.get(id)!)), id).toBe(false);
+    expect(lengthOf(points)).toBeLessThan(300);
+  });
+
+  it("lays out a chain of such shapes the same way", () => {
+    const input = scene();
+    // An unlabelled box (no node either) joined to the image.
+    const box = { ...input.find((e) => e.id === "auth")!, id: "box2", x: 1600, y: 900, boundElements: [{ type: "arrow", id: "a-chain" }] };
+    input.find((e) => e.id === JOINED.shape)!.boundElements.push({ type: "arrow", id: "a-chain" });
+    input.push(box, { ...edge("a-chain", JOINED.shape, "box2") });
+    const after = byId(tidied(input));
+    const [logo, box2] = [boxOf(after.get(JOINED.shape)!), boxOf(after.get("box2")!)];
+    expect(box2.minX).toBeGreaterThan(logo.maxX);
+    expect(gap(box2, logo)).toBeLessThan(NEXT_TO);
+    for (const id of REST) expect(box2.maxY, id).toBeLessThan(boxOf(after.get(id)!).minY);
+    const points = absolute(after.get("a-chain")!);
+    expect(offOutline(points[0], logo)).toBeLessThanOrEqual(1);
+    expect(offOutline(points[points.length - 1], box2)).toBeLessThanOrEqual(1);
+    // Neither shape became a node of the graded graph.
+    expect(extractGraph([...after.values()])).toEqual(extractGraph(input));
+  });
+
+  it("changes nothing that is graded", () => {
+    expect(extractGraph(tidied())).toEqual(extractGraph(scene()));
+  });
+
+  it("makes an elbow arrow from a shape to something below a plain, straight one, still bound at both ends", () => {
+    // A frame of notes that holds no node (it goes below as a whole), and an elbow arrow into it.
+    const input = scene();
+    const frame = { ...input.find((e) => e.id === "backend")!, id: "ideas", name: "Ideas", x: 1500, y: 0, width: 300, height: 200 };
+    const idea = { ...input.find((e) => e.id === "auth")!, id: "idea", x: 1550, y: 50, frameId: "ideas", boundElements: [{ type: "arrow", id: "a-idea" }] };
+    const arrow = {
+      ...input.find((e) => e.id === "a-elbow")!,
+      id: "a-idea",
+      x: 700,
+      y: 76,
+      points: [
+        [0, 0],
+        [400, 0],
+        [400, 10],
+        [850, 10],
+      ],
+      startBinding: { elementId: "client", focus: 0, gap: 5, fixedPoint: [1.0001, 0.5] },
+      endBinding: { elementId: "idea", focus: 0, gap: 5, fixedPoint: [-0.0001, 0.5] },
+    };
+    input.find((e) => e.id === "client")!.boundElements.push({ type: "arrow", id: "a-idea" });
+    input.push(frame, idea, arrow);
+    const before = byId(input);
+    const after = byId(tidied(input));
+    const out = after.get("a-idea")!;
+    expect(out.elbowed).toBe(false);
+    expect(out.roundness).toEqual({ type: 2 });
+    expect(out.startBinding.elementId).toBe("client");
+    expect(out.endBinding.elementId).toBe("idea");
+    expect(out.startBinding.fixedPoint).toBeUndefined();
+    expect(out.endBinding.fixedPoint).toBeUndefined();
+    for (const key of ["fixedSegments", "startIsSpecial", "endIsSpecial"]) expect(out[key], key).toBeUndefined();
     // Straight from end to end (its right angles would not survive the move), the ends going with what
     // they are bound to.
-    expect(arrow.points).toHaveLength(2);
-    expect(arrow.points[0]).toEqual([0, 0]);
-    const points = absolute(arrow);
-    const was = absolute(before.get("a-split")!);
+    expect(out.points).toHaveLength(2);
+    expect(out.points[0]).toEqual([0, 0]);
+    const points = absolute(out);
+    const was = absolute(before.get("a-idea")!);
     expectMove({ x: points[0].x - was[0].x, y: points[0].y - was[0].y }, delta(before.get("client")!, after.get("client")!));
     const [end, wasEnd] = [points[points.length - 1], was[was.length - 1]];
-    expectMove({ x: end.x - wasEnd.x, y: end.y - wasEnd.y }, delta(before.get("logo")!, after.get("logo")!));
+    expectMove({ x: end.x - wasEnd.x, y: end.y - wasEnd.y }, delta(before.get("idea")!, after.get("idea")!));
+    expect(boxOf(after.get("ideas")!).minY).toBeGreaterThan(boxOf(after.get("backend")!).maxY);
   });
 
   it("names what to fit the view to: the laid-out part and its notes, not the rest", () => {
     const result = tidyScene(scene())!;
     const focus = new Set(result.focus);
-    for (const id of [...NODES, ...EDGES.map((e) => e.id), ...EDGE_LABELS, "backend", ...FRAME_NOTE, "near-db", "a-loose"]) {
-      expect(focus.has(id), id).toBe(true);
-    }
-    for (const id of [...REST, ...SPLIT, "gone"]) expect(focus.has(id), id).toBe(false);
+    const laid = [...NODES, ...EDGES.map((e) => e.id), ...EDGE_LABELS, "backend", ...FRAME_NOTE, "near-db", "a-loose"];
+    for (const id of [...laid, JOINED.shape, JOINED.arrow]) expect(focus.has(id), id).toBe(true);
+    for (const id of [...REST, "gone"]) expect(focus.has(id), id).toBe(false);
   });
 
   it("bumps the version of everything it moves and never changes its input", () => {
@@ -464,3 +538,20 @@ function edge(id: string, from: string, to: string): El {
 function gap(a: Box, b: Box): number {
   return Math.hypot(Math.max(b.minX - a.maxX, 0, a.minX - b.maxX), Math.max(b.minY - a.maxY, 0, a.minY - b.maxY));
 }
+
+/** Whether a polyline runs through the inside of a box (its outline left out), checked every unit. */
+function crossesBox(points: Point[], b: Box): boolean {
+  const inner = { minX: b.minX + 1, minY: b.minY + 1, maxX: b.maxX - 1, maxY: b.maxY - 1 };
+  for (let i = 1; i < points.length; i++) {
+    const [p, q] = [points[i - 1], points[i]];
+    const steps = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y)));
+    for (let k = 0; k <= steps; k++) {
+      const [x, y] = [p.x + ((q.x - p.x) * k) / steps, p.y + ((q.y - p.y) * k) / steps];
+      if (x > inner.minX && x < inner.maxX && y > inner.minY && y < inner.maxY) return true;
+    }
+  }
+  return false;
+}
+
+const lengthOf = (points: Point[]) =>
+  points.reduce((sum, p, i) => (i ? sum + Math.hypot(p.x - points[i - 1].x, p.y - points[i - 1].y) : 0), 0);

@@ -1,4 +1,4 @@
-import { graphElements, type GraphElements } from "./extract";
+import { graphElements } from "./extract";
 import { area, boundsOf, contains, distanceTo, gapBetween, isEl, type El } from "./geometry";
 import { elementsById, isMarker } from "./markers";
 
@@ -10,13 +10,16 @@ import { elementsById, isMarker } from "./markers";
 /** Free text whose centre is this close to a node (scene units) goes with it. */
 export const NEAR_NODE = 40;
 
+/** What can be laid out with the graph without being a node of it, when an arrow joins it to one. */
+const SHAPES = new Set(["rectangle", "ellipse", "diamond", "image", "embeddable", "iframe"]);
+
 /** How an element is moved. */
 export type Plan =
-  /** A node: placed by the layout. */
+  /** A node (of the graph, or a shape joined to it): placed by the layout. */
   | { kind: "node" }
   /** A frame around nodes: fitted around them and what goes with them. */
   | { kind: "frame" }
-  /** An edge: given its routed points. */
+  /** An edge (of the graph, or an arrow to a joined shape): given its routed points. */
   | { kind: "edge" }
   /** An arrow bound at both ends to things that move apart: each end goes with its own. */
   | { kind: "split"; start: string; end: string }
@@ -33,7 +36,14 @@ export type Plan =
 export const REST = "\u0000rest";
 
 export interface TidyPlan {
-  graph: GraphElements;
+  /**
+   * What the layout places: the graph's nodes (in drawing order), then the shapes joined to them by
+   * arrows that are not nodes themselves (an unlabelled box, an image), directly or through each other.
+   * Those are laid out with the graph but never become part of it: the graded graph is extractGraph's.
+   */
+  nodes: readonly string[];
+  /** What the layout routes: the graph's edges, then the arrows between laid-out shapes that are not. */
+  edges: readonly { arrowId: string; from: string; to: string }[];
   /** The live elements, by id. */
   byId: ReadonlyMap<string, El>;
   /** Every live element's plan. */
@@ -61,9 +71,7 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
   const live = elements.filter((e): e is El => isEl(e) && e.isDeleted !== true && typeof e.id === "string");
   const byId = new Map(live.map((el) => [el.id as string, el]));
   const get = (id: string) => byId.get(id)!;
-  const nodeIds = graph.nodes.map((n) => n.elementId);
-  const isNode = new Set(nodeIds);
-  const edges = new Set(graph.edges.map((e) => e.arrowId));
+  const graphNodes = graph.nodes.map((n) => n.elementId);
   const marker = (el: El) => isMarker(el, all);
 
   const boundText = new Map<string, El>();
@@ -77,16 +85,17 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
   };
   const frameNodes = new Map<string, string[]>();
   const frameOfNode = new Map<string, string>();
-  for (const id of nodeIds) {
+  const addToFrame = (id: string) => {
     const frame = frameOf(get(id));
-    if (!frame) continue;
+    if (!frame) return;
     frameNodes.set(frame, [...(frameNodes.get(frame) ?? []), id]);
     frameOfNode.set(id, frame);
-  }
+  };
+  graphNodes.forEach(addToFrame);
 
   // The node something goes with: free text whose centre is inside a node or near it, anything else
   // drawn entirely inside one (the innermost).
-  const nodeBounds = new Map(nodeIds.map((id) => [id, boundsOf(get(id))]));
+  const nodeBounds = new Map(graphNodes.map((id) => [id, boundsOf(get(id))]));
   const nodeFor = (el: El, candidates: readonly string[]): string | undefined => {
     if (isFrame(el) || el.type === "selection") return undefined;
     const own = boundsOf(el);
@@ -107,6 +116,51 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
     }
     return best?.id;
   };
+  // Shapes joined to the graph by arrows (bound at both ends; a note's arrow does not count), directly or
+  // through each other: laid out with it. Not one inside a node (it goes with the node), nor one in a
+  // frame the layout does not place (it goes with its frame).
+  const bothEnds = (el: El): [string, string] | undefined => {
+    if (el.type !== "arrow" || marker(el)) return undefined;
+    const [start, end] = [boundId(el.startBinding), boundId(el.endBinding)];
+    return start && end && start !== end && byId.has(start) && byId.has(end) ? [start, end] : undefined;
+  };
+  const neighbours = new Map<string, string[]>();
+  for (const el of live) {
+    const ends = bothEnds(el);
+    if (!ends) continue;
+    for (const [a, b] of [ends, [ends[1], ends[0]]]) neighbours.set(a, [...(neighbours.get(a) ?? []), b]);
+  }
+  const canJoin = (el: El): boolean => {
+    if (!SHAPES.has(el.type as string) || marker(el)) return false;
+    const frame = frameOf(el);
+    if (frame && !frameNodes.has(frame)) return false;
+    return nodeFor(el, graphNodes) === undefined;
+  };
+  const reached = new Set(graphNodes);
+  const queue = [...graphNodes];
+  while (queue.length) {
+    for (const next of neighbours.get(queue.shift()!) ?? []) {
+      if (reached.has(next) || !canJoin(get(next))) continue;
+      reached.add(next);
+      queue.push(next);
+    }
+  }
+  const joined = live.map((el) => el.id as string).filter((id) => reached.has(id) && !graphNodes.includes(id));
+  joined.forEach(addToFrame);
+  for (const id of joined) nodeBounds.set(id, boundsOf(get(id)));
+  const nodeIds = [...graphNodes, ...joined];
+  const isNode = new Set(nodeIds);
+  const graphEdges = new Set(graph.edges.map((e) => e.arrowId));
+  const layoutEdges = [
+    ...graph.edges,
+    ...live.flatMap((el) => {
+      const ends = bothEnds(el);
+      if (!ends || graphEdges.has(el.id as string) || !isNode.has(ends[0]) || !isNode.has(ends[1])) return [];
+      return [{ arrowId: el.id as string, from: ends[0], to: ends[1] }];
+    }),
+  ];
+  const edges = new Set(layoutEdges.map((e) => e.arrowId));
+
   /** The nearest of a frame's nodes: what anything else in the frame goes with. */
   const nearestOf = (el: El, candidates: readonly string[]): string => {
     const own = boundsOf(el);
@@ -200,5 +254,5 @@ export function planTidy(elements: readonly unknown[]): TidyPlan | null {
   };
   for (const el of live) planOf(el.id as string);
 
-  return { graph, byId, plans, frameNodes, frameOfNode, boundText, rootOfEnd };
+  return { nodes: nodeIds, edges: layoutEdges, byId, plans, frameNodes, frameOfNode, boundText, rootOfEnd };
 }

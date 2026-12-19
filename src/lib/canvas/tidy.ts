@@ -25,8 +25,9 @@ import { boundId, planTidy, REST, type Plan } from "./tidy-plan";
  * `layoutBoxes`), as a pure function of the scene's elements (framework-free).
  *
  * - The nodes and edges are the graph extraction's (component shapes, generic shapes with a label,
- *   arrows bound to nodes at both ends; see `graphElements`). Nodes keep their size and look; the
- *   layout's top-left corner goes where the drawing's was.
+ *   arrows bound to nodes at both ends; see `graphElements`), and the shapes joined to them by arrows
+ *   that are no nodes (an unlabelled box, an image; see planTidy), laid out with them but never graded.
+ *   Nodes keep their size and look; the layout's top-left corner goes where the drawing's was.
  * - What goes with a node moves with it, and the layout keeps room for it so it lands on nothing else:
  *   free text whose centre is inside the node or within 40 units of it, anything else drawn entirely
  *   inside it, an arrow bound at one end to it. So does anything in a frame around nodes (with the
@@ -98,11 +99,11 @@ export function tidyElements(elements: readonly unknown[]): unknown[] | null {
 export function tidyScene(elements: readonly unknown[]): TidyResult | null {
   const plan = planTidy(elements);
   if (!plan) return null;
-  const { graph, byId, plans, frameNodes, frameOfNode, boundText, rootOfEnd } = plan;
+  const { byId, plans, frameNodes, frameOfNode, boundText, rootOfEnd } = plan;
   const get = (id: string) => byId.get(id)!;
   const live = [...byId.values()];
   const planOf = (id: string) => plans.get(id)!;
-  const nodeIds = graph.nodes.map((n) => n.elementId);
+  const nodeIds = plan.nodes;
 
   // Each node with what goes with it: the layout keeps room for all of it (and, in a frame, for the
   // frame's padding and name).
@@ -129,7 +130,7 @@ export function tidyScene(elements: readonly unknown[]): TidyResult | null {
       const none = Object.values(margin).every((v) => v <= EPSILON);
       return { id, shape: outline(get(id).type), width: widthOf(b), height: heightOf(b), ...(none ? {} : { margin }) };
     }),
-    graph.edges.map((e): BoxEdge => {
+    plan.edges.map((e): BoxEdge => {
       const label = boundText.get(e.arrowId);
       return label ? { from: e.from, to: e.to, label: { width: num(label.width), height: num(label.height) } } : e;
     }),
@@ -155,7 +156,7 @@ export function tidyScene(elements: readonly unknown[]): TidyResult | null {
   // and each edge label's place.
   const routes = new Map<string, Point[]>();
   const labelAt = new Map<string, Point>();
-  graph.edges.forEach((e, i) => {
+  plan.edges.forEach((e, i) => {
     const route = layout.edges[i];
     routes.set(e.arrowId, boundId(get(e.arrowId).startBinding) === e.from ? route : [...route].reverse());
     const at = layout.labels[i];
