@@ -47,6 +47,7 @@ import { FinishDialog, SaveStatus, SceneConflictNotice } from "./header-controls
 import { NotesPanel } from "./notes-panel";
 import { Palette, type PaletteComponent } from "./palette";
 import { attemptJson, createSaveQueues, type SceneConflict, useSaveState, useSceneConflict } from "./save-queues";
+import { SideSplit } from "./side-split";
 import { Timer, useStopwatch } from "./timer";
 import { usePaletteHidden } from "./use-palette-hidden";
 import { useUnsavedDraft } from "./use-unsaved-draft";
@@ -750,9 +751,9 @@ export function Workspace({
             notices.onSideResize(collapsed);
           }}
         >
-          <ResizablePanelGroup orientation="vertical">
-            {/* The conversation is the main thing to do here, so it gets most of the height. */}
-            <ResizablePanel id={`${panelIds}interview`} defaultSize="62%" minSize={180}>
+          {/* The conversation is the main thing to do here, so it gets most of the height (or all of it). */}
+          <SideSplit
+            interview={
               <InterviewPanel
                 ref={interviewRef}
                 problem={question.problem}
@@ -764,12 +765,11 @@ export function Workspace({
                 onAtBottomChange={notices.onAtBottomChange}
                 revealed={attempt.revealedClarifications}
               />
-            </ResizablePanel>
-            <ResizableHandle />
-            <ResizablePanel id={`${panelIds}notes`} minSize={160}>
-              <NotesPanel notes={notes} onChange={changeNote} />
-            </ResizablePanel>
-          </ResizablePanelGroup>
+            }
+            notes={({ collapsed, setCollapsed }) => (
+              <NotesPanel notes={notes} onChange={changeNote} collapsed={collapsed} onCollapsedChange={setCollapsed} />
+            )}
+          />
         </ResizablePanel>
         <ResizableHandle />
         <ResizablePanel id={`${panelIds}canvas`} minSize="40%">
