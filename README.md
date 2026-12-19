@@ -1,7 +1,14 @@
 # System Design Lab
 
 A personal, local-only Next.js app for practising system design interviews. It runs
-on this Mac and nothing else: no accounts, no deployment, no hosted services.
+on your own machine and nothing else: no accounts, no deployment, no hosted services.
+The quickest start is Docker (see [Run it in Docker](#run-it-in-docker)):
+
+```
+git clone https://github.com/Goguzgungor/system-design-lab.git
+cd system-design-lab
+docker compose up -d --build     # then open http://localhost:3000
+```
 
 The practice loop:
 
@@ -86,10 +93,11 @@ it comes back by itself whenever Docker Desktop starts, until you stop it.
   attempts. Don't run both on port 3000 at once.
 - `content/` is baked into the image; rebuild after editing it.
 - `TZ` defaults to `Europe/Istanbul` (attempt ids and times use local time); set
-  `TZ` in the shell to override.
-- Evaluations: the image has the Claude Code CLI, but the Mac's login lives in the
-  macOS Keychain and can't be shared with the container. Run `claude setup-token`
-  once on the Mac and put the token it prints in a `.env.docker` file next to
+  your own in the shell, e.g. `TZ=Europe/Berlin docker compose up -d`.
+- Evaluations: the image has the Claude Code CLI, but it needs your own Claude
+  login, and a login stored on the host (on macOS, in the Keychain) can't be shared
+  with the container. Run `claude setup-token` once on the host (it needs a Claude
+  subscription) and put the token it prints in a `.env.docker` file next to
   `compose.yaml` (git-ignored, kept out of the image by `.dockerignore`):
 
   ```
@@ -266,3 +274,7 @@ docs describe; read `node_modules/next/dist/docs/` before changing Next code
 - **Work seems missing.** Check that the server was started from the same directory
   as before, or set `DATA_DIR` to an absolute path; a different working directory
   means a different `./data`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

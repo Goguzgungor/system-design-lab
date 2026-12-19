@@ -7,7 +7,7 @@ canvas, they open your reference solution to compare; an AI interviewer also gra
 their attempt against your key points and alternatives. Your content is the ground
 truth of the product, so accuracy and depth matter more than anything else.
 
-Project root: `/Users/gokbot/Documents/projects/system-design-lab`
+Project root: the repository root (the folder with `package.json`).
 
 ## Read first
 

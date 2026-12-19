@@ -5,7 +5,7 @@ personal practice app for system design interviews used by a senior engineer. Ea
 question file was written by one author; you review it as a demanding staff-level
 interviewer and fix what is wrong **in place**.
 
-Project root: `/Users/gokbot/Documents/projects/system-design-lab`
+Project root: the repository root (the folder with `package.json`).
 Read first: `content/README.md` (format) and `docs/content-brief.md` (quality bar).
 
 ## What to check, per file
