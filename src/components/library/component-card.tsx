@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { Markdown } from "@/components/markdown/markdown";
 import { Badge } from "@/components/ui/badge";
-import { CATEGORY_STYLE } from "@/lib/canvas/styles";
+import { componentLook } from "@/lib/canvas/styles";
 import { COMPONENT_SECTIONS } from "@/lib/content/constants";
 import type { ComponentDoc } from "@/lib/content/parse";
 import { lucideIcon } from "@/lib/icons";
@@ -20,7 +20,7 @@ export function ComponentCard({ doc }: { doc: ComponentDoc }) {
       <header className="flex items-start gap-3">
         <span
           className="flex size-9 shrink-0 items-center justify-center rounded-lg text-[#1e1e1e]"
-          style={{ backgroundColor: CATEGORY_STYLE[doc.category].background }}
+          style={{ backgroundColor: componentLook(doc.id).backgroundColor }}
         >
           {createElement(lucideIcon(doc.icon), { className: "size-4.5", "aria-hidden": true })}
         </span>

@@ -3,8 +3,8 @@ import { COMPONENT_ICONS } from "./component-icons";
 import { CATEGORY_ACCENT } from "./styles";
 
 /**
- * Component badges (framework-free): a small circle with the component's icon in its category's accent
- * colour, straddling a component shape's outline at its upper left, clear of the centred label.
+ * Component badges (framework-free): a circle with the component's icon in its category's accent colour,
+ * on a component shape's outline at its upper left (a box's top-left corner), clear of the centred label.
  *
  * The editable canvas shows them as an overlay (see ComponentBadges, placed by `screenBadges`), so
  * they are never part of the drawing. Read-only and static renders get them as image elements from
@@ -13,13 +13,23 @@ import { CATEGORY_ACCENT } from "./styles";
 
 export type BadgeTheme = "light" | "dark";
 
-/** A badge's diameter, in scene units. */
-export const BADGE_SIZE = 28;
+/**
+ * A badge's diameter, in scene units: 18 px at 50% zoom, where real drawings are often viewed. Larger
+ * would reach the first line of a two-line label in the reference diagrams' narrower boxes.
+ */
+export const BADGE_SIZE = 36;
 
 /** The badge's own background, inside its accent ring. */
 const BADGE_FILL = "#ffffff";
-/** Room between the ring and the icon (24 × 24 lucide drawing scaled into the rest). */
-const ICON_INSET = 6;
+/** The accent ring's width. */
+const RING_WIDTH = 2;
+/** Room between the badge's edge and the icon (the 24 × 24 lucide drawing scaled into the rest: 72%). */
+const ICON_INSET = 5;
+/**
+ * How far past an ellipse's (or diamond's) outline its badge's centre sits: its label room, the box
+ * inside it, comes close to the outline at the upper left.
+ */
+const ROUND_OUTSET = 14;
 
 interface Point {
   x: number;
@@ -41,11 +51,18 @@ export function badgeBox(shape: ShapeBox): { x: number; y: number; size: number 
 }
 
 function badgeCentre({ type, x, y, width, height }: ShapeBox): Point {
-  // On the outline, halfway round from the top to the left.
-  if (type === "ellipse") return { x: x + (width / 2) * (1 - Math.SQRT1_2), y: y + (height / 2) * (1 - Math.SQRT1_2) };
-  if (type === "diamond") return { x: x + width / 4, y: y + height / 4 };
-  // On the top edge, past the rounded corner (Excalidraw's adaptive radius is a quarter of a short side, at most 32).
-  return { x: x + Math.min(BADGE_SIZE, width / 4), y };
+  if (type === "ellipse" || type === "diamond") {
+    // On the outline halfway round from the top to the left (the middle of a diamond's upper-left side),
+    // then further out along the ray from the shape's middle.
+    const [a, b] = [width / 2, height / 2];
+    const share = type === "ellipse" ? Math.SQRT1_2 : 0.5;
+    const ray = { x: -a * share, y: -b * share };
+    const length = Math.hypot(ray.x, ray.y) || 1;
+    return { x: x + a + ray.x * (1 + ROUND_OUTSET / length), y: y + b + ray.y * (1 + ROUND_OUTSET / length) };
+  }
+  // A box's top-left corner: over a rounded corner's arc (Excalidraw's radius is at most 32), and clear
+  // of the label, which is centred with a margin all round.
+  return { x, y };
 }
 
 type El = Record<string, unknown>;
@@ -185,6 +202,7 @@ export function componentBadgeSvg(id: ComponentId, theme: BadgeTheme): string {
   const [fill, ink] = theme === "dark" ? [darkModeColour(BADGE_FILL), darkModeColour(accent)] : [BADGE_FILL, accent];
   const half = BADGE_SIZE / 2;
   const scale = Number(((BADGE_SIZE - 2 * ICON_INSET) / 24).toFixed(4));
+  const ring = RING_WIDTH / 2;
   const icon = COMPONENT_ICONS[id].node
     .map(([tag, attrs]) => {
       const fields = Object.entries(attrs).map(([key, value]) => ` ${key}="${escapeXml(value)}"`);
@@ -193,7 +211,7 @@ export function componentBadgeSvg(id: ComponentId, theme: BadgeTheme): string {
     .join("");
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${BADGE_SIZE}" height="${BADGE_SIZE}" viewBox="0 0 ${BADGE_SIZE} ${BADGE_SIZE}">` +
-    `<circle cx="${half}" cy="${half}" r="${half - 0.75}" fill="${fill}" stroke="${ink}" stroke-width="1.5"/>` +
+    `<circle cx="${half}" cy="${half}" r="${half - ring}" fill="${fill}" stroke="${ink}" stroke-width="${RING_WIDTH}"/>` +
     `<g transform="translate(${ICON_INSET} ${ICON_INSET}) scale(${scale})" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
     `${icon}</g></svg>`
   );

@@ -116,6 +116,53 @@ text); arrows bound to one or no shape are reported as loose; free text elements
 unbound frames are passed as annotations. The evaluator also receives the notes.
 The same extraction powers the "signals" hints on the key-points checklist.
 
+## Component shapes
+
+How a component looks on the canvas says what it is, before its label is read (`src/lib/canvas/styles.ts`).
+The same look is used by the editor, the read-only and review canvases, reference diagrams, the palette's
+swatches and the library's cards. It applies to shapes as they are placed. Saved drawings are never
+rewritten, so shapes drawn earlier keep their look; only the badge is added at render time.
+
+- **Shape and hue: the category.** Databases and storage are ellipses, everything else is a box. Each
+  category has its own hue, taken from Excalidraw's palette (open-color). Every pair of categories is at
+  least 13 apart (CIEDE2000) in light and in dark, where Excalidraw inverts the canvas. External is
+  neutral grey with a dashed outline, which reads as "outside our system". It used to be a pale pink
+  only 7 away from Cache's; it is now 18 or more away.
+- **Tone and corners: the type within its category.** Each hue comes in three tones: light, base and
+  deep (open-color shades 1, 2 and 3). Base is the category's colour in the palette's legend and on the
+  key-point dots. Types usually drawn side by side differ by two tone steps, or by one step plus a corner
+  or outline cue: Client, Load Balancer and API Gateway; Scheduler and Worker; Relational Database and Search Index.
+  Square corners mark network and messaging plumbing (DNS, CDN, Load Balancer, Message Queue, Event
+  Stream); every other box has Excalidraw's adaptive rounded corners.
+- **Outline: the data role.** Bold (stroke 4) marks the primary that takes the writes. Dashed marks a
+  copy (Read Replica) or something outside our system (External Service). Dotted marks an index derived
+  from the records (Search Index, Geospatial Index, Vector Database). Everything else is solid (stroke 2).
+
+| Category | Light | Base | Deep |
+|---|---|---|---|
+| Edge (blue) | Client; DNS (square) | Load Balancer (square), Rate Limiter | API Gateway; CDN (square) |
+| Compute (green) | Auth Service, Notification Service, ID Generator, Coordination Service, Scheduler, Workflow Engine | Application Server, Microservice, WebSocket Server | Background Worker, Serverless Function, ML Model Server |
+| Cache (red) | | Cache | |
+| Databases (yellow) | Search Index, Geospatial Index, Vector Database (dotted) | Relational Database, Sharded Database, Primary DB (Writes) (bold), Read Replica (dashed) | Key-Value Store, Document, Wide-Column, Graph and Time-Series Databases |
+| Storage (orange) | | Object Storage | Data Warehouse |
+| Messaging (violet) | Stream Processor | Message Queue (square), Change Data Capture | Event Stream (square), Batch Processor |
+| Observability (cyan) | | Monitoring & Alerting | Log Aggregation |
+| External (grey, dashed) | | External Service | |
+
+**Badge.** Every component shape carries a badge: the type's icon in the category's accent colour on a
+white disc, 36 scene units across (18 px at 50% zoom), with the icon filling 72% of it. A box's badge is
+centred on its top-left corner. An ellipse's badge sits just outside its outline at the upper left, where
+the label's room comes close to the outline. In palette-placed shapes and in all 40 reference diagrams
+(both directions), the badge stays clear of every label line and every other shape (tests in
+`badges.test.ts`). It was not made larger for that reason: at 38–40 units, badges would reach the first
+line of two-line labels in the reference diagrams' 140-wide boxes.
+
+**Labels never break inside a word.** A palette-placed shape is sized so that its name wraps only
+between words. When the candidate edits a component's label, the editor widens the shape about its
+middle, as its own undoable step, if a word would otherwise break between its letters ("Elasticsear /
+ch"). Arrows bound to the shape move with its outline. No shape is widened past 480 units; an
+unbreakable run longer than that is left to Excalidraw (`src/lib/canvas/label-fit.ts`).
+
 ## Evaluation rubric
 
 Dimensions, each scored 1–4 (1 = missing, 2 = weak, 3 = solid, 4 = excellent) with a
