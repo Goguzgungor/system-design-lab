@@ -8,6 +8,7 @@ import type { ConversationState, Thread } from "@/lib/interview/types";
 import { setTestRequestHeaders } from "@/test/next-headers";
 import { restoreSafeEnv } from "@/test/safe-env";
 import * as conversation from "./questions/[slug]/attempts/[attemptId]/conversation/route";
+import * as finish from "./questions/[slug]/attempts/[attemptId]/finish/route";
 
 vi.mock("next/server", () => ({ connection: async () => {} }));
 
@@ -24,7 +25,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   restoreSafeEnv();
-  for (const k of ["CONTENT_DIR", "FAKE_SLOW_MS"]) delete process.env[k];
+  for (const k of ["CONTENT_DIR", "FAKE_SLOW_MS", "FAKE_KILLED", "FAKE_RECORD"]) delete process.env[k];
   await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -99,6 +100,20 @@ describe("conversation API", () => {
       ["candidate", undefined],
       ["interviewer", undefined],
     ]);
+  });
+
+  it("finishing the attempt stops a check-in still running: its CLI ends and nothing is added", async () => {
+    process.env.FAKE_SLOW_MS = "600";
+    process.env.FAKE_KILLED = path.join(dir, "killed.txt");
+    process.env.FAKE_RECORD = path.join(dir, "record.json");
+    const id = await attempt();
+    expect((await conversation.POST(post({ thread: "interview", action: "checkin" }), ctx(SLUG, id))).status).toBe(202);
+    await vi.waitFor(() => fs.stat(process.env.FAKE_RECORD!), { timeout: 3_000, interval: 20 });
+    const finishing = new Request("http://localhost/api/finish", { method: "POST", body: JSON.stringify({ elapsedSeconds: 600 }) });
+    expect((await finish.POST(finishing, ctx(SLUG, id))).status).toBe(200);
+    await turnDone(SLUG, id, "interview");
+    expect(await fs.readFile(process.env.FAKE_KILLED, "utf8")).toBe("checkin\n");
+    expect(await stateOf(id)).toEqual({ messages: [], pending: null, error: null });
   });
 
   it("refuses an empty or over-long message with 400", async () => {

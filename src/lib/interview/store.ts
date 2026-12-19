@@ -31,15 +31,21 @@ export async function getConversation(slug: string, id: string, thread: Thread):
 /**
  * Adds `messages` to the end of the thread and returns all of its messages. Runs under the attempt's
  * lock, so concurrent appends land one after the other, and never recreates a deleted attempt.
+ *
+ * With `ifOpen`, only while the attempt is open: once it is finished nothing is added (checked under the
+ * same lock as finishing), and the thread's messages come back as they are.
  */
 export async function appendMessages(
   slug: string,
   id: string,
   thread: Thread,
   messages: ChatMessage[],
+  { ifOpen = false }: { ifOpen?: boolean } = {},
 ): Promise<ChatMessage[]> {
   return withAttemptLock(slug, id, async () => {
-    if (!(await getAttempt(slug, id))) throw new AttemptNotFoundError(slug, id);
+    const attempt = await getAttempt(slug, id);
+    if (!attempt) throw new AttemptNotFoundError(slug, id);
+    if (ifOpen && attempt.status === "finished") return getConversation(slug, id, thread);
     const next = [...(await getConversation(slug, id, thread)), ...messages];
     await writeFileAtomic(threadFile(slug, id, thread), JSON.stringify({ messages: next }, null, 2));
     return next;

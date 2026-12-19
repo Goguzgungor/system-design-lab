@@ -68,7 +68,10 @@ interface Job {
   messageId: string;
   /** Settles once the turn has recorded its outcome (its message, or its error) and left `jobs`. */
   done: Promise<void>;
-  /** Aborted when the candidate speaks over a check-in: its CLI is stopped and its outcome dropped. */
+  /**
+   * Aborted when the candidate speaks over a check-in, or the attempt is finished during one: its CLI is
+   * stopped and its outcome dropped.
+   */
   superseded: AbortController;
 }
 type RunnerState = {
@@ -146,11 +149,14 @@ function stateOf(key: string, messages: ChatMessage[], open: boolean): Conversat
 export async function getConversationState(slug: string, id: string, thread: Thread): Promise<ConversationState> {
   const key = jobKey(slug, id, thread);
   const attempt = await requireAttempt(slug, id);
+  // Settled first: a turn that ends while this is worked out (the debrief reads the evaluation's state) is
+  // then seen ending by the checks below, never as a running turn missing from what was read.
+  const open = (await closedReason(slug, id, attempt, thread)) === null;
   const before = state.jobs.get(key);
   let messages = await getConversation(slug, id, thread);
   // The turn ended while the file was read: read again for the message (or the error) it recorded.
   if (before && state.jobs.get(key) !== before) messages = await getConversation(slug, id, thread);
-  return stateOf(key, messages, (await closedReason(slug, id, attempt, thread)) === null);
+  return stateOf(key, messages, open);
 }
 
 /**
@@ -364,9 +370,24 @@ async function checkIn(slug: string, id: string, job: Job, env: JobEnv): Promise
   const message = parsed.data.message.trim();
   // Checked right before the append, with no await in between: once the candidate has spoken, it stays unsaid.
   if (!parsed.data.interject || !message || job.superseded.signal.aborted) return;
-  await appendMessages(slug, id, "interview", [
-    { id: job.messageId, role: "interviewer", text: message, at: now(), kind: "checkin" },
-  ]);
+  // Only while the attempt is open (checked under the lock finishing takes): after Finish it stays unsaid.
+  await appendMessages(
+    slug,
+    id,
+    "interview",
+    [{ id: job.messageId, role: "interviewer", text: message, at: now(), kind: "checkin" }],
+    { ifOpen: true },
+  );
+}
+
+/**
+ * Stops the check-in running for the attempt's interview, if any: its CLI is stopped and its outcome
+ * dropped. For finishing the attempt (a check-in that ends later is never stored either: see `checkIn`).
+ * A reply keeps running: the candidate asked for it, so it is still stored.
+ */
+export function stopCheckIn(slug: string, id: string): void {
+  const job = state.jobs.get(jobKey(slug, id, "interview"));
+  if (job?.kind === "checkin") job.superseded.abort();
 }
 
 /** Settles once the thread's running turn, if any, has recorded its outcome. For tests. */

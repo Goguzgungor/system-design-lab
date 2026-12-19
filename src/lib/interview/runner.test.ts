@@ -26,6 +26,7 @@ import {
   retry,
   say,
   startCheckIn,
+  stopCheckIn,
   turnDone,
 } from "./runner";
 import { appendMessages, getConversation } from "./store";
@@ -385,6 +386,45 @@ describe("a silent check-in never blocks the candidate", () => {
     await startCheckIn(SLUG, id);
     await expect(startCheckIn(SLUG, id)).rejects.toBeInstanceOf(ConversationBusyError);
     await settled(id);
+  });
+});
+
+describe("finishing the attempt while a check-in runs", () => {
+  it("never stores the check-in: the interview is over", async () => {
+    process.env.FAKE_SLOW_MS = "400";
+    const id = await openAttempt();
+    expect((await startCheckIn(SLUG, id)).pending?.kind).toBe("checkin");
+    await finishAttempt(SLUG, id, 600);
+    await turnDone(SLUG, id, "interview");
+    expect(await getConversation(SLUG, id, "interview")).toEqual([]);
+    const state = await getConversationState(SLUG, id, "interview");
+    expect(state).toEqual({ messages: [], pending: null, error: null });
+  });
+
+  it("stops the check-in's CLI, with nothing to show for it", async () => {
+    process.env.FAKE_SLOW_MS = "600";
+    process.env.FAKE_KILLED = path.join(dir, "killed.txt");
+    const id = await openAttempt();
+    await startCheckIn(SLUG, id);
+    await vi.waitFor(() => fs.stat(record), { timeout: 3_000, interval: 20 });
+    await finishAttempt(SLUG, id, 600);
+    stopCheckIn(SLUG, id);
+    await turnDone(SLUG, id, "interview");
+    expect(await fs.readFile(process.env.FAKE_KILLED, "utf8")).toBe("checkin\n");
+    expect(await getConversationState(SLUG, id, "interview")).toEqual({ messages: [], pending: null, error: null });
+  });
+
+  it("still stores the reply to the candidate's message: they asked for it", async () => {
+    process.env.FAKE_SLOW_MS = "300";
+    const id = await openAttempt();
+    await say(SLUG, id, "interview", "Is a cache enough?");
+    await finishAttempt(SLUG, id, 600);
+    stopCheckIn(SLUG, id);
+    await turnDone(SLUG, id, "interview");
+    expect((await getConversation(SLUG, id, "interview")).map((m) => [m.role, m.text])).toEqual([
+      ["candidate", "Is a cache enough?"],
+      ["interviewer", REPLY],
+    ]);
   });
 });
 
