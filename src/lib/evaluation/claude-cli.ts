@@ -1,5 +1,6 @@
 import "server-only";
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { createStatusCache } from "./status-cache";
 import type { EvaluatorStatus } from "./types";
 
@@ -90,9 +91,15 @@ interface Exit {
 /**
  * Spawns the CLI without a shell, writes `input` to stdin and collects its output. The CLI leads its
  * own process group, so a timeout or runaway output kills it with anything it started. Settles on
- * `close` normally, or shortly after `exit` when a stray process keeps the pipes open.
+ * `close` normally, or shortly after `exit` when a stray process keeps the pipes open. `onStdout` gets
+ * stdout as it arrives, decoded (a character split across chunks arrives whole), until the run settles
+ * or is aborted.
  */
-function exec(bin: string, args: string[], opts: { input: string; cwd?: string; timeoutMs: number }): Promise<Exit> {
+function exec(
+  bin: string,
+  args: string[],
+  opts: { input: string; cwd?: string; timeoutMs: number; onStdout?: (chunk: string) => void },
+): Promise<Exit> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
     const pid = child.pid;
@@ -107,6 +114,7 @@ function exec(bin: string, args: string[], opts: { input: string; cwd?: string; 
     let settled = false;
     let graceTimer: NodeJS.Timeout | undefined;
     let drainTimer: NodeJS.Timeout | undefined;
+    const decoder = opts.onStdout ? new StringDecoder("utf8") : null;
 
     const finish = () => {
       settled = true;
@@ -124,6 +132,8 @@ function exec(bin: string, args: string[], opts: { input: string; cwd?: string; 
     const settle = () => {
       if (settled) return;
       finish();
+      const rest = aborted ? "" : decoder?.end();
+      if (rest) opts.onStdout?.(rest);
       resolve({
         code: exit?.code ?? null,
         signal: exit?.signal ?? null,
@@ -141,13 +151,16 @@ function exec(bin: string, args: string[], opts: { input: string; cwd?: string; 
     };
     const timer = setTimeout(() => abort("timeout"), opts.timeoutMs);
 
-    const collect = (into: Buffer[]) => (chunk: Buffer) => {
-      if (aborted) return;
+    const collect = (into: Buffer[], onChunk?: (chunk: Buffer) => void) => (chunk: Buffer) => {
+      if (aborted || settled) return;
       bytes += chunk.length;
       if (bytes > MAX_OUTPUT_BYTES) abort("overflow");
-      else into.push(chunk);
+      else {
+        into.push(chunk);
+        onChunk?.(chunk);
+      }
     };
-    child.stdout.on("data", collect(stdout));
+    child.stdout.on("data", collect(stdout, decoder ? (chunk) => opts.onStdout?.(decoder.write(chunk)) : undefined));
     child.stderr.on("data", collect(stderr));
     child.on("error", (err: NodeJS.ErrnoException) => {
       if (settled) return;
@@ -226,11 +239,104 @@ export async function runClaude(opts: RunClaudeOptions): Promise<RunClaudeResult
   const timeoutMs = opts.timeoutMs ?? claudeTimeoutMs();
   const started = Date.now();
   const exit = await exec(resolveBin(opts.bin), buildClaudeArgs(opts), { input: opts.prompt, cwd: opts.cwd, timeoutMs });
+  throwIfAborted(exit, timeoutMs);
+  return { ...parseResult(exit), durationMs: Date.now() - started };
+}
+
+function throwIfAborted(exit: Exit, timeoutMs: number): void {
   if (exit.aborted === "timeout") throw new ClaudeCliError(`timed out after ${describeDuration(timeoutMs)}`);
   if (exit.aborted === "overflow") {
     throw new ClaudeCliError(`claude printed more than ${MAX_OUTPUT_BYTES / 1024 / 1024} MB of output and was stopped`);
   }
-  return { ...parseResult(exit), durationMs: Date.now() - started };
+}
+
+export interface StreamClaudeOptions {
+  prompt: string;
+  systemPrompt?: string;
+  model: string;
+  cwd: string;
+  /** Defaults to `CLAUDE_TIMEOUT_MS` from the environment, else 10 minutes. */
+  timeoutMs?: number;
+  bin?: string;
+  /** Called with the reply so far each time more of it arrives. */
+  onText?: (textSoFar: string) => void;
+}
+
+function buildStreamArgs(opts: StreamClaudeOptions): string[] {
+  const args = ["-p", "--safe-mode", "--tools", "", "--output-format", "stream-json", "--verbose"];
+  args.push("--include-partial-messages", "--model", opts.model);
+  if (opts.systemPrompt) args.push("--system-prompt", opts.systemPrompt);
+  return args;
+}
+
+/**
+ * One `claude -p` turn with no tools and a plain-text answer, streamed: the CLI prints one JSON event
+ * per line, and the text of each `content_block_delta` is passed on through `onText` as it arrives. The
+ * prompt goes on stdin. Resolves with the final `result` event's text. Any failure (a non-zero exit, an
+ * error result, no result at all, a timeout, runaway output) is a `ClaudeCliError`.
+ */
+export async function streamClaude(opts: StreamClaudeOptions): Promise<{ text: string; durationMs: number }> {
+  const timeoutMs = opts.timeoutMs ?? claudeTimeoutMs();
+  const started = Date.now();
+  let partial = "";
+  let result: Record<string, unknown> | null = null;
+  let buffered = "";
+
+  const onLine = (line: string) => {
+    if (!line.trim()) return;
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return; // Not an event (a stray warning line).
+    }
+    if (!isRecord(event)) return;
+    if (event.type === "result") {
+      result = event;
+      return;
+    }
+    const inner = event.type === "stream_event" && isRecord(event.event) ? event.event : null;
+    const delta = inner?.type === "content_block_delta" && isRecord(inner.delta) ? inner.delta : null;
+    if (delta?.type !== "text_delta" || typeof delta.text !== "string" || !delta.text) return;
+    partial += delta.text;
+    try {
+      opts.onText?.(partial);
+    } catch (err) {
+      // It runs inside a stream event handler, where a throw would take the server down.
+      console.error("claude: onText failed:", err);
+    }
+  };
+  const onStdout = (chunk: string) => {
+    buffered += chunk;
+    for (let nl = buffered.indexOf("\n"); nl !== -1; nl = buffered.indexOf("\n")) {
+      onLine(buffered.slice(0, nl));
+      buffered = buffered.slice(nl + 1);
+    }
+  };
+
+  const exit = await exec(resolveBin(opts.bin), buildStreamArgs(opts), {
+    input: opts.prompt,
+    cwd: opts.cwd,
+    timeoutMs,
+    onStdout,
+  });
+  throwIfAborted(exit, timeoutMs);
+  onLine(buffered);
+
+  // Re-read through a typed local: TypeScript cannot see the assignment made in the callback.
+  const final = result as Record<string, unknown> | null;
+  const resultText = typeof final?.result === "string" ? final.result : "";
+  if (exit.code !== 0) {
+    const how = exit.code === null ? `was killed by ${exit.signal}` : `exited with code ${exit.code}`;
+    throw new ClaudeCliError(`claude ${how}: ${snippet(resultText || exit.stderr || exit.stdout) || "no output"}`);
+  }
+  if (!final) {
+    throw new ClaudeCliError(`claude finished with no result: ${snippet(exit.stderr || exit.stdout) || "(empty)"}`);
+  }
+  if (final.is_error === true) {
+    throw new ClaudeCliError(`claude reported an error: ${snippet(resultText || exit.stderr) || "no details"}`);
+  }
+  return { text: typeof final.result === "string" ? final.result : partial, durationMs: Date.now() - started };
 }
 
 /** Whether the CLI can be started, via `claude --version`. Never throws. */

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attemptDir, createAttempt, finishAttempt } from "@/lib/attempts/store";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import type { EvaluationResult, FollowUp } from "@/lib/evaluation/types";
+import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { restoreSafeEnv } from "@/test/safe-env";
 import * as evaluation from "./questions/[slug]/attempts/[attemptId]/evaluation/route";
 import * as followups from "./questions/[slug]/attempts/[attemptId]/followups/route";
@@ -181,11 +182,11 @@ describe("evaluator status API", () => {
 
 describe("settings API", () => {
   it("GET returns defaults; PUT merges a valid patch", async () => {
-    expect(await (await settings.GET()).json()).toEqual({ evaluatorModel: "opus", feedbackLanguage: "en" });
-    const res = await settings.PUT(req("PUT", { feedbackLanguage: "tr" }));
+    expect(await (await settings.GET()).json()).toEqual(DEFAULT_SETTINGS);
+    const res = await settings.PUT(req("PUT", { feedbackLanguage: "tr", checkIns: "off" }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ evaluatorModel: "opus", feedbackLanguage: "tr" });
-    expect(await (await settings.GET()).json()).toEqual({ evaluatorModel: "opus", feedbackLanguage: "tr" });
+    expect(await res.json()).toEqual({ ...DEFAULT_SETTINGS, feedbackLanguage: "tr", checkIns: "off" });
+    expect(await (await settings.GET()).json()).toEqual({ ...DEFAULT_SETTINGS, feedbackLanguage: "tr", checkIns: "off" });
   });
 
   it("PUT rejects invalid values with 400", async () => {
@@ -197,6 +198,8 @@ describe("settings API", () => {
       { evaluatorModel: "sonnet --tools Bash" },
       { evaluatorModel: "opus;rm" },
       { feedbackLanguage: "de" },
+      { interviewerModel: "--resume" },
+      { checkIns: "sometimes" },
       { other: 1 },
     ];
     for (const body of bad) {

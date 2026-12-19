@@ -2,18 +2,10 @@ import { NOTE_LABELS, NOTE_SECTIONS, type NoteSection } from "@/lib/attempts/typ
 import { QUESTION_SECTIONS } from "@/lib/content/constants";
 import type { Question } from "@/lib/content/parse";
 import { formatDuration, isOverTimeLimit } from "@/lib/format";
+import { candidateBlock } from "@/lib/prompt/candidate-block";
 import { DIMENSIONS, GENERAL_GAP, VERDICTS, type FeedbackLanguage } from "./types";
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
-
-/**
- * Wraps candidate-written text in a `<candidate_…>` tag. Any `<candidate_` or `</candidate_` inside the
- * text is escaped, so the candidate cannot close the block early and write outside it.
- */
-function candidateBlock(tag: string, text: string, attrs = ""): string {
-  const neutralised = text.trim().replace(/<(\s*\/?\s*candidate_)/gi, "&lt;$1");
-  return `<${tag}${attrs}>\n${neutralised}\n</${tag}>`;
-}
 
 /** The interviewer persona and feedback language; sent with the evaluation and with every follow-up turn. */
 export function buildSystemPrompt(language: FeedbackLanguage): string {

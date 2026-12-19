@@ -1,0 +1,340 @@
+import "server-only";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import { AttemptNotFoundError, getAttempt, getDataDir, getScene, withDataDir } from "@/lib/attempts/store";
+import type { Attempt } from "@/lib/attempts/types";
+import { extractGraph, graphToText } from "@/lib/canvas/extract";
+import { getQuestion } from "@/lib/content/load";
+import type { Question } from "@/lib/content/parse";
+import { ClaudeCliError, resolveBin, runClaude, streamClaude } from "@/lib/evaluation/claude-cli";
+import { renderEvaluationMarkdown } from "@/lib/evaluation/render";
+import { getEvaluation, getEvaluationState } from "@/lib/evaluation/runner";
+import { getSettings } from "@/lib/settings";
+import { buildDebriefTurnPrompt, buildInterviewTurnPrompt, buildInterviewerSystemPrompt, checkInJsonSchema } from "./prompt";
+import { appendMessages, getConversation } from "./store";
+import { CONVERSATION_BUSY, type ChatMessage, type ConversationState, type Thread } from "./types";
+
+/** How long one interviewer turn (a reply or a check-in) may take. */
+export const TURN_TIMEOUT_MS = 180_000;
+
+/** The `error` of a thread whose last message is the candidate's with no turn running: the reply never came. */
+export const REPLY_INTERRUPTED = "The interviewer's reply was interrupted. Retry to get an answer.";
+
+/** The request conflicts with the conversation's state (HTTP 409); `code` tells the cases apart. */
+export class ConversationConflictError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = new.target.name;
+  }
+}
+export class ConversationBusyError extends ConversationConflictError {
+  constructor() {
+    super("The interviewer is still answering", CONVERSATION_BUSY);
+  }
+}
+export class ConversationClosedError extends ConversationConflictError {
+  constructor(message: string) {
+    super(message, "conversation-closed");
+  }
+}
+export class NothingToRetryError extends ConversationConflictError {
+  constructor() {
+    super("There is nothing to retry: the interviewer has answered", "nothing-to-retry");
+  }
+}
+/** Not a conflict: the request names a clarifying question the question does not have (HTTP 400). */
+export class ClarificationNotFoundError extends Error {
+  constructor(index: number) {
+    super(`There is no clarifying question ${index}`);
+    this.name = "ClarificationNotFoundError";
+  }
+}
+
+type TurnKind = "reply" | "checkin";
+interface Job {
+  kind: TurnKind;
+  startedAt: string;
+  /** A reply's text so far. */
+  partial: string;
+  /** The id the turn's message gets, so a state read right after it is stored doesn't show it twice. */
+  messageId: string;
+  /** Settles once the turn has recorded its outcome (its message, or its error) and left `jobs`. */
+  done: Promise<void>;
+}
+type RunnerState = {
+  /** The running turn of each attempt and thread: at most one. */
+  jobs: Map<string, Job>;
+  /** Why the last turn of each attempt and thread failed, until another turn starts. */
+  errors: Map<string, { kind: TurnKind; message: string }>;
+};
+// On globalThis, like the evaluation runner's jobs, so every route bundle and dev hot reload share them.
+// After a restart nothing runs: an unanswered last message then reads as interrupted (REPLY_INTERRUPTED).
+const g = globalThis as typeof globalThis & { __sdlConversationRunner?: RunnerState };
+const state: RunnerState = (g.__sdlConversationRunner ??= { jobs: new Map(), errors: new Map() });
+
+const jobKey = (slug: string, id: string, thread: Thread) => `${slug}/${id}/${thread}`;
+const now = () => new Date().toISOString();
+
+/** What a turn runs with, resolved when it starts (see the evaluation runner's `inJobEnv`). */
+type JobEnv = { dataDir: string; bin: string };
+
+function inJobEnv<T>(start: (env: JobEnv) => Promise<T>): Promise<T> {
+  const env: JobEnv = { dataDir: getDataDir(), bin: resolveBin() };
+  return withDataDir(env.dataDir, () => start(env));
+}
+
+/** The CLI runs in `<dataDir>/.interviewer/`, an empty folder of its own, never inside the repo. */
+async function interviewerCwd(dataDir: string): Promise<string> {
+  const dir = path.join(dataDir, ".interviewer");
+  await fs.mkdir(dir, { recursive: true });
+  return dir;
+}
+
+async function requireAttempt(slug: string, id: string): Promise<Attempt> {
+  const attempt = await getAttempt(slug, id);
+  if (!attempt) throw new AttemptNotFoundError(slug, id);
+  return attempt;
+}
+
+/**
+ * Why the thread takes no new turns, or null when it is open: the interview runs until the attempt is
+ * finished; the debrief opens once it is finished and evaluated, and pauses while it is re-evaluated. A
+ * failed re-evaluation keeps the earlier result, so the debrief stays open on that one.
+ */
+async function closedReason(slug: string, id: string, attempt: Attempt, thread: Thread): Promise<string | null> {
+  if (thread === "interview") return attempt.status === "finished" ? "The interview is over: this attempt is finished" : null;
+  if (attempt.status !== "finished") return "The debrief opens once the attempt is finished and evaluated";
+  const evaluation = await getEvaluationState(slug, id);
+  if (evaluation.summary?.status === "running") return "The evaluation is running; the debrief continues when it is done";
+  return evaluation.result ? null : "The debrief opens once the attempt is evaluated";
+}
+
+async function openThread(slug: string, id: string, thread: Thread): Promise<{ attempt: Attempt; question: Question }> {
+  const [attempt, question] = await Promise.all([requireAttempt(slug, id), getQuestion(slug)]);
+  if (!question) throw new AttemptNotFoundError(slug, id);
+  const closed = await closedReason(slug, id, attempt, thread);
+  if (closed) throw new ConversationClosedError(closed);
+  return { attempt, question };
+}
+
+const unanswered = (messages: ChatMessage[]) => messages.at(-1)?.role === "candidate";
+
+/** The state shown for `messages`: the running turn, else (on an open thread) why the last one failed. */
+function stateOf(key: string, messages: ChatMessage[], open: boolean): ConversationState {
+  const job = state.jobs.get(key);
+  // A turn whose message is already stored is only leaving `jobs`.
+  if (job && !messages.some((m) => m.id === job.messageId)) {
+    return { messages, pending: { kind: job.kind, partial: job.kind === "reply" ? job.partial : "" }, error: null };
+  }
+  if (!open) return { messages, pending: null, error: null };
+  const failed = state.errors.get(key);
+  const error = failed?.message ?? (unanswered(messages) ? REPLY_INTERRUPTED : null);
+  return { messages, pending: null, error };
+}
+
+/** The thread's messages, the turn running for it (a reply's text so far) and why the last turn failed. */
+export async function getConversationState(slug: string, id: string, thread: Thread): Promise<ConversationState> {
+  const key = jobKey(slug, id, thread);
+  const attempt = await requireAttempt(slug, id);
+  const before = state.jobs.get(key);
+  let messages = await getConversation(slug, id, thread);
+  // The turn ended while the file was read: read again for the message (or the error) it recorded.
+  if (before && state.jobs.get(key) !== before) messages = await getConversation(slug, id, thread);
+  return stateOf(key, messages, (await closedReason(slug, id, attempt, thread)) === null);
+}
+
+/** Marks a turn as running. Call it right after checking `state.jobs`, with no await in between. */
+function claim(key: string, kind: TurnKind): Job {
+  const job: Job = { kind, startedAt: now(), partial: "", messageId: randomUUID(), done: Promise.resolve() };
+  state.jobs.set(key, job);
+  return job;
+}
+
+/** Runs the turn in the background: its outcome is its stored message, or its error. Never rejects. */
+function launch(key: string, job: Job, turn: () => Promise<void>): void {
+  job.done = turn()
+    .catch((err: unknown) => {
+      // A deleted attempt has nobody to tell.
+      if (err instanceof AttemptNotFoundError) return;
+      state.errors.set(key, { kind: job.kind, message: err instanceof Error ? err.message : String(err) });
+    })
+    .finally(() => {
+      if (state.jobs.get(key) === job) state.jobs.delete(key);
+    });
+}
+
+/** The candidate says something; the interviewer's reply starts in the background (poll the state). */
+export function say(slug: string, id: string, thread: Thread, text: string): Promise<ConversationState> {
+  return inJobEnv(async (env) => {
+    const key = jobKey(slug, id, thread);
+    await openThread(slug, id, thread);
+    if (state.jobs.has(key)) throw new ConversationBusyError();
+    const job = claim(key, "reply");
+    let messages: ChatMessage[];
+    try {
+      messages = await appendMessages(slug, id, thread, [{ id: randomUUID(), role: "candidate", text: text.trim(), at: now() }]);
+    } catch (err) {
+      state.jobs.delete(key);
+      throw err;
+    }
+    state.errors.delete(key);
+    launch(key, job, () => reply(slug, id, thread, job, env));
+    return stateOf(key, messages, true);
+  });
+}
+
+/** The candidate picks authored clarifying question `index`: its question and answer are added at once. */
+export async function clarify(slug: string, id: string, index: number): Promise<ConversationState> {
+  const key = jobKey(slug, id, "interview");
+  const { question } = await openThread(slug, id, "interview");
+  const qa = Number.isInteger(index) && index >= 0 ? question.clarifyingQuestions[index] : undefined;
+  if (!qa) throw new ClarificationNotFoundError(index);
+  // The answer is the interviewer's turn too: it must not land in the middle of another one.
+  if (state.jobs.has(key)) throw new ConversationBusyError();
+  const at = now();
+  const messages = await appendMessages(slug, id, "interview", [
+    { id: randomUUID(), role: "candidate", text: qa.question, at, kind: "clarification", clarification: index },
+    { id: randomUUID(), role: "interviewer", text: qa.answer, at, kind: "clarification", clarification: index },
+  ]);
+  state.errors.delete(key);
+  return stateOf(key, messages, true);
+}
+
+/**
+ * The interviewer takes a look at the work and speaks up if it has something worth saying, in the
+ * background. It never talks over the candidate's unanswered message: then it ends at once.
+ */
+export function startCheckIn(slug: string, id: string): Promise<ConversationState> {
+  return inJobEnv(async (env) => {
+    const key = jobKey(slug, id, "interview");
+    await openThread(slug, id, "interview");
+    const messages = await getConversation(slug, id, "interview");
+    if (state.jobs.has(key)) throw new ConversationBusyError();
+    if (unanswered(messages)) return stateOf(key, messages, true);
+    const job = claim(key, "checkin");
+    state.errors.delete(key);
+    launch(key, job, () => checkIn(slug, id, job, env));
+    return stateOf(key, messages, true);
+  });
+}
+
+/** Answers the candidate's unanswered last message again, or repeats a failed check-in. */
+export function retry(slug: string, id: string, thread: Thread): Promise<ConversationState> {
+  return inJobEnv(async (env) => {
+    const key = jobKey(slug, id, thread);
+    await openThread(slug, id, thread);
+    const messages = await getConversation(slug, id, thread);
+    if (state.jobs.has(key)) throw new ConversationBusyError();
+    let turn: () => Promise<void>;
+    let job: Job;
+    if (unanswered(messages)) {
+      job = claim(key, "reply");
+      turn = () => reply(slug, id, thread, job, env);
+    } else if (thread === "interview" && state.errors.get(key)?.kind === "checkin") {
+      job = claim(key, "checkin");
+      turn = () => checkIn(slug, id, job, env);
+    } else {
+      throw new NothingToRetryError();
+    }
+    state.errors.delete(key);
+    launch(key, job, turn);
+    return stateOf(key, messages, true);
+  });
+}
+
+const liveElementCount = (elements: readonly unknown[]) =>
+  elements.filter((e) => typeof e === "object" && e !== null && (e as { isDeleted?: unknown }).isDeleted !== true)
+    .length;
+
+/** The stored diagram as the prompts take it: its text (empty when nothing readable) and how much is on it. */
+async function readDiagram(slug: string, id: string): Promise<{ graphText: string; canvasElements: number }> {
+  const elements = (await getScene(slug, id))?.elements ?? [];
+  const graph = extractGraph(elements);
+  const empty = !graph.nodes.length && !graph.edges.length && !graph.looseArrows.length && !graph.annotations.length;
+  return { graphText: empty ? "" : graphToText(graph), canvasElements: liveElementCount(elements) };
+}
+
+/** Everything a turn's prompt needs, read when the turn starts: the latest notes, diagram and transcript. */
+async function turnContext(slug: string, id: string, thread: Thread) {
+  const [attempt, question, settings, messages, diagram] = await Promise.all([
+    requireAttempt(slug, id),
+    getQuestion(slug),
+    getSettings(),
+    getConversation(slug, id, thread),
+    readDiagram(slug, id),
+  ]);
+  if (!question) throw new AttemptNotFoundError(slug, id);
+  return { attempt, question, settings, messages, ...diagram };
+}
+
+async function reply(slug: string, id: string, thread: Thread, job: Job, env: JobEnv): Promise<void> {
+  const ctx = await turnContext(slug, id, thread);
+  const base = { question: ctx.question, notes: ctx.attempt.notes, graphText: ctx.graphText, canvasElements: ctx.canvasElements };
+  let prompt: string;
+  if (thread === "interview") {
+    prompt = buildInterviewTurnPrompt({ ...base, elapsedSeconds: ctx.attempt.elapsedSeconds, messages: ctx.messages, mode: "reply" });
+  } else {
+    const [interview, evaluation] = await Promise.all([getConversation(slug, id, "interview"), getEvaluation(slug, id)]);
+    if (!evaluation) throw new ConversationClosedError("The debrief opens once the attempt is evaluated");
+    prompt = buildDebriefTurnPrompt({
+      ...base,
+      interview,
+      evaluationMarkdown: renderEvaluationMarkdown(evaluation, ctx.question),
+      messages: ctx.messages,
+    });
+  }
+  const { text } = await streamClaude({
+    prompt,
+    systemPrompt: buildInterviewerSystemPrompt(),
+    model: ctx.settings.interviewerModel,
+    cwd: await interviewerCwd(env.dataDir),
+    bin: env.bin,
+    timeoutMs: TURN_TIMEOUT_MS,
+    onText: (soFar) => {
+      job.partial = soFar;
+    },
+  });
+  const answer = text.trim();
+  if (!answer) throw new ClaudeCliError("claude returned an empty reply");
+  await appendMessages(slug, id, thread, [{ id: job.messageId, role: "interviewer", text: answer, at: now() }]);
+}
+
+const checkInAnswerSchema = z.object({ interject: z.boolean(), message: z.string() });
+
+async function checkIn(slug: string, id: string, job: Job, env: JobEnv): Promise<void> {
+  const ctx = await turnContext(slug, id, "interview");
+  const run = await runClaude({
+    prompt: buildInterviewTurnPrompt({
+      question: ctx.question,
+      notes: ctx.attempt.notes,
+      graphText: ctx.graphText,
+      canvasElements: ctx.canvasElements,
+      elapsedSeconds: ctx.attempt.elapsedSeconds,
+      messages: ctx.messages,
+      mode: "checkin",
+    }),
+    systemPrompt: buildInterviewerSystemPrompt(),
+    jsonSchema: checkInJsonSchema,
+    model: ctx.settings.interviewerModel,
+    cwd: await interviewerCwd(env.dataDir),
+    bin: env.bin,
+    timeoutMs: TURN_TIMEOUT_MS,
+  });
+  const parsed = checkInAnswerSchema.safeParse(run.structured);
+  if (!parsed.success) throw new ClaudeCliError("claude's check-in does not match the expected format");
+  const message = parsed.data.message.trim();
+  if (!parsed.data.interject || !message) return;
+  await appendMessages(slug, id, "interview", [
+    { id: job.messageId, role: "interviewer", text: message, at: now(), kind: "checkin" },
+  ]);
+}
+
+/** Settles once the thread's running turn, if any, has recorded its outcome. For tests. */
+export function turnDone(slug: string, id: string, thread: Thread): Promise<void> {
+  return state.jobs.get(jobKey(slug, id, thread))?.done ?? Promise.resolve();
+}

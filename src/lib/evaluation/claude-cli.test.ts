@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClaudeCliError, DEFAULT_TIMEOUT_MS, checkClaude, claudeTimeoutMs, runClaude } from "./claude-cli";
+import { ClaudeCliError, DEFAULT_TIMEOUT_MS, checkClaude, claudeTimeoutMs, runClaude, streamClaude } from "./claude-cli";
 import { deadRunError } from "./stale";
 import { restoreSafeEnv } from "@/test/safe-env";
 
@@ -11,6 +11,7 @@ const OK = path.join(fixtures, "fake-claude-ok.mjs");
 const BAD = path.join(fixtures, "fake-claude-bad.mjs");
 const SLOW = path.join(fixtures, "fake-claude-slow.mjs");
 const ORPHAN = path.join(fixtures, "fake-claude-orphan.mjs");
+const INTERVIEWER = path.join(fixtures, "fake-claude-interviewer.mjs");
 const MISSING = path.join(fixtures, "no-such-claude");
 
 const base = { prompt: "Grade this design.", jsonSchema: { type: "object" }, model: "sonnet", cwd: os.tmpdir() };
@@ -22,7 +23,18 @@ beforeEach(async () => {
 
 afterEach(async () => {
   restoreSafeEnv();
-  for (const k of ["FAKE_CLAUDE_MODE", "CLAUDE_TIMEOUT_MS", "FAKE_CLAUDE_PIDFILE", "FAKE_CLAUDE_ORPHAN_EXIT"]) {
+  for (const k of [
+    "FAKE_CLAUDE_MODE",
+    "CLAUDE_TIMEOUT_MS",
+    "FAKE_CLAUDE_PIDFILE",
+    "FAKE_CLAUDE_ORPHAN_EXIT",
+    "FAKE_FAIL",
+    "FAKE_SLOW_MS",
+    "FAKE_REPLY",
+    "FAKE_RECORD",
+    "FAKE_NO_RESULT",
+    "FAKE_SPLIT_UTF8",
+  ]) {
     delete process.env[k];
   }
   await fs.rm(scratch, { recursive: true, force: true });
@@ -169,6 +181,84 @@ describe("runClaude", () => {
     const err = await runClaude({ ...base, bin: MISSING }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ClaudeCliError);
     expect((err as Error).message).toMatch(/claude CLI not found/);
+  });
+});
+
+describe("streamClaude", () => {
+  const turn = { prompt: "The candidate asks about scale.", model: "haiku", cwd: os.tmpdir(), bin: INTERVIEWER };
+  const REPLY = "Good question. Let's say 10 million daily users. What does that mean for storage?";
+
+  it("calls onText with the reply growing as it streams, and resolves with the result's text", async () => {
+    const seen: string[] = [];
+    const r = await streamClaude({ ...turn, onText: (t) => seen.push(t) });
+    expect(r.text).toBe(REPLY);
+    expect(r.durationMs).toBeGreaterThanOrEqual(0);
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < seen.length; i++) {
+      expect(seen[i].length).toBeGreaterThan(seen[i - 1].length);
+      expect(seen[i].startsWith(seen[i - 1])).toBe(true);
+    }
+    expect(seen.at(-1)).toBe(REPLY);
+  });
+
+  it("streams with partial messages, sends the prompt on stdin and the system prompt as an argument, never a schema", async () => {
+    const record = path.join(scratch, "record.json");
+    process.env.FAKE_RECORD = record;
+    await streamClaude({ ...turn, systemPrompt: "You are the interviewer." });
+    const { args, stdin } = JSON.parse(await fs.readFile(record, "utf8")) as { args: string[]; stdin: string };
+    expect(stdin).toBe("The candidate asks about scale.");
+    expect(args).toEqual([
+      "-p",
+      "--safe-mode",
+      "--tools",
+      "",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--model",
+      "haiku",
+      "--system-prompt",
+      "You are the interviewer.",
+    ]);
+    expect(args).not.toContain("--json-schema");
+  });
+
+  it("decodes text whose characters are split across output chunks", async () => {
+    process.env.FAKE_REPLY = "Güzel soru: ölçeği şöyle düşünelim, günde 10 milyon kullanıcı. Depolama için bu ne demek?";
+    process.env.FAKE_SPLIT_UTF8 = "1";
+    const seen: string[] = [];
+    const r = await streamClaude({ ...turn, onText: (t) => seen.push(t) });
+    expect(r.text).toBe(process.env.FAKE_REPLY);
+    expect(seen.join("")).not.toContain("\uFFFD");
+    expect(seen.at(-1)).toBe(process.env.FAKE_REPLY);
+  });
+
+  it("rejects a failed run (e.g. logged out) with the CLI's message", async () => {
+    process.env.FAKE_FAIL = "1";
+    const err = await streamClaude(turn).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ClaudeCliError);
+    expect((err as Error).message).toMatch(/exited with code 1: .*Please run \/login/);
+  });
+
+  it("rejects a run that ends without a result", async () => {
+    process.env.FAKE_NO_RESULT = "1";
+    const err = await streamClaude(turn).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ClaudeCliError);
+    expect((err as Error).message).toMatch(/no result/);
+  });
+
+  it("kills the CLI and rejects when it times out", async () => {
+    process.env.FAKE_SLOW_MS = "5000";
+    const started = Date.now();
+    const err = await streamClaude({ ...turn, timeoutMs: 200 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ClaudeCliError);
+    expect((err as Error).message).toMatch(/timed out/);
+    expect(Date.now() - started).toBeLessThan(4_000);
+  });
+
+  it("explains when the CLI is not installed", async () => {
+    await expect(streamClaude({ ...turn, bin: MISSING })).rejects.toThrow(/claude CLI not found/);
   });
 });
 
