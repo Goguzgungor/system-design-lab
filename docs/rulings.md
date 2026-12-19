@@ -92,3 +92,29 @@ Ruling: ports — T1 3100, T2 3110, T3 3120, T5 3130, T4 3140, T6 3101; 3000 is 
 - Ruling: fix round 2 for T5 — arrow-bound non-node shapes laid out with the graph (layout-only) so their arrows don't cross the diagram — the owner's "derli toplu" intent; re-reviewer called it by-design Minor, controller elevates — cost if wrong: one short round
 
 - Ruling: T4 fix round 2 — root cause is the `general` gap definition + architecture bar framed on the drawing; redefine both when a conversation exists, simplify overlapping check steps; ≤2 real calls (one on opus = app default evaluatorModel, one sonnet) — G4 is the owner's core complaint — cost if wrong: one more round
+
+- Ruling: run acceptance gate round 1 in parallel with the final review (detached worktree /private/tmp/claude-501/s/448824180895/scratchpad/gate-v2-r1 @ 9bbca5d, port 3150, scratch data, opus evaluator agent a403d602bafc5a134) so its findings and the final review's go into one fix wave — cost if wrong: a second gate round after the fix wave (needed anyway if NOT GOOD)
+
+- Ruling: an attempt with ≥1 typed candidate interview message is not empty (evaluable, no empty warning on Finish, counts as a non-empty finish) — G4: spoken content is content — cost if wrong: talk-only attempts count as solved on the dashboard; one-line revert
+
+- Ruling: start the final-review fix wave now in the main tree (base 9bbca5d) while gate round 1 still runs on its detached worktree; gate findings become a separate post-gate improvement round — saves wall-clock — cost if wrong: gate round 2 re-verifies anyway
+
+- Ruling: do a post-gate improvement round (as in v1) on improvements 1–5 + selected minors, in 3 parallel worktrees (A grading calibration + copy, B interview experience, C canvas visuals), brief post-gate-r1-brief.md; then review, merge, final review of post-gate work, gate round 2 — owner's asks 2 and 3 are only "partly"/"with a caveat" — cost if wrong: extra rounds
+
+- Ruling: prompted point = interviewer named the specific missing thing; generic probes are not prompting; interviewer-given scope never held against; prompted points count toward key points but block a 4 on their dimension and rule out strong-hire when several — G4 fairness without rewarding being steered — cost if wrong: scores shift by a few points; prompt-only revert
+
+- Ruling: BADGE_SIZE 28 may grow; gap question 90-char cap becomes a prompt target with 160-char display cap (no mid-sentence cuts) — readability asks from gate — cost if wrong: visual tweak
+
+- Ruling: "several prompted points" = two or more (rules out strong-hire) — matches "a strong-hire candidate drives the design" — cost if wrong: one wording change in prompted.ts
+
+- Post-gate A: follow-up aeea497 (copy + README); Ruling: its scoped re-review is folded into the final review of the post-gate work (copy/README only, 2 files + 1 test) — cost if wrong: a copy slip caught one step later
+
+- Ruling: default interview share 68% (from 60%) — gate's height complaint recurs at 60% because chips+composer sit inside the share — cost if wrong: notes editor smaller by default; one constant
+
+- Post-gate B: fix round 1 (7c31653): docs, Edit-as-new test, canvasQuestions cap, default 68% (thread 307→375 px at 1440). Ruling: its scoped re-review folded into the final review of the post-gate work (same as A) — cost if wrong: caught one step later
+
+- Ruling: gate round 2 runs in parallel with the post-gate final review (detached worktree gate-v2-r2 @ 490a242, port 3200) — saves ~1 h; if the review's fixes change user-visible behaviour, a short gate addendum re-checks just those — cost if wrong: an addendum run
+
+- Ruling: model names and timing hints on the evaluation card stay (settings-like affordances, not interview copy; owner's ask was about the interview) — cost if wrong: copy change later
+
+- Ruling: Find gaps "?" notes never make a point "prompted" (A1 is scoped to the conversation; notes aren't graded) — cost if wrong: candidates who fix a "?" gap get full credit
