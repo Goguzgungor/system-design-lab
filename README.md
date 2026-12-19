@@ -194,11 +194,15 @@ code does not adjust them.
 After a prompt: when there was an interview, a key point you addressed only after the
 interviewer named that specific missing thing or problem ("you have a dual write to
 Kafka") still counts toward its status, but is labelled "after a prompt" in the key
-points and in `evaluation.md`. The interviewer is told that its dimension can't score 4
-on it (it shows as "raised only after the interviewer pointed it out" under "Held back
-by") and that two or more such points rule out Strong hire: a strong-hire candidate
-drives the design. A good answer to generic probing ("how does this scale?") is your
-own, and scope or numbers the interviewer gave as answers are never held against you.
+points and in `evaluation.md`. One such point costs only its own dimension's 4: the
+interviewer is told that dimension can't score 4 on it (it shows as "raised only after
+the interviewer pointed it out" under "Held back by"), so it is capped at 3, while the
+key point's coverage and the other dimensions are judged as usual. Two or more such
+points also rule out Strong hire: a strong-hire candidate drives the design. A good
+answer to generic probing ("how does this scale?") is your own, and scope or numbers
+the interviewer gave as answers are never held against you. Only key points are
+labelled: interview craft such as requirements or estimates written after a check-in
+asked for them is not marked "after a prompt".
 
 Recovery: the previous score stays visible (and counts) while a re-run is running or
 after it fails ("· previous N"), and the previous evaluation stays readable

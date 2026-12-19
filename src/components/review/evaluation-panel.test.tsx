@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EvaluatorCheck } from "@/components/evaluator-status";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import { evaluationResult } from "@/lib/evaluation/__fixtures__/evaluation-result";
 import { DIMENSIONS, type EvaluationState } from "@/lib/evaluation/types";
@@ -10,8 +11,19 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push:
 // A static render has no clock (useNow ticks in an effect); a test sets one to see the running time.
 const clock = vi.hoisted(() => ({ now: null as number | null }));
 vi.mock("@/hooks/use-now", () => ({ useNow: (active: boolean) => (active ? clock.now : null) }));
+// A static render never finishes the status check (it runs in an effect); a test sets the outcome to see it.
+const evaluator = vi.hoisted(() => ({ check: { state: "checking" } as EvaluatorCheck }));
+vi.mock("@/components/evaluator-status", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/evaluator-status")>()),
+  useEvaluatorStatus: () => ({
+    check: evaluator.check,
+    unavailable: evaluator.check.state === "checked" && !evaluator.check.status.available,
+    retry: () => {},
+  }),
+}));
 afterEach(() => {
   clock.now = null;
+  evaluator.check = { state: "checking" };
 });
 
 const startedAt = "2026-12-18T10:00:00.000Z";
@@ -89,10 +101,26 @@ describe("EvaluationPanel", () => {
   });
 
   it("checks the interviewer without naming the tool behind it", () => {
-    // A static render shows the check in progress; the ready line is the status line's own test.
     const html = render({ summary: null });
     expect(text(html)).toContain("Checking the interviewer…");
     expect(html).not.toContain("Claude Code");
+  });
+
+  it("says the interviewer is ready, and who grades, without naming the tool or an AI", () => {
+    evaluator.check = { state: "checked", status: { available: true, version: "2.1.347 (Claude Code)" } };
+    const t = text(render({ summary: null }));
+    expect(t).toContain("Interviewer ready");
+    expect(t).toContain("The interviewer grades your diagram, your notes and what you said in the interview");
+    expect(t).not.toMatch(/Claude|2\.1\.347|\bAI\b/);
+    // The model stays: it is the setting the run will use.
+    expect(t).toContain("Model opus");
+  });
+
+  it("still names the CLI to install when the interviewer can't run", () => {
+    evaluator.check = { state: "checked", status: { available: false, error: 'claude CLI not found (tried "claude")' } };
+    const html = render({ summary: null });
+    expect(text(html)).toContain("Install Claude Code");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*Evaluate my attempt<\/button>/);
   });
 
   it("shows progress while running and never the result of an earlier run as the current one", () => {

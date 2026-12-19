@@ -282,7 +282,7 @@ export function EvaluationPanel({
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="max-w-prose">
                   <p className="text-sm">
-                    An AI interviewer grades your diagram, your notes and what you said in the interview against the
+                    The interviewer grades your diagram, your notes and what you said in the interview against the
                     rubric and this question&apos;s key points (asking clarifying questions counts, as in a real
                     interview), then asks follow-up questions. {TIMING}{" "}
                     You can leave the page meanwhile.
