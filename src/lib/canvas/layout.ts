@@ -132,10 +132,10 @@ function crossesBox(a: Point, b: Point, box: Box): boolean {
  * middle (where Excalidraw puts the label, and where dagre made room for it) stays where it was.
  */
 function attachPorts(
-  graph: Graph,
+  links: readonly { from: string; to: string }[],
   direction: Direction,
   nodes: Record<string, Box>,
-  shapes: Record<string, Shape>,
+  shapes: Record<string, BoxShape>,
   routes: Point[][],
 ): Point[][] {
   const { main, cross, mainSize, crossSize } = AXES[direction];
@@ -162,7 +162,7 @@ function attachPorts(
     reroute: boolean;
   }
   const groups = new Map<string, End[]>();
-  graph.edges.forEach((e, i) => {
+  links.forEach((e, i) => {
     const route = routes[i];
     if (e.from === e.to) return;
     const others = Object.keys(nodes).filter((id) => id !== e.from && id !== e.to);
@@ -202,10 +202,9 @@ function attachPorts(
       const b = nodes[end.node];
       const c = b[cross] + b[crossSize] * ((1 - PORT_SPREAD) / 2 + (PORT_SPREAD * (k + 1)) / (group.length + 1));
       let depth = b[mainSize] / 2;
-      if (shapes[end.node] === "ellipse") {
-        const t = (c - mid(b, cross)) / (b[crossSize] / 2);
-        depth *= Math.sqrt(Math.max(0, 1 - t * t));
-      }
+      const t = (c - mid(b, cross)) / (b[crossSize] / 2);
+      if (shapes[end.node] === "ellipse") depth *= Math.sqrt(Math.max(0, 1 - t * t));
+      else if (shapes[end.node] === "diamond") depth *= Math.max(0, 1 - Math.abs(t));
       const r = reach.get(rankOf(end.node))!;
       const port = point(mid(b, main) + end.side * depth, c);
       const stub = point(end.side === 1 ? r.high + PORT_STUB : r.low - PORT_STUB, c);
@@ -227,6 +226,182 @@ function attachPorts(
   });
 }
 
+/** The outline of a box laid out by `layoutBoxes`: where its arrows start and end. */
+export type BoxShape = "rectangle" | "ellipse" | "diamond";
+
+/** Room kept on each side of a box, beyond the box itself. */
+export interface BoxMargin {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export interface BoxNode {
+  id: string;
+  width: number;
+  height: number;
+  shape: BoxShape;
+  /**
+   * Room the layout keeps around the box for what goes with it (text beside it, say). Nothing else is
+   * placed there; the box's arrows still start and end on its own outline. Across the layout's direction
+   * the box stays in the middle of it (the larger side is kept on both), so arrows still meet it head-on.
+   */
+  margin?: BoxMargin;
+}
+
+export interface BoxEdge {
+  from: string;
+  to: string;
+  /** The size of the arrow's label text; the layout keeps room around it. */
+  label?: { width: number; height: number };
+}
+
+export interface BoxLayoutOptions {
+  /** Room between boxes; the reference drawings' tight spacing by default. */
+  spacing?: { nodesep: number; ranksep: number; edgesep: number };
+  /**
+   * Boxes that stay together inside a box of their own (a frame around them). The layout gives each
+   * group's box, around its children with room to spare. Each box is in one group at most.
+   */
+  groups?: readonly { id: string; children: readonly string[] }[];
+}
+
+export interface BoxLayout {
+  /** Each box's place (top-left corner) and size, which is its own (its margin not included). */
+  nodes: Record<string, Box>;
+  /** Routed polyline per edge (same order as the edges), from the source boundary to the target boundary. */
+  edges: Point[][];
+  /**
+   * Where each labelled edge's label goes (its centre), in the room kept for it: its route's middle point,
+   * where Excalidraw puts an arrow's label. Undefined for an edge without a label.
+   */
+  labels: (Point | undefined)[];
+  /** Each group's box. */
+  groups: Record<string, Box>;
+  /** How far the layout reaches right and down (it starts at 0, 0), labels included. */
+  width: number;
+  height: number;
+}
+
+/**
+ * Lays boxes of given sizes out with dagre in `direction`, and routes the edges between them from
+ * boundary to boundary. An edge that would cut through a neighbour of its rank leaves and enters
+ * straight through the side facing the flow, on the outline of an ellipse or diamond too (see
+ * attachPorts). A labelled edge gets room for its label at its middle point, where Excalidraw puts it.
+ * Parallel edges between the same two boxes are kept apart.
+ */
+export function layoutBoxes(
+  nodes: readonly BoxNode[],
+  edges: readonly BoxEdge[],
+  direction: Direction,
+  options: BoxLayoutOptions = {},
+): BoxLayout {
+  const groups = (options.groups ?? []).filter((group) => group.children.length > 0);
+  // A multigraph keeps parallel edges between the same two shapes apart (each with its own label).
+  const g = new DagreGraph({ multigraph: true, ...(groups.length ? { compound: true } : {}) });
+  g.setGraph({ rankdir: direction, ...(options.spacing ?? SPACING[direction]) });
+  g.setDefaultEdgeLabel(() => ({}));
+
+  const shapes: Record<string, BoxShape> = {};
+  const margins: Record<string, BoxMargin> = {};
+  for (const n of nodes) {
+    shapes[n.id] = n.shape;
+    const m = (margins[n.id] = centredAcross(n.margin ?? NO_MARGIN, direction));
+    g.setNode(n.id, { width: n.width + m.left + m.right, height: n.height + m.top + m.bottom });
+  }
+  for (const group of groups) {
+    g.setNode(group.id, {});
+    for (const child of group.children) g.setParent(child, group.id);
+  }
+  edges.forEach((e, i) => {
+    if (!e.label) {
+      g.setEdge(e.from, e.to, {}, String(i));
+      return;
+    }
+    // Sized so dagre keeps the label clear of shapes and of other labels.
+    const room = {
+      width: e.label.width + EDGE_LABEL_ROOM[direction].width,
+      height: e.label.height + EDGE_LABEL_ROOM[direction].height,
+    };
+    g.setEdge(e.from, e.to, { ...room, labelpos: "c" }, String(i));
+  });
+  layout(g);
+
+  const boxes: Record<string, Box> = {};
+  let width = 0;
+  let height = 0;
+  const reach = (box: Box) => {
+    width = Math.max(width, box.x + box.width);
+    height = Math.max(height, box.y + box.height);
+  };
+  for (const n of nodes) {
+    const p = g.node(n.id);
+    const m = margins[n.id];
+    boxes[n.id] = { x: p.x - p.width / 2 + m.left, y: p.y - p.height / 2 + m.top, width: n.width, height: n.height };
+    reach({ x: p.x - p.width / 2, y: p.y - p.height / 2, width: p.width, height: p.height });
+  }
+  const groupBoxes: Record<string, Box> = {};
+  for (const group of groups) {
+    const p = g.node(group.id);
+    groupBoxes[group.id] = { x: p.x - p.width / 2, y: p.y - p.height / 2, width: p.width, height: p.height };
+    reach(groupBoxes[group.id]);
+  }
+  const labels: (Point | undefined)[] = [];
+  const routes = edges.map((e, i) => {
+    const routed = g.edge({ v: e.from, w: e.to, name: String(i) });
+    labels.push(e.label ? { x: routed.x, y: routed.y } : undefined);
+    if (e.label) {
+      width = Math.max(width, routed.x + routed.width / 2);
+      height = Math.max(height, routed.y + routed.height / 2);
+    }
+    const points: Point[] = routed.points.map(({ x, y }: Point) => ({ x, y }));
+    // Dagre ends a route on the outline of the box with its margin; it starts and ends on the box's own.
+    if (hasMargin(margins[e.from]) || hasMargin(margins[e.to])) {
+      const n = points.length;
+      const toward = (inner: Point | undefined, other: Box) => inner ?? { x: other.x + other.width / 2, y: other.y + other.height / 2 };
+      points[0] = outlineHit(boxes[e.from], toward(n > 2 ? points[1] : undefined, boxes[e.to]));
+      points[n - 1] = outlineHit(boxes[e.to], toward(n > 2 ? points[n - 2] : undefined, boxes[e.from]));
+    }
+    return points;
+  });
+  const routed = attachPorts(edges, direction, boxes, shapes, routes);
+  for (const p of routed.flat()) {
+    width = Math.max(width, p.x);
+    height = Math.max(height, p.y);
+  }
+  return { nodes: boxes, edges: routed, labels, groups: groupBoxes, width, height };
+}
+
+const NO_MARGIN: BoxMargin = { top: 0, right: 0, bottom: 0, left: 0 };
+/** The margin with its sides across the layout's direction made equal (the larger of the two). */
+function centredAcross(m: BoxMargin, direction: string): BoxMargin {
+  if (direction === "LR" || direction === "RL") {
+    const across = Math.max(m.top, m.bottom);
+    return { ...m, top: across, bottom: across };
+  }
+  const across = Math.max(m.left, m.right);
+  return { ...m, left: across, right: across };
+}
+const hasMargin = (m: BoxMargin) => m.top > 0 || m.right > 0 || m.bottom > 0 || m.left > 0;
+
+/** Where the line from a box's middle towards `toward` leaves the box (as dagre ends its routes). */
+function outlineHit(b: Box, toward: Point): Point {
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  const dx = toward.x - cx;
+  const dy = toward.y - cy;
+  if (!dx && !dy) return { x: cx, y: cy };
+  let w = b.width / 2;
+  let h = b.height / 2;
+  if (Math.abs(dy) * w > Math.abs(dx) * h) {
+    if (dy < 0) h = -h;
+    return { x: cx + (h * dx) / dy, y: cy + h };
+  }
+  if (dx < 0) w = -w;
+  return { x: cx + w, y: cy + (w * dy) / dx };
+}
+
 export function layoutGraph(
   graph: Graph,
   options: LayoutOptions = {},
@@ -241,62 +416,24 @@ export function layoutGraph(
   height: number;
 } {
   const direction = options.direction ?? graph.direction;
-  // A multigraph keeps parallel edges between the same two shapes apart (each with its own label).
-  const g = new DagreGraph({ multigraph: true });
-  g.setGraph({ rankdir: direction, ...SPACING[direction] });
-  g.setDefaultEdgeLabel(() => ({}));
-
-  const sizes: Record<string, { width: number; height: number }> = {};
-  const shapes: Record<string, Shape> = {};
+  const boxes: BoxNode[] = [];
   const labels = { nodes: {} as Record<string, string>, edges: [] as (string | undefined)[] };
   for (const n of graph.nodes) {
-    shapes[n.id] = shapeFor(COMPONENT_CATEGORY_BY_ID[n.type]);
-    const { text, ...size } = shapeLayout(shapes[n.id], nodeLabel(n));
-    sizes[n.id] = size;
+    const shape = shapeFor(COMPONENT_CATEGORY_BY_ID[n.type]);
+    const { text, ...size } = shapeLayout(shape, nodeLabel(n));
     labels.nodes[n.id] = text;
-    g.setNode(n.id, { ...size });
+    boxes.push({ id: n.id, shape, ...size });
   }
-  graph.edges.forEach((e, i) => {
+  const links: BoxEdge[] = graph.edges.map((e) => {
     if (!e.label) {
       labels.edges.push(undefined);
-      g.setEdge(e.from, e.to, {}, String(i));
-      return;
+      return { from: e.from, to: e.to };
     }
     const t = wrapText(e.label, LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH[direction]);
     labels.edges.push(t.text);
-    // Sized so dagre keeps the label clear of shapes and of other labels.
-    const room = {
-      width: Math.ceil(t.width) + EDGE_LABEL_ROOM[direction].width,
-      height: Math.ceil(t.height) + EDGE_LABEL_ROOM[direction].height,
-    };
-    g.setEdge(e.from, e.to, { ...room, labelpos: "c" }, String(i));
+    return { from: e.from, to: e.to, label: { width: Math.ceil(t.width), height: Math.ceil(t.height) } };
   });
-  layout(g);
-
-  const nodes: Record<string, Box> = {};
-  let width = 0;
-  let height = 0;
-  for (const n of graph.nodes) {
-    const p = g.node(n.id);
-    const { width: w, height: h } = sizes[n.id];
-    const box = { x: p.x - w / 2, y: p.y - h / 2, width: w, height: h };
-    nodes[n.id] = box;
-    width = Math.max(width, box.x + w);
-    height = Math.max(height, box.y + h);
-  }
-  const routes = graph.edges.map((e, i) => {
-    const routed = g.edge({ v: e.from, w: e.to, name: String(i) });
-    if (e.label) {
-      width = Math.max(width, routed.x + routed.width / 2);
-      height = Math.max(height, routed.y + routed.height / 2);
-    }
-    return routed.points.map(({ x, y }: Point) => ({ x, y }));
-  });
-  const edges = attachPorts(graph, direction, nodes, shapes, routes);
-  for (const p of edges.flat()) {
-    width = Math.max(width, p.x);
-    height = Math.max(height, p.y);
-  }
+  const { nodes, edges, width, height } = layoutBoxes(boxes, links, direction);
   return { direction, nodes, edges, labels, width, height };
 }
 

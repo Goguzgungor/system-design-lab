@@ -207,7 +207,7 @@ canvases (the reference keeps its authored direction), chips and gaps that link 
 ## Questions
 
 Content is Markdown in `content/`: `content/questions/<slug>.md` (40 files) and
-`content/components/<id>.md` (the fixed palette of 40 components). The complete format
+`content/components/<id>.md` (the fixed palette of 41 components). The complete format
 is `content/README.md`; the short version for a question file:
 
 - Front matter: `slug` (equals the file name), `title`, `difficulty`

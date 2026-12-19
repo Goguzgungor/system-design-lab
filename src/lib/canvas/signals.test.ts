@@ -12,4 +12,13 @@ describe("keyPointHints", () => {
     const g = extractGraph([{ id: "a", type: "rectangle", customData: { componentId: "cache" } }]);
     expect(keyPointHints(kps, g)).toEqual({ caching: ["cache"], plain: [] });
   });
+
+  it("counts a Primary DB (Writes) as the relational database it is", () => {
+    const kps: KeyPoint[] = [
+      { id: "acid", title: "Transactions", description: "One ACID store", weight: 3, signals: ["sql-db"] },
+      { id: "reads", title: "Read scaling", description: "Replicas", weight: 2, signals: ["read-replica"] },
+    ];
+    const g = extractGraph([{ id: "a", type: "ellipse", customData: { componentId: "primary-db" } }]);
+    expect(keyPointHints(kps, g)).toEqual({ acid: ["sql-db"], reads: [] });
+  });
 });

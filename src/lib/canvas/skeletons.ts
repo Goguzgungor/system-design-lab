@@ -1,6 +1,6 @@
 import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
 import { COMPONENT_CATEGORY_BY_ID, type ComponentId } from "@/lib/content/constants";
-import { CATEGORY_STYLE, SIZE_FOR, STROKE, shapeFor } from "./styles";
+import { CATEGORY_STYLE, SIZE_FOR, STROKE, shapeFor, strokeFor } from "./styles";
 
 export function componentSkeleton(
   c: { id: ComponentId; name: string },
@@ -19,6 +19,7 @@ export function componentSkeleton(
     height,
     backgroundColor: CATEGORY_STYLE[category].background,
     strokeColor: STROKE,
+    ...strokeFor(c.id),
     fillStyle: "solid",
     ...(shape === "rectangle" ? { roundness: { type: 3 } } : {}),
     label: { text: opts.label ?? c.name, fontSize: 16 },

@@ -1,11 +1,13 @@
 "use client";
 
+import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 import { Maximize2Icon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useResolvedTheme } from "@/hooks/use-theme";
+import { withBadges } from "@/lib/canvas/badges";
 import { LABEL_FONT_SIZE, referenceSkeletons, type Direction } from "@/lib/canvas/layout";
 import { loadExcalidraw } from "@/lib/canvas/load-excalidraw";
 import { parseGraphBlock } from "@/lib/content/graph";
@@ -40,10 +42,12 @@ async function renderSvg(graph: Graph, direction: Direction, theme: ResolvedThem
     // measurement (and wrapping) inside convertToExcalidrawElements match the rendered text.
     document.fonts.load("16px Excalifont"),
   ]);
+  // Component shapes carry their badges (see withBadges).
+  const { elements, files } = withBadges(convertToExcalidrawElements(referenceSkeletons(graph, { direction })));
   const svg = await exportToSvg({
-    elements: convertToExcalidrawElements(referenceSkeletons(graph, { direction })),
+    elements: elements as Parameters<typeof exportToSvg>[0]["elements"],
     appState: { exportBackground: false, exportWithDarkMode: theme === "dark" },
-    files: null,
+    files: files as BinaryFiles,
     exportPadding: EXPORT_PADDING,
     // The SVG is inlined into the page, so it uses the page's Excalifont: no font download from
     // Excalidraw's CDN and no subsetting worker (which cannot start under a bundler).

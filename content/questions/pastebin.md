@@ -130,7 +130,7 @@ nodes:
     label: Paste Service
     note: stateless, streams + gzip
   - id: pg
-    type: sql-db
+    type: primary-db
     label: "Postgres primary: pastes"
   - id: replica
     type: read-replica

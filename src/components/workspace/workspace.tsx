@@ -30,6 +30,7 @@ import {
 } from "@/lib/api/attempts-client";
 import { MAX_ELAPSED_SECONDS, type NoteSection, type StoredScene } from "@/lib/attempts/types";
 import type { Difficulty } from "@/lib/content/constants";
+import { designElements } from "@/lib/canvas/markers";
 import type { QA } from "@/lib/content/parse";
 import type { CheckInFrequency, ConversationState } from "@/lib/interview/types";
 import { workSignature } from "@/lib/interview/work-signature";
@@ -40,6 +41,7 @@ import { isTogglePaletteKey, isToggleSideKey } from "@/lib/workspace/shortcuts";
 import { tabIds } from "@/lib/workspace/tab-ids";
 import type { ServerSavedAt, UnsavedDraft } from "@/lib/workspace/unsaved-draft";
 import { Canvas, type CanvasHandle } from "./canvas";
+import { useCanvasAssistant } from "./canvas-assistant";
 import { FinishDialog, SaveStatus, SceneConflictNotice } from "./header-controls";
 import { NotesPanel } from "./notes-panel";
 import { Palette, type PaletteComponent } from "./palette";
@@ -612,7 +614,8 @@ export function Workspace({
   /** Nothing drawn and no notes written (such an attempt doesn't make the question solved). */
   function isEmpty(): boolean {
     const noNotes = Object.values(fieldsRef.current.notes).every((text) => !text.trim());
-    const drawn = canvas ? canvas.api.getSceneElements().length : ((shownDraft?.scene ?? scene)?.elements.length ?? 0);
+    // "?" notes are not part of the design.
+    const drawn = designElements(canvas ? canvas.api.getSceneElements() : ((shownDraft?.scene ?? scene)?.elements ?? [])).length;
     return noNotes && drawn === 0;
   }
 
@@ -643,6 +646,8 @@ export function Workspace({
       return false;
     }
   }
+
+  const renderAssistant = useCanvasAssistant({ canvas, slug, attemptId, saveNow, disabled: conflicted || finished });
 
   const sideToggleLabel = sideCollapsed ? "Show interview and notes" : "Hide interview and notes";
   const paletteToggleLabel = paletteHidden ? "Show components" : "Hide components";
@@ -774,6 +779,7 @@ export function Workspace({
                 readOnly={conflicted}
                 onSceneChange={onSceneChange}
                 onReady={setCanvas}
+                renderTopRightUI={renderAssistant}
               />
             </div>
             {/* Read-only drawing: nothing to add to. Kept while hidden, with its search. */}

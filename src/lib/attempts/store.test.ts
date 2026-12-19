@@ -283,6 +283,12 @@ describe("attempts", () => {
     await saveScene("one", deleted.id, { elements: [{ id: "x", isDeleted: true }], appState: {}, files: {} });
     expect((await finishAttempt("one", deleted.id, 0)).finishedEmpty).toBe(true);
 
+    // "?" notes from Find gaps are not part of the design.
+    const onlyNotes = await createAttempt("one");
+    const marker = { id: "m", type: "rectangle", customData: { sdlMarker: true } };
+    await saveScene("one", onlyNotes.id, { elements: [marker], appState: {}, files: {} });
+    expect((await finishAttempt("one", onlyNotes.id, 0)).finishedEmpty).toBe(true);
+
     const noted = await createAttempt("one");
     await updateAttempt("one", noted.id, { notes: { deepDives: "Hot keys" } });
     expect((await finishAttempt("one", noted.id, 0)).finishedEmpty).toBe(false);

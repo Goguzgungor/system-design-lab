@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "typecheck": "next typegen && tsc --noEmit",
-    "content:check": "tsx scripts/check-content.ts"
+    "content:check": "tsx scripts/check-content.ts",
+    "icons:gen": "tsx scripts/gen-component-icons.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

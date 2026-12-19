@@ -209,7 +209,7 @@ nodes:
     type: service
     label: Reservation Service
   - id: db
-    type: sql-db
+    type: primary-db
     label: Postgres primary (inventory, reservations)
     note: keyed by hotel_id
   - id: replica
