@@ -65,7 +65,7 @@ function clarifyingAnswersByGiven(q: Question, given: ReadonlySet<number>): stri
     "",
     "### Not given yet",
     "",
-    'The candidate has not seen these answers. Give one only when they ask about it, as your answer then. Never refer to one as something you already said or gave ("the figures I gave", "as I mentioned"). The same goes for everything in your private notes: the candidate knows only the problem, the answers given above and what was said in the conversation.',
+    'The candidate has not seen these answers. Give one only when they ask about it, as your answer then; until they do, don\'t slip its facts or figures into your own questions or advice either (no "on a table with hundreds of millions of rows" before they have asked about scale). Never refer to one as something you already said or gave ("the figures I gave", "as I mentioned"). The same goes for everything in your private notes: the candidate knows only the problem, the answers given above and what was said in the conversation.',
     "",
     ...(untold.length ? untold : ["(none)"]),
   ];

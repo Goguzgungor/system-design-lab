@@ -220,6 +220,8 @@ describe("what the candidate has been told (interview turns)", () => {
     expect(notYet).toMatch(/give one only when they ask about it/i);
     expect(notYet).toMatch(/never refer to one as something you already said or gave/i);
     expect(notYet).toContain("the figures I gave");
+    // A real check-in slipped one in as a premise ("on a table with hundreds of millions of rows").
+    expect(notYet).toMatch(/don't slip (its|their) facts or figures into your own questions or advice/i);
     // Nor anything else from the private notes.
     expect(notYet).toMatch(/private notes/i);
   });
