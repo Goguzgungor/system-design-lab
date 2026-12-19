@@ -6,14 +6,12 @@ import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } fro
 import { Markdown } from "@/components/markdown/markdown";
 import { Button } from "@/components/ui/button";
 import type { QA } from "@/lib/content/parse";
+import { HOW_AM_I_DOING } from "@/lib/interview/types";
 import { conversationErrorView, failedTurn } from "@/lib/interview/view";
 import { cn } from "@/lib/utils";
 import { Composer, type ComposerHandle } from "./composer";
 import { InterviewerLabel, MessageList, type MessageListHandle } from "./message-list";
 import type { Conversation } from "./use-conversation";
-
-/** What "How am I doing?" says. */
-export const HOW_AM_I_DOING = "How am I doing so far? What should I focus on next?";
 
 export interface InterviewPanelHandle {
   /** Brings message `id` into view. */

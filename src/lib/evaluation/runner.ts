@@ -279,7 +279,10 @@ async function runEvaluation(
     });
     const run = await runClaude({
       prompt,
-      systemPrompt: buildSystemPrompt(settings.feedbackLanguage, { conversation: interview.length > 0 }),
+      systemPrompt: buildSystemPrompt(settings.feedbackLanguage, {
+        conversation: interview.length > 0,
+        debrief: debrief.length > 0,
+      }),
       jsonSchema: evaluationJsonSchemaFor(keyPointIds),
       model,
       cwd: await evaluatorCwd(env.dataDir),
@@ -497,10 +500,13 @@ async function gradeFollowUp(
   try {
     const settings = await getSettings();
     // The evaluation's session graded the conversation as part of the answer: the follow-up does too.
-    const conversation = ((await readThread(slug, id, "interview")) ?? []).length > 0;
+    const [interview, debrief] = await Promise.all(THREADS.map((thread) => readThread(slug, id, thread)));
     const result = await runClaude({
       prompt: buildFollowUpPrompt({ question, answer: run.answer }),
-      systemPrompt: buildSystemPrompt(settings.feedbackLanguage, { conversation }),
+      systemPrompt: buildSystemPrompt(settings.feedbackLanguage, {
+        conversation: (interview ?? []).length > 0,
+        debrief: (debrief ?? []).length > 0,
+      }),
       jsonSchema: followUpGradeJsonSchema,
       model: evaluation.model,
       resumeSessionId: evaluation.sessionId,

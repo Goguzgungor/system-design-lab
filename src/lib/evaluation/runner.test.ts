@@ -488,6 +488,21 @@ describe("startEvaluation with the conversation", () => {
     expect(systemPrompt((await calls())[2])).toMatch(/as one answer: what they said in the interview conversation/);
   });
 
+  it("names the candidate's message blocks to the evaluator only when the prompt has some (v1 prompts stay as they were)", async () => {
+    const systemPrompt = ({ args }: { args: string[] }) => args[args.indexOf("--system-prompt") + 1];
+    const plain = await finishedAttempt();
+    await startEvaluation(SLUG, plain.id);
+    expect((await settled(plain.id)).status).toBe("done");
+    expect(systemPrompt((await calls())[0])).not.toContain("<candidate_message>");
+
+    // Only a debrief (nothing was said in the interview): its blocks are the candidate's too.
+    const debriefOnly = await finishedAttempt();
+    await appendMessages(SLUG, debriefOnly.id, "debrief", debrief);
+    await startEvaluation(SLUG, debriefOnly.id);
+    expect((await settled(debriefOnly.id)).status).toBe("done");
+    expect(systemPrompt((await calls())[1])).toContain("<candidate_message>");
+  });
+
   it("records no unread thread when every thread could be read, or there is none", async () => {
     const a = await finishedAttempt();
     await appendMessages(SLUG, a.id, "interview", interview);

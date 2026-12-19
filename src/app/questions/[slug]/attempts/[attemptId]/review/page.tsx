@@ -184,7 +184,7 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
           state={evaluation}
           settings={settings}
           timeoutMs={runContext().timeoutMs}
-          empty={isEmptyAttempt(scene?.elements, attempt.notes)}
+          empty={isEmptyAttempt(scene?.elements, attempt.notes, interview)}
           debrief={
             discussed &&
             debrief && (

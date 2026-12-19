@@ -232,7 +232,8 @@ export function buildDebriefTurnPrompt(input: DebriefTurnInput): string {
     ...transcript(input.interview, "There was no conversation during the interview."),
     "# The evaluation",
     "",
-    input.evaluationMarkdown.trim(),
+    // It quotes the candidate's words (evidence): neutralised like every other text fed back in.
+    neutraliseCandidateTags(input.evaluationMarkdown.trim()),
     "",
     "# Debrief so far",
     "",

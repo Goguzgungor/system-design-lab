@@ -1,22 +1,8 @@
 import "server-only";
-import path from "node:path";
-import { z } from "zod";
-import { AttemptNotFoundError, attemptDir, getAttempt, withAttemptLock } from "@/lib/attempts/store";
+import { AttemptNotFoundError, getAttempt, threadFile, withAttemptLock } from "@/lib/attempts/store";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
+import { threadFileSchema } from "./schema";
 import type { ChatMessage, Thread } from "./types";
-
-const chatMessageSchema = z.object({
-  id: z.string().min(1),
-  role: z.enum(["candidate", "interviewer"]),
-  text: z.string(),
-  at: z.string(),
-  kind: z.enum(["checkin", "clarification"]).optional(),
-  clarification: z.number().int().min(0).optional(),
-});
-const threadFileSchema = z.object({ messages: z.array(chatMessageSchema) });
-
-/** `interview.json` or `debrief.json` in the attempt's folder; both are optional. */
-const threadFile = (slug: string, id: string, thread: Thread) => path.join(attemptDir(slug, id), `${thread}.json`);
 
 /** The thread's messages, oldest first; none when it has no file. Throws CorruptFileError when the file isn't a thread. */
 export async function getConversation(slug: string, id: string, thread: Thread): Promise<ChatMessage[]> {

@@ -100,7 +100,7 @@ describe("EvaluationPanel", () => {
 
   it("warns that an empty attempt has nothing to evaluate before asking the interviewer", () => {
     expect(text(render({ summary: null }, FOLLOW_UPS, { empty: true }))).toMatch(
-      /Nothing was drawn and every note is blank/,
+      /Nothing was drawn, every note is blank and nothing was said in the interview/,
     );
     expect(text(render({ summary: null }))).not.toMatch(/Nothing was drawn/);
   });

@@ -95,7 +95,7 @@ export function EvaluationPanel({
   settings: { evaluatorModel: string; feedbackLanguage: FeedbackLanguage };
   /** How long a run may take before the CLI is stopped (`CLAUDE_TIMEOUT_MS`). */
   timeoutMs: number;
-  /** Nothing drawn and every note blank: starting asks for confirmation first. */
+  /** Nothing drawn, every note blank and nothing typed in the interview: starting asks for confirmation first. */
   empty: boolean;
   /** The discussion of the evaluation, shown under the panel (see `useEvaluationRun`). */
   debrief?: ReactNode;
@@ -373,7 +373,7 @@ export function EvaluationPanel({
 }
 
 const EMPTY_ATTEMPT_NOTE =
-  "Nothing was drawn and every note is blank, so the interviewer can only say that. Use “Edit as new attempt” to work on it first.";
+  "Nothing was drawn, every note is blank and nothing was said in the interview, so the interviewer can only say that. Use “Edit as new attempt” to work on it first.";
 
 /** The last successful result while a newer run is running or failed: collapsed, rendered once opened. */
 function PreviousEvaluation({ result }: { result: EvaluationResultType }) {

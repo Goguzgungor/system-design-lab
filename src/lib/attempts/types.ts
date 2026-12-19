@@ -56,8 +56,9 @@ export interface Attempt {
   sceneSavedBy?: string;
   finishedAt?: string;
   /**
-   * Set when finished: true when nothing was drawn and every note section was blank. Such an attempt
-   * doesn't make its question solved. Missing on attempts finished before this was recorded (not empty).
+   * Set when finished: true when nothing was drawn, every note section was blank and the candidate typed
+   * nothing to the interviewer (see `spokeInInterview`). Such an attempt doesn't make its question solved.
+   * Missing on attempts finished before this was recorded (not empty).
    */
   finishedEmpty?: boolean;
   elapsedSeconds: number;

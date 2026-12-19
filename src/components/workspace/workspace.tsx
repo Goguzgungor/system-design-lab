@@ -30,10 +30,10 @@ import {
 } from "@/lib/api/attempts-client";
 import { MAX_ELAPSED_SECONDS, type NoteSection, type StoredScene } from "@/lib/attempts/types";
 import type { Difficulty } from "@/lib/content/constants";
-import { designElements } from "@/lib/canvas/markers";
 import type { QA } from "@/lib/content/parse";
 import type { CheckInFrequency, ConversationState } from "@/lib/interview/types";
 import { workSignature } from "@/lib/interview/work-signature";
+import { isEmptyAttempt } from "@/lib/review/empty-attempt";
 import { attemptHref, questionHref, reviewHref } from "@/lib/routes";
 import type { AttemptFields } from "@/lib/workspace/attempt-patch";
 import { SaveRejectedError } from "@/lib/workspace/save-queue";
@@ -611,12 +611,10 @@ export function Workspace({
     };
   }, [saveNow, toggleSidePanel, togglePalette, queues]);
 
-  /** Nothing drawn and no notes written (such an attempt doesn't make the question solved). */
+  /** Nothing drawn, no notes written and nothing typed to the interviewer (see `isEmptyAttempt`). */
   function isEmpty(): boolean {
-    const noNotes = Object.values(fieldsRef.current.notes).every((text) => !text.trim());
-    // "?" notes are not part of the design.
-    const drawn = designElements(canvas ? canvas.api.getSceneElements() : ((shownDraft?.scene ?? scene)?.elements ?? [])).length;
-    return noNotes && drawn === 0;
+    const elements = canvas ? canvas.api.getSceneElements() : ((shownDraft?.scene ?? scene)?.elements ?? []);
+    return isEmptyAttempt(elements, fieldsRef.current.notes, conversation.state.messages);
   }
 
   async function finish(): Promise<boolean> {

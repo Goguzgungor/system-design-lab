@@ -149,8 +149,8 @@ export function SceneConflictNotice({
 
 /**
  * The Finish button and its confirmation. `onFinish` resolves to false when finishing failed. `isEmpty`
- * is asked when the dialog opens: an empty attempt (nothing drawn, no notes) gets a warning, as it
- * doesn't count towards solving the question.
+ * is asked when the dialog opens: an empty attempt (nothing drawn, no notes, nothing typed to the
+ * interviewer) gets a warning, as it doesn't count towards solving the question.
  */
 export function FinishDialog({ onFinish, isEmpty }: { onFinish: () => Promise<boolean>; isEmpty: () => boolean }) {
   const [open, setOpen] = useState(false);
@@ -172,8 +172,8 @@ export function FinishDialog({ onFinish, isEmpty }: { onFinish: () => Promise<bo
           <DialogTitle>{empty ? "Finish an empty attempt?" : "Finish this attempt?"}</DialogTitle>
           {empty ? (
             <DialogDescription>
-              You haven&apos;t drawn anything or written notes. Finish anyway? An empty attempt doesn&apos;t
-              count as solving the question.
+              You haven&apos;t drawn anything, written notes or told the interviewer about your design. Finish
+              anyway? An empty attempt doesn&apos;t count as solving the question.
             </DialogDescription>
           ) : (
             <DialogDescription>

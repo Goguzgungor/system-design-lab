@@ -9,6 +9,9 @@ export type CheckInFrequency = (typeof CHECK_IN_FREQUENCIES)[number];
 /** Longest message the candidate can send. */
 export const CANDIDATE_MESSAGE_MAX = 4000;
 
+/** What "How am I doing?" says for the candidate: authored text, like a suggested clarifying question. */
+export const HOW_AM_I_DOING = "How am I doing so far? What should I focus on next?";
+
 export interface ChatMessage {
   id: string;
   role: "candidate" | "interviewer";
