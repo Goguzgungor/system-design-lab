@@ -54,14 +54,29 @@ const answerSchema = z.object({
   markers: z.array(z.object({ anchor: z.string().nullable().optional(), question: z.string() })),
 });
 
-/** One line, at most GAP_QUESTION_MAX characters: a longer one is cut between words, with an ellipsis. */
-function shortQuestion(text: string): string {
+/**
+ * The longest question a "?" note shows. The model is asked for at most GAP_QUESTION_MAX (90)
+ * characters; a somewhat longer one is still shown whole, wrapped into a taller note.
+ */
+export const GAP_QUESTION_SHOWN_MAX = 160;
+/** A cut after a sentence keeps at least this much of the room; otherwise the cut is after a word. */
+const SENTENCE_CUT_MIN = GAP_QUESTION_SHOWN_MAX / 2;
+
+/**
+ * A question as its note shows it: on one line, whole up to GAP_QUESTION_SHOWN_MAX characters. A longer
+ * one (rare) is cut with an ellipsis after its last whole sentence that fits, when that keeps at least
+ * half the room, else after its last whole word; a single overlong word is cut where it must be.
+ */
+export function shownQuestion(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
-  if (line.length <= GAP_QUESTION_MAX) return line;
-  const room = line.slice(0, GAP_QUESTION_MAX);
-  // The last space within room for the ellipsis; a single overlong word is cut where it must be.
-  const space = room.lastIndexOf(" ", GAP_QUESTION_MAX - 1);
-  const kept = space > 0 ? room.slice(0, space) : room.slice(0, GAP_QUESTION_MAX - 1);
+  if (line.length <= GAP_QUESTION_SHOWN_MAX) return line;
+  // Room for " …" after a sentence.
+  const sentences = line.slice(0, GAP_QUESTION_SHOWN_MAX - 1).match(/^.*[.?!](?= )/);
+  if (sentences && sentences[0].length >= SENTENCE_CUT_MIN) return `${sentences[0]} …`;
+  // Room for "…" after a word.
+  const room = line.slice(0, GAP_QUESTION_SHOWN_MAX);
+  const space = room.lastIndexOf(" ", GAP_QUESTION_SHOWN_MAX - 1);
+  const kept = space > 0 ? room.slice(0, space) : room.slice(0, GAP_QUESTION_SHOWN_MAX - 1);
   return `${kept.replace(/[\s,;:]+$/, "")}…`;
 }
 
@@ -69,8 +84,8 @@ function shortQuestion(text: string): string {
  * Asks the interviewer for the important things the attempt's design has forgotten so far, from the
  * stored drawing, notes and interview (the client saves first). Answers once the CLI is done (one-off
  * turn, no session kept). Anchors come back as element ids of the stored drawing; a name the drawing does
- * not have, or none, leaves the note unanchored. At most GAP_MARKERS_MAX, each question at most
- * GAP_QUESTION_MAX characters.
+ * not have, or none, leaves the note unanchored. At most GAP_MARKERS_MAX; each question is asked for in
+ * at most GAP_QUESTION_MAX characters and shown whole up to GAP_QUESTION_SHOWN_MAX (see shownQuestion).
  *
  * GapsBusyError while another run for the attempt is in progress, GapsClosedError once it is finished,
  * ClaudeCliError when the CLI fails.
@@ -109,7 +124,7 @@ export async function findGaps(slug: string, id: string): Promise<{ markers: Gap
     const parsed = answerSchema.safeParse(run.structured);
     if (!parsed.success) throw new ClaudeCliError("claude's answer does not match the expected format");
     const markers = parsed.data.markers
-      .map((m) => ({ anchorId: (m.anchor && anchors.get(m.anchor.trim())) || null, question: shortQuestion(m.question) }))
+      .map((m) => ({ anchorId: (m.anchor && anchors.get(m.anchor.trim())) || null, question: shownQuestion(m.question) }))
       .filter((m) => m.question)
       .slice(0, GAP_MARKERS_MAX);
     return { markers };
