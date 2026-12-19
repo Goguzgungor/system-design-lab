@@ -13,8 +13,9 @@ services:
     environment:
       # Attempt ids and server-rendered times use local time; the container would otherwise be on UTC.
       TZ: ${TZ:-Europe/Istanbul}
-    # CLAUDE_CODE_OAUTH_TOKEN for evaluations (from `claude setup-token`). Optional: without it
-    # practice, review and history work, and only evaluations fail.
+    # CLAUDE_CODE_OAUTH_TOKEN for everything that calls the Claude CLI (from `claude setup-token`): the
+    # interviewer's replies and check-ins, Find gaps, evaluations and the debrief. Optional: without it
+    # those fail, and the rest of practice, review and history works.
     env_file:
       - path: .env.docker
         required: false

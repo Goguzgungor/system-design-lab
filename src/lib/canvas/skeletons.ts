@@ -1,14 +1,13 @@
 import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
-import { COMPONENT_CATEGORY_BY_ID, type ComponentId } from "@/lib/content/constants";
-import { CATEGORY_STYLE, SIZE_FOR, STROKE, shapeFor } from "./styles";
+import type { ComponentId } from "@/lib/content/constants";
+import { SIZE_FOR, STROKE, componentElementStyle, componentLook } from "./styles";
 
 export function componentSkeleton(
   c: { id: ComponentId; name: string },
   at: { x: number; y: number },
   opts: { elementId?: string; label?: string; size?: { width: number; height: number } } = {},
 ): ExcalidrawElementSkeleton {
-  const category = COMPONENT_CATEGORY_BY_ID[c.id];
-  const shape = shapeFor(category);
+  const { shape } = componentLook(c.id);
   const { width, height } = opts.size ?? SIZE_FOR(shape);
   return {
     type: shape,
@@ -17,10 +16,10 @@ export function componentSkeleton(
     y: at.y,
     width,
     height,
-    backgroundColor: CATEGORY_STYLE[category].background,
     strokeColor: STROKE,
     fillStyle: "solid",
-    ...(shape === "rectangle" ? { roundness: { type: 3 } } : {}),
+    // The type's fill, outline and corners (see styles.ts).
+    ...componentElementStyle(c.id),
     label: { text: opts.label ?? c.name, fontSize: 16 },
     customData: { componentId: c.id },
   } as ExcalidrawElementSkeleton;

@@ -220,6 +220,7 @@ solved and why*, not a specific product, so alternative solutions can satisfy th
 | coordination | Coordination Service | compute |
 | cache | Cache | cache |
 | sql-db | Relational Database | database |
+| primary-db | Primary DB (Writes) | database |
 | read-replica | Read Replica | database |
 | sharded-db | Sharded Database | database |
 | kv-store | Key-Value Store | database |

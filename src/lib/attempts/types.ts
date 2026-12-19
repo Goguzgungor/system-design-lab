@@ -56,8 +56,9 @@ export interface Attempt {
   sceneSavedBy?: string;
   finishedAt?: string;
   /**
-   * Set when finished: true when nothing was drawn and every note section was blank. Such an attempt
-   * doesn't make its question solved. Missing on attempts finished before this was recorded (not empty).
+   * Set when finished: true when nothing was drawn, every note section was blank and the candidate typed
+   * nothing to the interviewer (see `spokeInInterview`). Such an attempt doesn't make its question solved.
+   * Missing on attempts finished before this was recorded (not empty).
    */
   finishedEmpty?: boolean;
   elapsedSeconds: number;
@@ -67,6 +68,9 @@ export interface Attempt {
   selfCheck: Record<string, boolean>;
   evaluation?: EvaluationSummary;
 }
+
+/** The `code` of the 500 for a data file that can't be read: retrying won't fix it, so nothing retries it. */
+export const CORRUPT_FILE = "corrupt-file";
 
 /** The `error` of the 409 a scene save gets when another tab saved a newer drawing since this tab's base. */
 export const SCENE_CHANGED = "scene-changed";

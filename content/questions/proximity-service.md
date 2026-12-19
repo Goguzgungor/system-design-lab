@@ -180,7 +180,7 @@ nodes:
     type: cache
     label: "Redis: business cache"
   - id: pg
-    type: sql-db
+    type: primary-db
     label: Postgres primary (businesses)
   - id: replicas
     type: read-replica

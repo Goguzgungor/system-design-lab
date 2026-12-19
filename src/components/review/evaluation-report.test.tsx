@@ -75,6 +75,16 @@ describe("EvaluationReport", () => {
     expect(html).toContain("The interviewer found nothing on this in your notes or diagram.");
   });
 
+  it("says nothing was found in the interview either when the evaluation graded one", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({ gradedInterview: true, gaps: [{ title: "No push", evidence: "", detail: "d", severity: "minor" }] })}
+      />,
+    );
+    expect(html).toContain("The interviewer found nothing on this in your notes, diagram or interview.");
+    expect(html).not.toContain("in your notes or diagram");
+  });
+
   it("shows a quote that is not word for word in the candidate's text as a paraphrase, without quote marks", () => {
     const html = renderToStaticMarkup(
       <EvaluationReport
@@ -87,6 +97,34 @@ describe("EvaluationReport", () => {
     expect(html).toContain("the counter has an owner");
     expect(html).not.toContain("You wrote");
     expect(html).not.toContain("“the counter has an owner”");
+  });
+
+  it("labels a quote of what the candidate said in the interview “You said”", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({
+          gaps: [
+            { title: "Spoken", evidence: "Kafka, then Flink", verbatim: true, quotedFrom: "said", detail: "d", severity: "minor" },
+            { title: "Written", evidence: "one Postgres", verbatim: true, quotedFrom: "written", detail: "d", severity: "major" },
+          ],
+        })}
+      />,
+    );
+    expect(html).toMatch(/You said:[\s\S]*“Kafka, then Flink”/);
+    expect(html).toMatch(/You wrote:[\s\S]*“one Postgres”/);
+    expect(html.split("You said:").length - 1).toBe(1);
+    expect(html.split("You wrote:").length - 1).toBe(1);
+  });
+
+  it("says when grading went without a conversation thread that couldn't be read, and nothing otherwise", () => {
+    const html = renderToStaticMarkup(<EvaluationReport result={evaluationResult({ unreadableThreads: ["interview"] })} />);
+    expect(html).toContain("The interview conversation couldn&#x27;t be read, so this evaluation didn&#x27;t include it.");
+    expect(html).not.toContain("discussion with the interviewer couldn");
+    const both = renderToStaticMarkup(
+      <EvaluationReport result={evaluationResult({ unreadableThreads: ["interview", "debrief"] })} />,
+    );
+    expect(both).toContain("The discussion with the interviewer couldn&#x27;t be read, so this evaluation didn&#x27;t include it.");
+    expect(renderToStaticMarkup(<EvaluationReport result={evaluationResult()} />)).not.toContain("couldn&#x27;t be read");
   });
 
   it("lists depth beyond the bar apart from the gaps, saying the interviewer is told not to count it", () => {

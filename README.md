@@ -15,15 +15,16 @@ The practice loop:
 1. Pick a question (40 of them, filterable by difficulty, category and tag).
 2. Work in the timed workspace: an Excalidraw canvas with a component palette
    (drag or click to add load balancers, caches, queues, ...), notes per interview
-   phase (requirements, capacity estimation, API, data model, deep dives), and
-   clarifying questions you reveal one at a time.
+   phase (requirements, capacity estimation, API, data model, deep dives), and a
+   live interviewer you talk to (see [The interview](#the-interview)).
 3. Finish. The review screen shows your diagram next to the reference diagram, a
    key-point self-check, and the reference solution in tabs. A finished attempt with
-   a drawing or notes counts as **Solved**; a question with attempts but none of
-   those is **Attempted**. An empty finished attempt is labelled "Finished · empty"
+   a drawing, notes or a message you typed to the interviewer counts as **Solved**; a
+   question with attempts but none of those is **Attempted**. An empty finished attempt is labelled "Finished · empty"
    (finishing one warns you first).
 4. Optionally run the AI interviewer evaluation: a 0-100 score, a verdict, 7 rubric
-   dimensions, gaps, and follow-up questions you can answer and get graded on.
+   dimensions, gaps, and follow-up questions you can answer and get graded on. It
+   reads the interview too, and you can argue with it in a debrief and re-run it.
 
 The design spec is `docs/design.md`.
 
@@ -31,11 +32,13 @@ The design spec is `docs/design.md`.
 
 - Node.js. There is no `engines` field or `.nvmrc`; the project was built with
   Node 24 (v24.13.0). npm comes with it.
-- For evaluations only: the Claude Code CLI (`claude`) installed, on the PATH, and
-  logged in (run `claude` once interactively). Evaluations run through the CLI with
+- For the AI parts only (the interviewer conversation, check-ins, Find gaps,
+  evaluations and the debrief): the Claude Code CLI (`claude`) installed, on the PATH,
+  and logged in (run `claude` once interactively). They run through the CLI with
   tools disabled, on the Claude subscription. The app holds no API key.
 
-Everything else (practice, review, history) works without the CLI.
+Everything else (practice, chips with authored answers, Tidy up, component badges,
+review, history) works without the CLI.
 
 ## Run it
 
@@ -69,10 +72,10 @@ Routes:
 | `/questions` | Full question list with filters and search |
 | `/questions/[slug]` | Question overview, previous attempts, start a new attempt |
 | `/questions/[slug]/attempts/[attemptId]` | Practice workspace; a finished attempt's URL redirects to `.../review` (no read-only workspace) |
-| `.../review` | Side-by-side comparison, key points, reference solution, evaluation, follow-ups |
+| `.../review` | Side-by-side comparison, key points, reference solution, evaluation, debrief, interview transcript, follow-ups |
 | `/components` | Component library: what each component is, when to use it, trade-offs (search covers the card text) |
 | `/evaluations` | All evaluations, newest first |
-| `/settings` | Evaluator model (opus, sonnet or fable, with guidance on each) and feedback language (English or Türkçe) |
+| `/settings` | Interviewer model (default sonnet), interviewer check-ins (off, occasional, frequent), evaluator model (opus, sonnet or fable, with guidance on each) and feedback language (English or Türkçe) |
 
 ## Run it in Docker
 
@@ -94,7 +97,8 @@ it comes back by itself whenever Docker Desktop starts, until you stop it.
 - `content/` is baked into the image; rebuild after editing it.
 - `TZ` defaults to `Europe/Istanbul` (attempt ids and times use local time); set
   your own in the shell, e.g. `TZ=Europe/Berlin docker compose up -d`.
-- Evaluations: the image has the Claude Code CLI, but it needs your own Claude
+- The interviewer conversation, check-ins, Find gaps and evaluations: the image has
+  the Claude Code CLI, but it needs your own Claude
   login, and a login stored on the host (on macOS, in the Keychain) can't be shared
   with the container. Run `claude setup-token` once on the host (it needs a Claude
   subscription) and put the token it prints in a `.env.docker` file next to
@@ -104,8 +108,10 @@ it comes back by itself whenever Docker Desktop starts, until you stop it.
   CLAUDE_CODE_OAUTH_TOKEN=<token>
   ```
 
-  then `docker compose up -d`. Without it everything except evaluations works; an
-  evaluation fails with "Not logged in". CLI sessions live in the `claude-state`
+  then `docker compose up -d`. Without it everything that calls the CLI fails with
+  "Not logged in": the interviewer's replies and check-ins, Find gaps, evaluations and
+  the debrief. Tidy up, the component badges, the chips (authored answers) and the rest
+  of practice and review still work. CLI sessions live in the `claude-state`
   volume, so follow-up grading survives a container restart.
 
 ## Where data lives
@@ -116,7 +122,8 @@ so it is never committed. Back it up by copying the folder; reset by deleting it
 
 ```
 data/
-  settings.json                  evaluator model and feedback language
+  settings.json                  interviewer model, check-ins, evaluator model
+                                 and feedback language
   attempts/<question-slug>/<attemptId>/
     attempt.json                 metadata, notes, timer, key-point self-check
                                  (optional sceneSavedBy, finishedEmpty)
@@ -124,14 +131,23 @@ data/
     evaluation.json              structured evaluation result and status
     evaluation.md                the same evaluation as readable Markdown
     followups.json               follow-up questions, your answers, their grading
-  .evaluator/                      empty working directory the claude CLI runs in
+    interview.json               the workspace conversation with the interviewer
+    interview-seen.json          optional: the work as the interviewer last read it,
+                                 so a check-in can tell what changed; safe to lose
+    debrief.json                 the review-page discussion after an evaluation
+  .evaluator/                    empty working directory the CLI runs in for evaluations
+  .interviewer/                  empty working directory the CLI runs in for the
+                                 interviewer (replies, check-ins, Find gaps, debrief)
 ```
 
 The attempt id looks like `20261218-143005-k3x9` (local date, time, random suffix).
 Files are written atomically (temp file, fsync, then rename), and a corrupt or
 hand-edited evaluation/follow-up file is ignored with a warning rather than crashing
 the page. A corrupt `attempt.json` makes the workspace show "Not saved: Corrupt data
-file ...: fix or remove it" and stop retrying. `sceneSavedAt` strictly increases, and
+file ...: fix or remove it" and stop retrying. A corrupt `interview.json` or
+`debrief.json` keeps its page working: the conversation says its saved file can't be
+read and takes no new messages (the drawing and notes are unaffected), and the server
+log names the file. `sceneSavedAt` strictly increases, and
 deleting a question's last attempt removes its empty folder.
 
 ## Environment variables
@@ -144,7 +160,7 @@ Set them in the shell that starts the server; there is no `.env` loading of its 
 | `DATA_DIR` | `./data` | Where attempts, evaluations and `settings.json` live |
 | `CONTENT_DIR` | `./content` | Where the question and component Markdown lives |
 | `CLAUDE_BIN` | `claude` | Path or name of the Claude Code CLI |
-| `CLAUDE_TIMEOUT_MS` | `600000` | Per-call timeout of the CLI (10 minutes; an opus evaluation takes about 4-5); positive integer |
+| `CLAUDE_TIMEOUT_MS` | `600000` | Per-call timeout of the CLI for evaluations (10 minutes; an opus evaluation takes about 4-5); positive integer. Interviewer turns have their own 3-minute limit |
 
 The tests use fake CLIs and never call the real one: before any test loads, a setup
 file (`src/test/setup.ts`) points `CLAUDE_BIN` at a path where nothing exists and
@@ -153,7 +169,7 @@ so a test that sets neither fails instead of calling `claude` or writing to `./d
 
 ## How evaluation runs
 
-"Evaluate" builds a prompt from the question, the reference solution, your diagram
+"Evaluate my attempt" builds a prompt from the question, the reference solution, your diagram
 (extracted as a graph: nodes, connections, labels, free text) and your notes. It runs
 `claude -p --safe-mode --tools "" --output-format json --model <model> --json-schema <schema> --system-prompt <interviewer prompt>`
 with the prompt on stdin and `DATA_DIR/.evaluator/` as the working directory. The
@@ -177,6 +193,19 @@ listed as "Beyond the bar": the interviewer is told not to count it against you,
 the dimension scores (and the 0–100 score computed from them) are the model's, and the
 code does not adjust them.
 
+After a prompt: when there was an interview, a key point you addressed only after the
+interviewer named that specific missing thing or problem ("you have a dual write to
+Kafka") still counts toward its status, but is labelled "after a prompt" in the key
+points and in `evaluation.md`. One such point costs only its own dimension's 4: the
+interviewer is told that dimension can't score 4 on it (it shows as "raised only after
+the interviewer pointed it out" under "Held back by"), so it is capped at 3, while the
+key point's coverage and the other dimensions are judged as usual. Two or more such
+points also rule out Strong hire: a strong-hire candidate drives the design. A good
+answer to generic probing ("how does this scale?") is your own, and scope or numbers
+the interviewer gave as answers are never held against you. Only key points are
+labelled: interview craft such as requirements or estimates written after a check-in
+asked for them is not marked "after a prompt".
+
 Recovery: the previous score stays visible (and counts) while a re-run is running or
 after it fails ("· previous N"), and the previous evaluation stays readable
 (collapsed) during a re-run. After a server restart a stuck run, or a stuck follow-up
@@ -185,20 +214,111 @@ A timeout names the model and hints at a faster one; "Check again" re-checks the
 status; follow-ups have "Answer again". "Run again" replaces the result and your
 follow-up answers once the new run succeeds.
 
+Debrief and transcript: once an evaluation is done, the review page has "Discuss with
+the interviewer" (kept in `debrief.json`). Challenge a gap or a score ("Which gap or
+score do you disagree with, and why?"); the interviewer answers with the evaluation,
+your design and the interview in front of it, and concedes where you are right.
+"Re-evaluate with this discussion" re-runs the evaluation with the discussion
+included: it can correct a misreading of something you did write or say, argue that
+an alternative is valid, or show that a point marked "after a prompt" was your own, but
+a new design idea raised only in the debrief never counts as covered. While it re-runs
+the discussion waits. Below it, "Interview transcript" shows the workspace conversation
+read-only next to the grading, and the "clarifying questions asked" line counts the
+authored questions you asked.
+
 The review page has a sidebar rail, a sticky section nav with linkable sections,
 Focus (remembered) and Full view, "Legible view" and "Fit whole drawing" for the
 canvases (the reference keeps its authored direction), chips and gaps that link to
 `/components`, and a clarifying-questions line.
 
+## The interview
+
+The left panel of the workspace is the interviewer. It opens with the problem
+statement as the interviewer's first message, and everything after it is a
+conversation (kept in `interview.json`).
+
+- **Chips.** The question's authored clarifying questions sit above the composer as
+  chips. Clicking one sends that question and shows the authored answer at once, with
+  no model call and no CLI needed. A chip already asked is gone; when there are many,
+  "All N" shows the rest.
+- **Free-form messages.** Write in the composer ("Ask a question or explain your
+  thinking…", Enter sends) and the interviewer's reply streams in word by word. It
+  answers like a person: a few sentences, at most one question, no designing for you
+  and no quoting the reference. When your question isn't settled by the material it
+  makes a call and says so. A reply that fails leaves your message unanswered with the
+  reason and a Retry; after a server restart an unanswered message shows Retry too.
+- **How am I doing?** Asks for feedback right now ("How am I doing so far? What
+  should I focus on next?"), at any time.
+- **Check-ins.** While the attempt is open, the interviewer may speak first: one
+  question or one piece of advice, only when your notes or drawing changed since its
+  last look: when nothing changed it stays silent, and so it does when it has nothing
+  worth saying. If its last question still waits for an answer, it may speak about
+  your new work, but never repeats or presses that question. It never interrupts
+  while you are typing, while the attempt is paused or the tab hidden. Set the
+  frequency in Settings: Off (it speaks only when you write to it), Occasional
+  (default: first after 3 minutes, then at most every 6) or Frequent (2 and 3).
+- **Notices.** If a message arrives while the panel is hidden, a toast shows its
+  opening with an "Open" action, and the panel's toggle shows a dot until you have
+  seen it.
+
+The interviewer model is its own setting (default sonnet, for speed); the
+evaluation keeps its own model (default opus). Because the evaluation reads the
+conversation, what you said counts as your answer and can be quoted as evidence; an
+assumption the interviewer stated or accepted sets the scope of the attempt; and
+something you addressed only after the interviewer named it still counts toward its
+key point, but is labelled "after a prompt" and keeps its dimension below 4 (see
+[How evaluation runs](#how-evaluation-runs)).
+
+### Canvas helpers
+
+Three buttons sit at the top right of the canvas.
+
+- **Tidy up.** Lays out the diagram's components and connections left to right with
+  the same layout engine as the reference diagrams, keeping shape sizes, labels,
+  colours and arrow labels. Free text in or next to a shape moves with it; anything
+  that isn't part of the graph keeps its arrangement and moves below the layout. One
+  Ctrl/⌘ Z undoes it. Afterwards the view fits the graph but never goes below 50%: a
+  bigger graph shows from its top-left corner. It needs no CLI.
+- **Find gaps.** Asks the interviewer for up to four things you may have forgotten.
+  Each becomes a "?" note on the canvas: a dashed amber box with a short question,
+  joined by a dashed arrow to the component it is about (or placed beside the
+  drawing). Running it again replaces the old notes, and the view goes to the first
+  one; the toast's "Next note" steps through the rest. A question shows whole, up to
+  160 characters; a longer one is cut after a sentence or a word. The notes are never
+  part of the graded design.
+- **Clear ? notes** (shown only when there are notes) removes them.
+
+### Component badges
+
+Every component on every canvas (workspace, the review's read-only panes and the
+reference diagrams) carries a small badge with its own icon, in its category's
+accent colour, at the shape's upper-left corner; it never covers the label. Types
+are told apart at a glance, even at 50% zoom, by tone (light, base or deep within the
+category's hue), corners and outline: Client is hollow (it is your user's device,
+outside the system), DNS and the indexes (search, geospatial, vector) have a dotted
+outline, External Service is grey and dashed, and Read Replica has a dashed outline.
+The full table is in [docs/design.md](docs/design.md). **Primary DB (Writes)** is the component for the
+database that takes the writes and feeds the replicas: bold outline, aliases
+primary, leader, master, writer and write replica, and it counts as a relational
+database for the key-point signals.
+
 ## The workspace
 
 - The timer runs only while the workspace tab is visible, and toasts at 5 minutes
   left and at 0.
-- Ctrl/⌘ `\` hides or shows the problem and notes panel (remembered).
+- Ctrl/⌘ `\` hides or shows the interview and notes panel (remembered).
+- The interview and the notes share the panel, split by a divider: drag it, or focus
+  it and use the arrow keys (page keys go further, Home and End to the limits);
+  Enter, or the notes' Hide button, collapses the notes to their tab strip so the
+  interview has the whole height, and focus moves to the Show button (and back to the
+  divider when the notes return). A double-click on the divider restores the default
+  split. The split and the collapse are remembered.
 - Palette hover cards link to `/components#<id>`; new shapes land to the right of
   the style panel.
 - Unsaved work is kept as a draft in the tab (sessionStorage) for 7 days. "Unsaved —
-  retrying" means keep the tab open; closing or reloading asks first.
+  retrying" means keep the tab open; closing or reloading asks first. A message
+  being typed to the interviewer is kept in the tab until it is sent, and Finish
+  warns about one still unsent.
 - Two tabs on one attempt: the stale tab shows "Changed in another tab — reload to
   continue" and its drawing is read-only (notes still save). If it has its own
   drawing edits it offers "Copy my version" (a new attempt with the drawing, notes,
@@ -207,7 +327,7 @@ canvases (the reference keeps its authored direction), chips and gaps that link 
 ## Questions
 
 Content is Markdown in `content/`: `content/questions/<slug>.md` (40 files) and
-`content/components/<id>.md` (the fixed palette of 40 components). The complete format
+`content/components/<id>.md` (the fixed palette of 41 components). The complete format
 is `content/README.md`; the short version for a question file:
 
 - Front matter: `slug` (equals the file name), `title`, `difficulty`
@@ -253,7 +373,9 @@ more (it would render as a run-on paragraph).
 
 Layout: `src/lib/content/` (parser, schema, constants), `src/lib/canvas/` (palette,
 scene to graph, graph to Excalidraw), `src/lib/attempts/` (file store),
-`src/lib/evaluation/` (prompt, CLI runner, schema, scoring), `src/app/` (routes and
+`src/lib/evaluation/` (prompt, CLI runner, schema, scoring), `src/lib/interview/`
+(conversation store and runner, check-in policy, Find gaps), `src/components/interview/`
+(the panel), `src/app/` (routes and
 API handlers), `scripts/check-content.ts`. Next.js here is a newer version than most
 docs describe; read `node_modules/next/dist/docs/` before changing Next code
 (see `AGENTS.md`).

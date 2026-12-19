@@ -107,21 +107,29 @@ export function CliErrorFix({
   );
 }
 
-/** "Claude Code 2.1.3 is ready", or why it can't run and how to fix that. */
+/**
+ * "Claude Code 2.1.3 is ready", or why it can't run and how to fix that. `interviewer`: where the candidate
+ * reads it (the review's evaluation card), the check and the ready line name the interviewer, not the tool
+ * behind it; Settings keeps the technical wording. Why it can't run, and the fix, stay technical: that is
+ * what the owner has to act on.
+ */
 export function EvaluatorStatusLine({
   check,
   onRetry,
+  interviewer = false,
   className,
 }: {
   check: EvaluatorCheck;
   onRetry: () => void;
+  interviewer?: boolean;
   className?: string;
 }) {
+  const subject = interviewer ? "the interviewer" : "Claude Code";
   if (check.state === "checking") {
     return (
       <p className={cn("flex items-center gap-1.5 text-[13px] text-muted-foreground", className)}>
         <LoaderCircleIcon className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-        Checking Claude Code…
+        Checking {subject}…
       </p>
     );
   }
@@ -129,7 +137,9 @@ export function EvaluatorStatusLine({
     return (
       <p className={cn("flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted-foreground", className)}>
         <CircleAlertIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
-        <span>Couldn&apos;t check Claude Code: {check.error}</span>
+        <span>
+          Couldn&apos;t check {subject}: {check.error}
+        </span>
         <RetryButton onClick={onRetry}>Retry</RetryButton>
       </p>
     );
@@ -141,7 +151,7 @@ export function EvaluatorStatusLine({
     return (
       <p className={cn("flex items-center gap-1.5 text-[13px] text-muted-foreground", className)}>
         <CircleCheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
-        Claude Code {version} is ready
+        {interviewer ? "Interviewer ready" : <>Claude Code {version} is ready</>}
       </p>
     );
   }

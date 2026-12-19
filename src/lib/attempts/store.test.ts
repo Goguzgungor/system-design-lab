@@ -100,6 +100,23 @@ describe("attempts", () => {
     expect(await getScene("url-shortener", copy.id)).toEqual(scene);
   });
 
+  it("starts a new interview when duplicating: neither the conversation nor what the interviewer last read is copied", async () => {
+    const src = await createAttempt("url-shortener");
+    await saveScene("url-shortener", src.id, scene);
+    const srcDir = attemptDir("url-shortener", src.id);
+    await writeFileAtomic(path.join(srcDir, "interview.json"), JSON.stringify({ messages: [] }));
+    await writeFileAtomic(
+      path.join(srcDir, "interview-seen.json"),
+      JSON.stringify({ messageId: "m1", work: { notes: {}, diagram: "" } }),
+    );
+
+    const copy = await createAttempt("url-shortener", { fromAttemptId: src.id });
+    const files = await fs.readdir(attemptDir("url-shortener", copy.id));
+    expect(files).not.toContain("interview.json");
+    expect(files).not.toContain("interview-seen.json");
+    expect(files.sort()).toEqual(["attempt.json", "scene.excalidraw"]);
+  });
+
   it("throws when duplicating a missing attempt", async () => {
     await expect(
       createAttempt("url-shortener", { fromAttemptId: "20261218-020304-abcd" }),
@@ -283,10 +300,58 @@ describe("attempts", () => {
     await saveScene("one", deleted.id, { elements: [{ id: "x", isDeleted: true }], appState: {}, files: {} });
     expect((await finishAttempt("one", deleted.id, 0)).finishedEmpty).toBe(true);
 
+    // "?" notes from Find gaps are not part of the design.
+    const onlyNotes = await createAttempt("one");
+    const marker = { id: "m", type: "rectangle", customData: { sdlMarker: true } };
+    await saveScene("one", onlyNotes.id, { elements: [marker], appState: {}, files: {} });
+    expect((await finishAttempt("one", onlyNotes.id, 0)).finishedEmpty).toBe(true);
+
     const noted = await createAttempt("one");
     await updateAttempt("one", noted.id, { notes: { deepDives: "Hot keys" } });
     expect((await finishAttempt("one", noted.id, 0)).finishedEmpty).toBe(false);
     expect((await getAttempt("one", noted.id))?.finishedEmpty).toBe(false);
+  });
+
+  describe("an attempt whose design was described in the interview", () => {
+    const at = "2026-12-19T10:00:00.000Z";
+    const writeInterview = (id: string, body: string) => fs.writeFile(path.join(attemptDir("one", id), "interview.json"), body);
+
+    it("isn't empty once the candidate typed a message to the interviewer", async () => {
+      const said = await createAttempt("one");
+      await writeInterview(
+        said.id,
+        JSON.stringify({
+          messages: [
+            { id: "1", role: "candidate", text: "I'd put a cache in front of the database.", at },
+            { id: "2", role: "interviewer", text: "Why there?", at },
+          ],
+        }),
+      );
+      expect((await finishAttempt("one", said.id, 0)).finishedEmpty).toBe(false);
+    });
+
+    it("is still empty with only suggested clarifying questions, “How am I doing?” or the interviewer's words", async () => {
+      const picked = await createAttempt("one");
+      await writeInterview(
+        picked.id,
+        JSON.stringify({
+          messages: [
+            { id: "1", role: "candidate", text: "How much traffic?", at, kind: "clarification", clarification: 0 },
+            { id: "2", role: "interviewer", text: "About 100M links a day.", at, kind: "clarification", clarification: 0 },
+            { id: "3", role: "interviewer", text: "What are the requirements?", at, kind: "checkin" },
+            { id: "4", role: "candidate", text: "How am I doing so far? What should I focus on next?", at },
+            { id: "5", role: "interviewer", text: "Start with the requirements.", at },
+          ],
+        }),
+      );
+      expect((await finishAttempt("one", picked.id, 0)).finishedEmpty).toBe(true);
+    });
+
+    it("counts an unreadable interview as said (it can't be told), as an unreadable drawing counts as drawn", async () => {
+      const unreadable = await createAttempt("one");
+      await writeInterview(unreadable.id, "{ not json");
+      expect((await finishAttempt("one", unreadable.id, 0)).finishedEmpty).toBe(false);
+    });
   });
 
   it("getAttempt reports valid JSON with the wrong shape as a corrupt file", async () => {

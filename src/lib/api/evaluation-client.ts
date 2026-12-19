@@ -58,6 +58,13 @@ export async function getEvaluatorStatusRequest(signal?: AbortSignal): Promise<E
   return (await res.json()) as EvaluatorStatus;
 }
 
+/** The stored settings. */
+export async function getSettingsRequest(signal?: AbortSignal): Promise<Settings> {
+  const res = await fetch("/api/settings", { cache: "no-store", signal });
+  await ensureOk(res);
+  return (await res.json()) as Settings;
+}
+
 /** Saves some of the settings; resolves with all of them as stored. */
 export async function saveSettingsRequest(patch: Partial<Settings>): Promise<Settings> {
   const res = await fetch("/api/settings", {

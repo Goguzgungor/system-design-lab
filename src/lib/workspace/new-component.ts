@@ -1,6 +1,7 @@
 import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
+import { MEASURE_SLACK, labelRoom, sizeForLabel } from "@/lib/canvas/label-fit";
 import { componentSkeleton } from "@/lib/canvas/skeletons";
-import { SIZE_FOR, shapeFor, type Shape } from "@/lib/canvas/styles";
+import { SIZE_FOR, shapeFor } from "@/lib/canvas/styles";
 import { textWidth, wrapText } from "@/lib/canvas/text";
 import { COMPONENT_CATEGORY_BY_ID, type ComponentId } from "@/lib/content/constants";
 
@@ -10,22 +11,6 @@ import { COMPONENT_CATEGORY_BY_ID, type ComponentId } from "@/lib/content/consta
  * on the canvas. Shapes already drawn keep theirs; reference drawings use their own (16).
  */
 export const COMPONENT_LABEL_FONT_SIZE = 20;
-
-/** Excalidraw keeps a label this far inside its shape. */
-const BOUND_TEXT_PADDING = 5;
-/** Allowance for small differences between this measurement and the browser's. */
-const MEASURE_SLACK = 4;
-
-/** The label room Excalidraw leaves inside a shape of this size (its getBoundTextMaxWidth/Height). */
-function labelRoom(shape: Shape, size: number): number {
-  return (shape === "ellipse" ? Math.round((size / 2) * Math.SQRT2) : size) - BOUND_TEXT_PADDING * 2;
-}
-
-/** The smallest shape dimension whose label room holds `text` (Excalidraw's computeContainerDimensionForBoundText). */
-function sizeForLabel(shape: Shape, text: number): number {
-  const withPadding = Math.ceil(text) + BOUND_TEXT_PADDING * 2;
-  return shape === "ellipse" ? Math.ceil(withPadding * Math.SQRT2) : withPadding;
-}
 
 /**
  * The size of a new component shape: the default for its shape, grown where its name (wrapped by

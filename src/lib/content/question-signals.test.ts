@@ -57,3 +57,22 @@ describe("key point signals of the real questions", () => {
     expect(hinted("online-auction")).toEqual(["event-driven-side-effects"]);
   });
 });
+
+describe("reference graphs of the real questions", () => {
+  it("feed every read replica from a Primary DB (Writes), never a plain Relational Database", () => {
+    const dir = path.resolve(import.meta.dirname, "../../../content/questions");
+    const feeders: string[] = [];
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".md") && !f.startsWith("_"))) {
+      const { graph } = question(file.replace(/\.md$/, ""));
+      const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]));
+      for (const edge of graph.edges) {
+        if (typeOf.get(edge.to) !== "read-replica") continue;
+        const from = typeOf.get(edge.from);
+        if (from === "sql-db" || from === "primary-db") feeders.push(`${file}: ${edge.from} (${from})`);
+      }
+    }
+    expect(feeders.filter((f) => f.endsWith("(sql-db)"))).toEqual([]);
+    // Hotel reservation, Pastebin and Proximity service (Leaderboard's replicas follow a Redis primary).
+    expect(feeders).toHaveLength(3);
+  });
+});

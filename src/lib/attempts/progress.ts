@@ -4,7 +4,8 @@ import type { Attempt } from "./types";
 export type QuestionProgress = {
   slug: string;
   /**
-   * "solved": at least one finished attempt that isn't empty (something drawn or a note written);
+   * "solved": at least one finished attempt that isn't empty (something drawn, a note written or a
+   * message typed to the interviewer);
    * "in-progress" (shown as "Attempted"): attempts, but none of those; "not-started": no attempts.
    * The score is separate: evaluating an attempt is optional.
    */

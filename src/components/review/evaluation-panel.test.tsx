@@ -1,17 +1,29 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EvaluatorCheck } from "@/components/evaluator-status";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import { evaluationResult } from "@/lib/evaluation/__fixtures__/evaluation-result";
 import { DIMENSIONS, type EvaluationState } from "@/lib/evaluation/types";
-import { EvaluationPanel } from "./evaluation-panel";
+import { EvaluationPanel, confirmCopy } from "./evaluation-panel";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }) }));
 // A static render has no clock (useNow ticks in an effect); a test sets one to see the running time.
 const clock = vi.hoisted(() => ({ now: null as number | null }));
 vi.mock("@/hooks/use-now", () => ({ useNow: (active: boolean) => (active ? clock.now : null) }));
+// A static render never finishes the status check (it runs in an effect); a test sets the outcome to see it.
+const evaluator = vi.hoisted(() => ({ check: { state: "checking" } as EvaluatorCheck }));
+vi.mock("@/components/evaluator-status", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/evaluator-status")>()),
+  useEvaluatorStatus: () => ({
+    check: evaluator.check,
+    unavailable: evaluator.check.state === "checked" && !evaluator.check.status.available,
+    retry: () => {},
+  }),
+}));
 afterEach(() => {
   clock.now = null;
+  evaluator.check = { state: "checking" };
 });
 
 const startedAt = "2026-12-18T10:00:00.000Z";
@@ -60,11 +72,55 @@ const previous = evaluationResult({ summary: "An earlier, stale summary." });
 const button = (label: string) => new RegExp(`<button[^>]*>(?:(?!</button>)[\\s\\S])*${label}</button>`);
 
 describe("EvaluationPanel", () => {
-  it("offers to ask the interviewer when the attempt was never evaluated", () => {
+  it("offers to evaluate the attempt when it was never evaluated", () => {
     const html = render({ summary: null });
-    expect(html).toMatch(button("Ask the interviewer"));
+    // Not "Ask the interviewer": beside the debrief's "Discuss with the interviewer" it read like a chat.
+    expect(html).toMatch(button("Evaluate my attempt"));
+    expect(html).not.toContain("Ask the interviewer");
     expect(html).toContain("opus");
     expect(html).not.toContain("FOLLOW-UPS SLOT");
+  });
+
+  it("asks to confirm a start in the words of what started it", () => {
+    expect(confirmCopy({ empty: false, fromDebrief: false, replaces: null })).toEqual({
+      title: "Evaluate my attempt?",
+      action: "Evaluate my attempt",
+    });
+    expect(confirmCopy({ empty: false, fromDebrief: false, replaces: "current" })).toEqual({
+      title: "Run the evaluation again?",
+      action: "Run again",
+    });
+    expect(confirmCopy({ empty: false, fromDebrief: true, replaces: "current" })).toEqual({
+      title: "Re-evaluate with this discussion?",
+      action: "Re-evaluate",
+    });
+    expect(confirmCopy({ empty: true, fromDebrief: false, replaces: null })).toEqual({
+      title: "Evaluate an empty attempt?",
+      action: "Evaluate anyway",
+    });
+  });
+
+  it("checks the interviewer without naming the tool behind it", () => {
+    const html = render({ summary: null });
+    expect(text(html)).toContain("Checking the interviewer…");
+    expect(html).not.toContain("Claude Code");
+  });
+
+  it("says the interviewer is ready, and who grades, without naming the tool or an AI", () => {
+    evaluator.check = { state: "checked", status: { available: true, version: "2.1.347 (Claude Code)" } };
+    const t = text(render({ summary: null }));
+    expect(t).toContain("Interviewer ready");
+    expect(t).toContain("The interviewer grades your diagram, your notes and what you said in the interview");
+    expect(t).not.toMatch(/Claude|2\.1\.347|\bAI\b/);
+    // The model stays: it is the setting the run will use.
+    expect(t).toContain("Model opus");
+  });
+
+  it("still names the CLI to install when the interviewer can't run", () => {
+    evaluator.check = { state: "checked", status: { available: false, error: 'claude CLI not found (tried "claude")' } };
+    const html = render({ summary: null });
+    expect(text(html)).toContain("Install Claude Code");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*Evaluate my attempt<\/button>/);
   });
 
   it("shows progress while running and never the result of an earlier run as the current one", () => {
@@ -100,7 +156,7 @@ describe("EvaluationPanel", () => {
 
   it("warns that an empty attempt has nothing to evaluate before asking the interviewer", () => {
     expect(text(render({ summary: null }, FOLLOW_UPS, { empty: true }))).toMatch(
-      /Nothing was drawn and every note is blank/,
+      /Nothing was drawn, every note is blank and nothing was said in the interview/,
     );
     expect(text(render({ summary: null }))).not.toMatch(/Nothing was drawn/);
   });

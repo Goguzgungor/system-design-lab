@@ -32,6 +32,7 @@ export const COMPONENT_CATEGORY_BY_ID = {
   coordination: "compute",
   cache: "cache",
   "sql-db": "database",
+  "primary-db": "database",
   "read-replica": "database",
   "sharded-db": "database",
   "kv-store": "database",
@@ -59,6 +60,12 @@ export const COMPONENT_IDS = Object.keys(COMPONENT_CATEGORY_BY_ID) as [
   ComponentId,
   ...ComponentId[],
 ];
+
+/**
+ * Components that also count as others when a drawing is checked for key point signals: a Primary DB
+ * (Writes) is a relational database, so a design with one has a Relational Database.
+ */
+export const COMPONENT_SATISFIES: Partial<Record<ComponentId, ComponentId[]>> = { "primary-db": ["sql-db"] };
 
 export const QUESTION_CATEGORIES = [
   "fundamentals",
@@ -126,6 +133,7 @@ export const COMPONENT_NAME_BY_ID: Record<ComponentId, string> = {
   coordination: "Coordination Service",
   cache: "Cache",
   "sql-db": "Relational Database",
+  "primary-db": "Primary DB (Writes)",
   "read-replica": "Read Replica",
   "sharded-db": "Sharded Database",
   "kv-store": "Key-Value Store",

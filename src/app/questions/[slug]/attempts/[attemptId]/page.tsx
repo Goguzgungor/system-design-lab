@@ -7,7 +7,9 @@ import { ComponentIcon } from "@/components/workspace/component-icon";
 import { Workspace, WorkspaceSkeleton } from "@/components/workspace/workspace";
 import { getAttempt, getScene, isValidAttemptId } from "@/lib/attempts/store";
 import { getAllComponents, getQuestion } from "@/lib/content/load";
+import { loadConversationState } from "@/lib/interview/load";
 import { reviewHref } from "@/lib/routes";
+import { getSettings } from "@/lib/settings";
 import { firstSentence, type PaletteEntry } from "@/lib/workspace/palette";
 
 /** What the workspace shows of the question: the problem and clarifications, not the solution. */
@@ -68,7 +70,13 @@ async function AttemptWorkspace({ params }: Pick<PageProps<"/questions/[slug]/at
   const attempt = await getAttempt(slug, attemptId);
   if (!attempt) notFound();
   if (attempt.status === "finished") redirect(reviewHref(slug, attemptId));
-  const [scene, palette] = await Promise.all([getScene(slug, attemptId), loadPalette()]);
+  const [scene, palette, conversation, settings] = await Promise.all([
+    getScene(slug, attemptId),
+    loadPalette(),
+    // An unreadable interview doesn't keep the attempt from opening (see `loadConversationState`).
+    loadConversationState(slug, attemptId, "interview"),
+    getSettings(),
+  ]);
 
   return (
     <Workspace
@@ -89,6 +97,8 @@ async function AttemptWorkspace({ params }: Pick<PageProps<"/questions/[slug]/at
       }}
       scene={scene}
       components={palette.map(({ icon, ...entry }) => ({ ...entry, icon: <ComponentIcon name={icon} /> }))}
+      conversation={conversation}
+      checkIns={settings.checkIns}
     />
   );
 }

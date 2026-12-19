@@ -1,5 +1,6 @@
 import type { Size } from "@/components/diagram/fit";
 import { LABEL_FONT_SIZE, type Direction } from "@/lib/canvas/layout";
+import { withoutMarkers } from "@/lib/canvas/markers";
 import { FIT_PADDING, type Bounds, type Flow, type View, type ViewMode } from "./compare-view";
 
 /**
@@ -73,22 +74,30 @@ const oneLine = (text: string | undefined) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** The drawing's graph; "?" notes from Find gaps are not part of the design, so not part of it. */
 export function sceneGraph(elements: readonly SceneElement[]): SceneGraph {
-  const visible = elements.filter((e) => !e.isDeleted);
+  const visible = (withoutMarkers(elements) as SceneElement[]).filter((e) => !e.isDeleted);
   const texts = new Map<string, SceneElement>();
   for (const e of visible) if (e.type === "text" && e.containerId) texts.set(e.containerId, e);
+  // A component shape's badge (see withBadges) goes with its shape.
+  const badges = new Map<string, string>();
+  for (const e of visible) {
+    const of = e.customData?.badgeOf;
+    if (e.type === "image" && typeof of === "string") badges.set(of, e.id);
+  }
 
   const nodes: SceneNode[] = visible
     .filter((e) => SHAPES.has(e.type))
     .map((e) => {
       const text = texts.get(e.id);
+      const badge = badges.get(e.id);
       const component = e.customData?.componentId;
       return {
         id: e.id,
         ...(typeof component === "string" ? { component } : {}),
         bounds: { minX: e.x, minY: e.y, maxX: e.x + e.width, maxY: e.y + e.height },
         label: oneLine(text?.text),
-        elementIds: text ? [e.id, text.id] : [e.id],
+        elementIds: [e.id, ...(text ? [text.id] : []), ...(badge ? [badge] : [])],
       };
     });
   const ids = new Set(nodes.map((n) => n.id));

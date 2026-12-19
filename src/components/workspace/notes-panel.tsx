@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { useId, type ClipboardEvent } from "react";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -68,25 +69,53 @@ const PLACEHOLDERS: Record<NoteSection, string> = {
 /** The character count shows from this share of the limit on. */
 const LENGTH_WARNING_AT = 0.9;
 
-/** Notes for the interview phases, one tab each. Plain Markdown text. */
+/**
+ * Notes for the interview phases, one tab each. Plain Markdown text.
+ *
+ * With `onCollapsedChange`, a button in the header collapses them to their tab strip (`collapsed`) and
+ * shows them again; picking a tab while collapsed shows them too, at that tab.
+ */
 export function NotesPanel({
   notes,
   onChange,
+  collapsed = false,
+  onCollapsedChange,
 }: {
   notes: Record<NoteSection, string>;
   onChange: (section: NoteSection, text: string) => void;
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
 }) {
-  // Two workspaces can be in the page at once (one kept hidden), so the id is generated.
+  // Two workspaces can be in the page at once (one kept hidden), so the ids are generated.
   const headingId = useId();
+  const contentId = useId();
+  const showing = !(collapsed && onCollapsedChange);
   return (
     <section aria-labelledby={headingId} className="@container/notes flex h-full flex-col">
-      <div className="flex items-center justify-between px-4 pt-3">
+      <div className="flex items-center justify-between gap-2 px-4 pt-3">
         <h2 id={headingId} className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
           Notes
         </h2>
-        <span className="text-[11px] text-muted-foreground">Markdown</span>
+        <div className="flex items-center gap-2">
+          {showing && <span className="text-[11px] text-muted-foreground">Markdown</span>}
+          {onCollapsedChange && (
+            <button
+              type="button"
+              aria-label={collapsed ? "Show notes" : "Hide notes"}
+              aria-expanded={!collapsed}
+              data-notes-toggle
+              aria-controls={contentId}
+              title={collapsed ? "Show notes" : "Hide notes: the interview gets the whole height"}
+              onClick={() => onCollapsedChange(!collapsed)}
+              className="-mr-1 flex items-center gap-0.5 rounded px-1 text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              {collapsed ? "Show" : "Hide"}
+              {collapsed ? <ChevronUpIcon className="size-3" aria-hidden /> : <ChevronDownIcon className="size-3" aria-hidden />}
+            </button>
+          )}
+        </div>
       </div>
-      <Tabs defaultValue={NOTE_SECTIONS[0]} className="min-h-0 flex-1 gap-0">
+      <Tabs id={contentId} defaultValue={NOTE_SECTIONS[0]} className={cn("min-h-0 flex-1 gap-0", !showing && "pb-1")}>
         {/* One line: tighter below the default width (300 px); scrolls sideways only if text is enlarged. */}
         <TabsList
           variant="line"
@@ -99,6 +128,8 @@ export function NotesPanel({
               aria-label={NOTE_LABELS[section]}
               spellCheck={false}
               title={NOTE_LABELS[section]}
+              // Collapsed, a tab shows the notes again, at that tab.
+              onClick={showing ? undefined : () => onCollapsedChange?.(false)}
               className="h-7 flex-auto px-1 text-[12px] @max-[18.5rem]/notes:px-0.5 @max-[18.5rem]/notes:text-[11px]"
             >
               {TAB_LABELS[section]}
@@ -113,7 +144,8 @@ export function NotesPanel({
             </TabsTrigger>
           ))}
         </TabsList>
-        {NOTE_SECTIONS.map((section) => (
+        {/* Collapsed, only the tab strip shows; the tabs keep which one is picked. */}
+        {showing && NOTE_SECTIONS.map((section) => (
           <TabsContent key={section} value={section} className="flex min-h-0 flex-col gap-1 px-3 pt-2 pb-3">
             <Textarea
               aria-label={NOTE_LABELS[section]}

@@ -120,6 +120,44 @@ describe("backShortcomings", () => {
     ]);
   });
 
+  it("keeps a shortcoming on a covered key point that came after a prompt as backed, and no contradiction", () => {
+    const base = output([]);
+    const out = backShortcomings(
+      {
+        ...base,
+        keyPoints: [
+          { id: "kp-a", status: "covered", prompted: true, reason: "Added once the interviewer named the dual write." },
+          { id: "kp-b", status: "covered", prompted: false, reason: "Drawn." },
+        ],
+        dimensions: base.dimensions.map((d, i) => ({
+          ...d,
+          score: i === 5 ? 3 : 4,
+          shortcomings:
+            i === 5
+              ? [
+                  { what: "Outbox raised only after the interviewer pointed it out", basis: "kp-a" },
+                  { what: "Receipts are vague", basis: "kp-b" },
+                ]
+              : [],
+        })),
+      },
+      keyPoints,
+    );
+    // Both are backed (the reliability score of 3 is explained); only the unprompted one contradicts the
+    // covered status.
+    expect(out.dimensions[5].shortcomings).toEqual([
+      {
+        what: "Outbox raised only after the interviewer pointed it out",
+        basis: "kp-a",
+        basisLabel: "Key point: Ordered per conversation",
+      },
+      { what: "Receipts are vague", basis: "kp-b", basisLabel: "Key point: Receipts as watermarks" },
+    ]);
+    expect(out.unbackedShortcomings).toEqual([]);
+    expect(out.unexplainedScores).toEqual([]);
+    expect(out.shortcomingsOnCoveredKeyPoints).toEqual([{ dimension: "reliability", what: "Receipts are vague", basis: "kp-b" }]);
+  });
+
   it("leaves dimensions without a shortcomings list alone", () => {
     const legacy = evaluationResult();
     const out = backShortcomings(legacy, keyPoints);

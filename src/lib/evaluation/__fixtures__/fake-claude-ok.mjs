@@ -9,6 +9,7 @@
 //                         | "flood"          6 MB of output
 //   FAKE_CLAUDE_DELAY_MS  wait this long before answering
 //   FAKE_CLAUDE_LOG       append { args, cwd, prompt } as one JSON line per call
+//   FAKE_CLAUDE_GAP_EVIDENCE  the evaluation's first gap quotes this instead of the notes
 import fs from "node:fs";
 
 const args = process.argv.slice(2);
@@ -58,10 +59,12 @@ function evaluation() {
       justification: `Justification for ${id}.`,
     })),
     // Covered points quote "Redis" (word for word in a diagram with a Redis node), partial ones paraphrase.
+    // Asked whether each came after the interviewer's prompt (only with an interview): the first did.
     keyPoints: keyPointIds.map((id, i) => ({
       id,
       evidence: { covered: "Redis", partial: `Notes on ${id}`, missing: "" }[statuses[i % 3]],
       status: statuses[i % 3],
+      ...(schema.properties.keyPoints.items.properties.prompted && { prompted: i === 0 }),
       reason: `Reason for ${id}.`,
     })),
     strengths: ["Clear separation of the read and write paths."],
@@ -69,7 +72,7 @@ function evaluation() {
       {
         keyPoint: keyPointIds[1],
         title: "No replication",
-        evidence: "shorten urls and redirect",
+        evidence: process.env.FAKE_CLAUDE_GAP_EVIDENCE ?? "shorten urls and redirect",
         detail: "The database is a single point of failure.",
         severity: "major",
       },

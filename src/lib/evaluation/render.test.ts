@@ -120,6 +120,21 @@ describe("renderEvaluationMarkdown with evidence", () => {
     expect(md).toContain("- **No rate limit** (minor): Creation is open.\n  - The interviewer found nothing on this in the notes or diagram.");
   });
 
+  it("says nothing was found in the interview either when the evaluation graded one", () => {
+    const graded = renderEvaluationMarkdown(
+      {
+        ...result,
+        gradedInterview: true,
+        keyPoints: [{ id: "point-3", evidence: "", status: "missing", reason: "Nothing on expiry." }],
+        gaps: [{ title: "No rate limit", evidence: "", detail: "Creation is open.", severity: "minor" }],
+      },
+      question,
+    );
+    expect(graded).toMatch(/Point 3 \| \d \| Missing \| The interviewer found nothing on this in the notes, diagram or interview \|/);
+    expect(graded).toContain("  - The interviewer found nothing on this in the notes, diagram or interview.");
+    expect(graded).not.toContain("in the notes or diagram");
+  });
+
   it("shows a quote that is not in the candidate's text as the interviewer's paraphrase", () => {
     expect(md).toMatch(/Point 5 \| \d \| Partial \| Interviewer's paraphrase: codes are random \| Paraphrased\. \|/);
     expect(md).toContain("- **Weak expiry** (minor): No sweeper.\n  - Interviewer's paraphrase: links expire");
@@ -128,6 +143,56 @@ describe("renderEvaluationMarkdown with evidence", () => {
 
   it("never says nothing was found next to a covered or partial key point", () => {
     expect(md).toMatch(/Point 4 \| \d \| Covered \| – \| Covered without a quote\. \|/);
+  });
+
+  it("labels a quote of what the candidate said in the interview as said, not written", () => {
+    const said = renderEvaluationMarkdown(
+      {
+        ...result,
+        keyPoints: [
+          { id: "point-1", evidence: "Kafka, then Flink", verbatim: true, quotedFrom: "said", status: "covered", reason: "Said." },
+          { id: "point-2", evidence: "one Postgres", verbatim: true, quotedFrom: "written", status: "partial", reason: "Written." },
+        ],
+        gaps: [
+          { title: "Thin", evidence: "salt and retry", verbatim: true, quotedFrom: "said", detail: "No sizing.", severity: "minor" },
+          { title: "Single", evidence: "one Postgres", verbatim: true, quotedFrom: "written", detail: "No replicas.", severity: "major" },
+        ],
+      },
+      question,
+    );
+    expect(said).toMatch(/Point 1 \| \d \| Covered \| You said: “Kafka, then Flink” \| Said\. \|/);
+    expect(said).toMatch(/Point 2 \| \d \| Partial \| “one Postgres” \| Written\. \|/);
+    expect(said).toContain("- **Thin** (minor): No sizing.\n  - You said: “salt and retry”");
+    expect(said).toContain("- **Single** (major): No replicas.\n  - You wrote: “one Postgres”");
+  });
+
+  it("labels a key point the candidate addressed only after the interviewer's prompt", () => {
+    const prompted = renderEvaluationMarkdown(
+      {
+        ...result,
+        gradedInterview: true,
+        keyPoints: [
+          { id: "point-1", evidence: "an outbox table", verbatim: true, quotedFrom: "said", status: "covered", prompted: true, reason: "After the dual write was named." },
+          { id: "point-2", evidence: "hold for 10 min", verbatim: true, status: "partial", prompted: true, reason: "After the hold was asked about." },
+          { id: "point-3", evidence: "retries are idempotent", verbatim: true, status: "covered", prompted: false, reason: "Their own." },
+        ],
+      },
+      question,
+    );
+    expect(prompted).toMatch(/Point 1 \| \d \| Covered \(after a prompt\) \| You said: “an outbox table” \|/);
+    expect(prompted).toMatch(/Point 2 \| \d \| Partial \(after a prompt\) \| “hold for 10 min” \|/);
+    expect(prompted).toMatch(/Point 3 \| \d \| Covered \| “retries are idempotent” \|/);
+    expect(prompted.split("after a prompt").length - 1).toBe(2);
+    // Saved before it was recorded, or without a conversation: no label.
+    expect(md).not.toContain("after a prompt");
+  });
+
+  it("says when a conversation thread couldn't be read for the evaluation, and nothing otherwise", () => {
+    const unread = renderEvaluationMarkdown({ ...result, unreadableThreads: ["interview", "debrief"] }, question);
+    expect(unread).toContain("> The interview conversation couldn't be read, so this evaluation didn't include it.");
+    expect(unread).toContain("> The discussion with the interviewer couldn't be read, so this evaluation didn't include it.");
+    expect(unread.indexOf("couldn't be read")).toBeLessThan(unread.indexOf("## Dimensions"));
+    expect(md).not.toContain("couldn't be read");
   });
 
   it("lists depth beyond the bar in its own section, after the gaps", () => {

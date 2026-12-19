@@ -1,4 +1,5 @@
 import type { EvaluationSummary, Verdict } from "@/lib/attempts/types";
+import type { Thread } from "@/lib/interview/types";
 
 /**
  * The rubric's seven dimensions, each scored 1 (missing) to 4 (excellent). `bar` is what the dimension
@@ -63,10 +64,17 @@ export type FeedbackLanguage = (typeof FEEDBACK_LANGUAGES)[number];
  */
 export type Evidence = string;
 /**
- * Whether a non-empty evidence quote appears word for word in the candidate's notes or diagram; computed
- * in code, never by the model. Anything but true is shown as the evaluator's paraphrase.
+ * Whether a non-empty evidence quote appears word for word in the candidate's notes or diagram, or in one
+ * of their interview messages; computed in code, never by the model. Anything but true is shown as the
+ * evaluator's paraphrase.
  */
 export type Verbatim = boolean;
+/**
+ * Where a verbatim quote was found, computed with `Verbatim`: in the notes or diagram ("written", shown as
+ * "You wrote:"), or only in one of the candidate's interview messages ("said", shown as "You said:").
+ */
+export const QUOTE_SOURCES = ["written", "said"] as const;
+export type QuoteSource = (typeof QUOTE_SOURCES)[number];
 
 /** What a gap is tied to when no key point asks for it: interview craft a rubric dimension's `bar` names. */
 export const GENERAL_GAP = "general";
@@ -88,7 +96,21 @@ export interface EvaluationResult {
   verdict: Verdict;
   /** `shortcomings` is absent in evaluations saved before it was asked for. */
   dimensions: { id: DimensionId; score: RubricScore; justification: string; shortcomings?: Shortcoming[] }[];
-  keyPoints: { id: string; status: KeyPointStatus; reason: string; evidence?: Evidence; verbatim?: Verbatim }[];
+  /**
+   * `quotedFrom` is there only with `verbatim: true`, and absent in evaluations saved before it was recorded.
+   * `prompted`: the candidate addressed the point only after the interviewer named it (`PROMPTED_RULES`),
+   * shown as "after a prompt"; never true beside `missing`. Asked for only when there was an interview, so
+   * absent without one and in evaluations saved before it was asked for.
+   */
+  keyPoints: {
+    id: string;
+    status: KeyPointStatus;
+    prompted?: boolean;
+    reason: string;
+    evidence?: Evidence;
+    verbatim?: Verbatim;
+    quotedFrom?: QuoteSource;
+  }[];
   strengths: string[];
   /**
    * What this interview expects at the question's level that is missing or wrong. `keyPoint` ties it to the
@@ -101,7 +123,18 @@ export interface EvaluationResult {
     severity: GapSeverity;
     evidence?: Evidence;
     verbatim?: Verbatim;
+    quotedFrom?: QuoteSource;
   }[];
+  /**
+   * Conversation threads that couldn't be read when grading, so this evaluation went without them: the
+   * review says so. Absent when every thread there was could be read.
+   */
+  unreadableThreads?: Thread[];
+  /**
+   * The evaluation graded an interview conversation too, so "found nothing" names it with the notes and
+   * the diagram. Absent without one, and in evaluations saved before this was recorded.
+   */
+  gradedInterview?: true;
   /**
    * Shortcomings the model listed without a key point or gap to back them: kept out of the report, recorded
    * for debugging the grader. Absent in evaluations saved before shortcomings were checked.
@@ -113,7 +146,8 @@ export interface EvaluationResult {
    */
   unexplainedScores?: { dimension: DimensionId; score: RubricScore }[];
   /**
-   * Shortcomings backed by a key point the same evaluation marked `covered`: a contradiction, recorded by
+   * Shortcomings backed by a key point the same evaluation marked `covered` (and not `prompted`, where the
+   * shortcoming is what the prompt costs): a contradiction, recorded by
    * `backShortcomings` for debugging the grader, never shown. Absent in evaluations saved before it was.
    */
   shortcomingsOnCoveredKeyPoints?: { dimension: DimensionId; what: string; basis: string }[];

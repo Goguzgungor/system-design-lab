@@ -34,6 +34,18 @@ describe("EvaluatorStatusLine", () => {
     expect(html).toMatch(/<button[^>]*>Check again<\/button>/);
   });
 
+  it("speaks as the interviewer where the candidate reads it: no product name or version", () => {
+    const as = (check: EvaluatorCheck) =>
+      text(renderToStaticMarkup(<EvaluatorStatusLine check={check} onRetry={() => {}} interviewer />));
+    const ready = as({ state: "checked", status: { available: true, version: "2.1.347 (Claude Code)" } });
+    expect(ready).toBe("Interviewer ready");
+    expect(as({ state: "checking" })).toBe("Checking the interviewer…");
+    const failed = as({ state: "failed", error: "Failed to fetch" });
+    expect(failed).toContain("Couldn't check the interviewer: Failed to fetch");
+    expect(failed).toContain("Retry");
+    for (const t of [ready, failed, as({ state: "checking" })]) expect(t).not.toMatch(/Claude|2\.1\.347/);
+  });
+
   it("asks to log in when that is the problem", () => {
     const t = text(line({ state: "checked", status: { available: false, error: "claude --version failed: Not logged in" } }));
     expect(t).toContain("Run claude in a terminal once to log in, then try again.");

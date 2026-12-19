@@ -24,7 +24,7 @@ is important to the owner's career.
 2. **Practice workspace** per question:
    - Problem statement; clarifying questions revealed one by one on request (like
      asking the interviewer).
-   - Excalidraw canvas with a **component palette**: the 40 fixed components grouped
+   - Excalidraw canvas with a **component palette**: the 41 fixed components grouped
      by category, searchable, drag-and-drop (and click-to-add) onto the canvas. Each
      dropped component is a labelled, colour-coded Excalidraw shape that remembers
      its component type (`customData`), so the attempt can be read as a graph.
@@ -56,6 +56,11 @@ is important to the owner's career.
 Accounts, auth, payments, multi-user, deployment, mobile layout, collaboration,
 cloud sync.
 
+v2 (interactive interview, debrief, recognisable components, canvas assistant) is
+specified in `docs/superpowers/specs/2026-12-19-v2-interactive-interview-design.md`;
+this document describes v1 plus the Excalidraw dependencies listed in the Canvas row
+below.
+
 ## Anti-goals (failure even if it "works")
 
 - Marking a valid alternative design wrong because it differs from the reference.
@@ -68,9 +73,9 @@ cloud sync.
 | Topic | Decision |
 |---|---|
 | Framework | Next.js 16.5 App Router, TypeScript, Tailwind v4, shadcn/ui (base-nova), `cacheComponents: true`. Read `node_modules/next/dist/docs/` before writing Next code — APIs differ from older versions. |
-| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. Upgrade check: the review's read-only panes hide Excalidraw's menus by its internal class names `.App-bottom-bar` and `.layer-ui__wrapper` (`src/components/review/read-only-canvas.tsx`). |
+| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. Upgrade check: the review's read-only panes hide Excalidraw's menus by its internal class names `.App-bottom-bar` and `.layer-ui__wrapper` (`src/components/review/read-only-canvas.tsx`). The workspace's component badges (`src/components/canvas/component-badges.tsx`) are portalled into the `.excalidraw` element and stacked with its `--zIndex-canvas` (1, after its canvases in the DOM): above `canvas.excalidraw__canvas.static` and the new-element canvas, below `canvas.interactive` (`--zIndex-interactiveCanvas`, 2: selection handles), the text editor `textarea.excalidraw-wysiwyg` (`--zIndex-wysiwyg`, 3) and `.layer-ui__wrapper` (`--zIndex-layerUI`, 4). Their dark colours copy Excalidraw's `THEME_FILTER` (`invert(93%) hue-rotate(180deg)`); read-only and inline diagrams get badges as SVG image elements, which Excalidraw draws through that filter (it counter-filters only raster images) (`src/lib/canvas/badges.ts`). v2 also relies on these Excalidraw internals, to re-check on an upgrade: the `.excalidraw` root element the badges are portalled into; the CSS variables `--zIndex-canvas`, `--zIndex-interactiveCanvas`, `--zIndex-wysiwyg` and `--zIndex-layerUI`; the canvas classes `excalidraw__canvas static` and `interactive`; the text editor class `excalidraw-wysiwyg`; and the `renderTopRightUI` slot that holds Tidy up, Find gaps and Clear ? notes. |
 | Content | Markdown in `content/` (format: `content/README.md`), validated by `npm run content:check`; parsed by `src/lib/content/`. |
-| Runtime data | Files under `data/` (git-ignored): `data/attempts/<slug>/<attemptId>/` with `attempt.json` (metadata, notes, timer, self-check), `scene.excalidraw` (Excalidraw JSON), `evaluation.json` + `evaluation.md`, `followups.json`. Written by route handlers / server actions with `node:fs`. Atomic writes (write temp + rename). |
+| Runtime data | Files under `data/` (git-ignored): `data/attempts/<slug>/<attemptId>/` with `attempt.json` (metadata, notes, timer, self-check), `scene.excalidraw` (Excalidraw JSON), `evaluation.json` + `evaluation.md`, `followups.json`, and (v2) `interview.json` and `debrief.json` (conversation threads), plus the optional `interview-seen.json` (the work as the interviewer last read it: a hint that lets a check-in tell what changed, safe to lose). Written by route handlers / server actions with `node:fs`. Atomic writes (write temp + rename). |
 | Reference diagram | `graph` block → `@dagrejs/dagre` layout → Excalidraw elements via `convertToExcalidrawElements`, shown in view mode. |
 | Evaluation | `claude -p --safe-mode --tools "" --output-format json --json-schema <schema> --system-prompt <interviewer prompt>`, cwd = an empty temp dir, model selectable (default `opus`), timeout 10 min (opus structured runs take 4–5 min). `structured_output` holds the result; `session_id` is stored for follow-ups (`--resume <id>`). Verified working on 2026-12-18. |
 | Language | UI and content in English (interviews are in English). Evaluation feedback language is a setting: English (default) or Turkish. |
@@ -110,6 +115,65 @@ nodes (type + label text); arrows bound at both ends become edges (with their la
 text); arrows bound to one or no shape are reported as loose; free text elements and
 unbound frames are passed as annotations. The evaluator also receives the notes.
 The same extraction powers the "signals" hints on the key-points checklist.
+
+## Component shapes
+
+How a component looks on the canvas says what it is, before its label is read (`src/lib/canvas/styles.ts`).
+The same look is used by the editor, the read-only and review canvases, reference diagrams, the palette's
+swatches and the library's cards. It applies to shapes as they are placed. Saved drawings are never
+rewritten, so shapes drawn earlier keep their look; only the badge is added at render time.
+
+- **Shape and hue: the category.** Databases and storage are ellipses, everything else is a box. Each
+  category has its own hue, taken from Excalidraw's palette (open-color). Every pair of categories is at
+  least 13 apart (CIEDE2000) in light and in dark, where Excalidraw inverts the canvas. External is
+  neutral grey with a dashed outline, which reads as "outside our system". It used to be a pale pink
+  only 7 away from Cache's; it is now 18 or more away.
+- **Tone and corners: the type within its category.** Each hue comes in three tones: light, base and
+  deep (open-color shades 1, 2 and 3). Base is the category's colour in the palette's legend and on the
+  key-point dots. Types usually drawn side by side differ by two tone steps, or by one step plus a corner
+  or outline cue: Scheduler and Worker; Relational Database and Search Index.
+  Square corners mark network and messaging plumbing (DNS, CDN, Load Balancer, Message Queue, Event
+  Stream); every other box has Excalidraw's adaptive rounded corners.
+- **Hollow: the user's device.** Client sits outside our system, so it has no tone. Its fill is white,
+  which is the canvas's own colour in either theme, so it reads as an outline.
+- **Outline: the role.** Bold (stroke 4) marks the primary that takes the writes. Dashed marks a copy
+  (Read Replica) or something outside our system (External Service). Dotted marks something consulted
+  beside the request path rather than a hop or a store of record on it: an index derived from the
+  records (Search Index, Geospatial Index, Vector Database), DNS, a Rate Limiter. Everything else is solid
+  (stroke 2).
+- **Edge, pair by pair.** The edge has six types on four fills (hollow, light, base, deep), and every pair
+  of them differs by two cues. A fill difference of 15 or more (CIEDE2000, in both themes) counts as two
+  tone steps and is a difference by tone alone. A difference of 7 or more counts as one step and needs a
+  second cue: corners or outline. The two pairs on one tone, DNS and API Gateway, and CDN and Rate
+  Limiter, differ by both corners and outline. Client and DNS, which used to differ only by their
+  corners, now differ by all three: hollow against base, rounded against square, solid against dotted.
+
+| Category | Hollow | Light | Base | Deep |
+|---|---|---|---|---|
+| Edge (blue) | Client | Load Balancer (square) | API Gateway; DNS (square, dotted) | CDN (square); Rate Limiter (dotted) |
+| Compute (green) | | Auth Service, Notification Service, ID Generator, Coordination Service, Scheduler, Workflow Engine | Application Server, Microservice, WebSocket Server | Background Worker, Serverless Function, ML Model Server |
+| Cache (red) | | | Cache | |
+| Databases (yellow) | | Search Index, Geospatial Index, Vector Database (dotted) | Relational Database, Sharded Database, Primary DB (Writes) (bold), Read Replica (dashed) | Key-Value Store, Document, Wide-Column, Graph and Time-Series Databases |
+| Storage (orange) | | | Object Storage | Data Warehouse |
+| Messaging (violet) | | Stream Processor | Message Queue (square), Change Data Capture | Event Stream (square), Batch Processor |
+| Observability (cyan) | | | Monitoring & Alerting | Log Aggregation |
+| External (grey, dashed) | | | External Service | |
+
+**Badge.** Every component shape carries a badge: the type's icon in the category's accent colour on a
+white disc, 36 scene units across (18 px at 50% zoom), with the icon filling 72% of it. A box's badge is
+centred on its top-left corner. An ellipse's badge sits just outside its outline at the upper left, where
+the label's room comes close to the outline. In palette-placed shapes and in all 40 reference diagrams
+(both directions), the badge stays clear of every label line and every other shape (tests in
+`badges.test.ts`). It was not made larger for that reason: at 38–40 units, badges would reach the first
+line of two-line labels in the reference diagrams' 140-wide boxes.
+
+**Labels never break inside a word.** A palette-placed shape is sized so that its name wraps only
+between words. When the candidate edits a component's label, the editor widens the shape about its
+middle, as its own undoable step, if a word would otherwise break between its letters ("Elasticsear /
+ch"). Arrows bound to the shape move with its outline. A label that is opened and closed again with
+its text unchanged leaves the shape as it was, so looking at an old shape never resizes it. No shape is
+widened past 480 units; an unbreakable run longer than that is left to Excalidraw
+(`src/lib/canvas/label-fit.ts`).
 
 ## Evaluation rubric
 

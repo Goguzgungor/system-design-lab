@@ -5,7 +5,7 @@ import { VerdictBadge } from "@/components/attempts/evaluation-result";
 import type { Verdict } from "@/lib/attempts/types";
 import { COMPONENT_NAME_BY_ID } from "@/lib/content/constants";
 import type { EvaluationResult, GapSeverity, RubricScore } from "@/lib/evaluation/types";
-import { dimensionRows, sortGapsBySeverity } from "@/lib/evaluation/view";
+import { dimensionRows, sortGapsBySeverity, unreadableThreadNotes } from "@/lib/evaluation/view";
 import { formatDateTime } from "@/lib/format";
 import { gapSeverityLabel, rubricScoreLabel } from "@/lib/labels";
 import { componentHref, componentsMentioned } from "@/lib/review/component-links";
@@ -90,7 +90,8 @@ function ComponentLinks({ text }: { text: string }) {
 }
 
 /**
- * One evaluation result: score, verdict and summary, the rubric dimensions (with what held each back and
+ * One evaluation result: score, verdict and summary (with what it went without, when a conversation thread
+ * couldn't be read), the rubric dimensions (with what held each back and
  * the key point or gap that backs it), strengths, gaps (with the candidate's words they rest on), depth
  * beyond the bar and alternatives.
  */
@@ -108,6 +109,11 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
             </span>
           </div>
           <ModelText text={result.summary} className="mt-2 max-w-prose text-sm leading-6 text-pretty" />
+          {unreadableThreadNotes(result).map((note) => (
+            <p key={note} className="mt-2 max-w-prose text-[13px] text-amber-700 dark:text-amber-400">
+              {note}
+            </p>
+          ))}
         </div>
       </div>
 
@@ -196,7 +202,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                       </span>
                     </div>
                     <p className="mt-0.5 text-muted-foreground">{g.detail}</p>
-                    <EvidenceQuote shown={shownEvidence(g, true)} className="mt-1.5" />
+                    <EvidenceQuote shown={shownEvidence(g, true)} interview={result.gradedInterview} className="mt-1.5" />
                     <ComponentLinks text={`${g.title} ${g.detail}`} />
                   </li>
                 ))}

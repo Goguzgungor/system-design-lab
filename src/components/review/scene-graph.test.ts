@@ -86,6 +86,21 @@ const elements: SceneElement[] = [
   ]),
 ];
 
+describe("sceneGraph and ? notes", () => {
+  it("leaves out ? notes: their box, label and arrow are not part of the design", () => {
+    const flag = { sdlMarker: true };
+    const graph = sceneGraph([
+      shape("api", 0, 0),
+      label("api-label", "api", "API"),
+      shape("note", 300, 0, { customData: flag, width: 220 }),
+      label("note-label", "note", "? What if this fails?"),
+      { ...arrow("note-arrow", "note", "api", [[300, 32], [140, 32]]), customData: flag },
+    ]);
+    expect(graph.nodes.map((n) => n.id)).toEqual(["api"]);
+    expect(graph.edges).toEqual([]);
+  });
+});
+
 describe("sceneGraph", () => {
   const graph = sceneGraph(elements);
 
@@ -108,6 +123,22 @@ describe("sceneGraph", () => {
       "Kafka: messages (key = conversation_id)",
       "Phone / Desktop / Web (conns/host, read-through)",
     ]);
+  });
+
+  it("counts a shape's badge (an image that names it as `badgeOf`) as part of the shape, not as a node", () => {
+    const badge = (of: string): SceneElement => ({
+      ...shape(`badge-${of}`, 0, 0, { width: 28, height: 28 }),
+      type: "image",
+      customData: { badgeOf: of },
+    });
+    const g = sceneGraph([...elements, badge("api"), badge("db"), badge("gone"), badge("unknown")]);
+    expect(g.nodes.map((n) => n.id)).toEqual(["client", "lb", "api", "db"]);
+    expect(g.nodes[2].elementIds).toEqual(["api", "api-t", "badge-api"]);
+    // So a highlight keeps a shape's badge lit with it, and dims the badges of the shapes it dims.
+    const base = new Map(["badge-api", "badge-db", "client"].map((id) => [id, { opacity: 100, strokeWidth: 2 }]));
+    const styles = highlightStyles(g, "lb", base, 15);
+    expect(styles.get("badge-api")?.opacity).toBe(100);
+    expect(styles.get("badge-db")?.opacity).toBe(15);
   });
 
   it("takes each arrow bound at both ends as an edge, with its label and its points in the scene", () => {

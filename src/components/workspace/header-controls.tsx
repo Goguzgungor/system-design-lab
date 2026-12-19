@@ -149,12 +149,22 @@ export function SceneConflictNotice({
 
 /**
  * The Finish button and its confirmation. `onFinish` resolves to false when finishing failed. `isEmpty`
- * is asked when the dialog opens: an empty attempt (nothing drawn, no notes) gets a warning, as it
- * doesn't count towards solving the question.
+ * and `hasUnsent` are asked when the dialog opens: an empty attempt (nothing drawn, no notes, nothing
+ * typed to the interviewer) gets a warning, as it doesn't count towards solving the question; so does a
+ * message still in the box to the interviewer, which finishing would leave unsaid.
  */
-export function FinishDialog({ onFinish, isEmpty }: { onFinish: () => Promise<boolean>; isEmpty: () => boolean }) {
+export function FinishDialog({
+  onFinish,
+  isEmpty,
+  hasUnsent,
+}: {
+  onFinish: () => Promise<boolean>;
+  isEmpty: () => boolean;
+  hasUnsent: () => boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [empty, setEmpty] = useState(false);
+  const [unsent, setUnsent] = useState(false);
   const [finishing, setFinishing] = useState(false);
   return (
     <Dialog open={open} onOpenChange={(next) => !finishing && setOpen(next)}>
@@ -162,6 +172,7 @@ export function FinishDialog({ onFinish, isEmpty }: { onFinish: () => Promise<bo
         size="sm"
         onClick={() => {
           setEmpty(isEmpty());
+          setUnsent(hasUnsent());
           setOpen(true);
         }}
       >
@@ -172,14 +183,19 @@ export function FinishDialog({ onFinish, isEmpty }: { onFinish: () => Promise<bo
           <DialogTitle>{empty ? "Finish an empty attempt?" : "Finish this attempt?"}</DialogTitle>
           {empty ? (
             <DialogDescription>
-              You haven&apos;t drawn anything or written notes. Finish anyway? An empty attempt doesn&apos;t
-              count as solving the question.
+              You haven&apos;t drawn anything, written notes or told the interviewer about your design. Finish
+              anyway? An empty attempt doesn&apos;t count as solving the question.
             </DialogDescription>
           ) : (
             <DialogDescription>
               Your design and notes are saved and become read-only. Next you compare them with the reference
               solution.
             </DialogDescription>
+          )}
+          {unsent && (
+            <p className="text-sm text-amber-700 dark:text-amber-400">
+              You have an unsent message to the interviewer: send it first, or finish without it.
+            </p>
           )}
         </DialogHeader>
         <DialogFooter>

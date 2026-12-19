@@ -3,7 +3,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomInt } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { designElements } from "@/lib/canvas/markers";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
+import { threadFileSchema } from "@/lib/interview/schema";
+import type { Thread } from "@/lib/interview/types";
+import { spokeInInterview } from "@/lib/review/empty-attempt";
 import type { Attempt, EvaluationSummary, NoteSection, SceneSaveBase, StoredScene } from "./types";
 import { computeProgress, type QuestionProgress } from "./progress";
 import { nextSceneSavedAt, sceneSavedSince } from "./scene-version";
@@ -79,6 +83,8 @@ export function attemptDir(slug: string, id: string): string {
 
 const attemptFile = (slug: string, id: string) => path.join(attemptDir(slug, id), "attempt.json");
 const sceneFile = (slug: string, id: string) => path.join(attemptDir(slug, id), "scene.excalidraw");
+/** `interview.json` or `debrief.json` in the attempt's folder; both are optional (see interview/store.ts). */
+export const threadFile = (slug: string, id: string, thread: Thread) => path.join(attemptDir(slug, id), `${thread}.json`);
 
 const emptyNotes = (): Attempt["notes"] => ({
   requirements: "",
@@ -163,6 +169,9 @@ export async function createAttempt(
   };
   // Once its folder exists, the question folder is no longer empty, so a delete leaves it alone.
   await withQuestionLock(slug, () => writeAttempt(attempt));
+  // Only the notes, the scene and the revealed questions carry over. The copy is a new interview, so
+  // `interview.json` stays behind, and with it `interview-seen.json`: it is tied to a message of that
+  // conversation and would tell a check-in about the wrong work.
   if (scene) await writeFileAtomic(sceneFile(slug, attempt.id), JSON.stringify(scene));
   return attempt;
 }
@@ -230,7 +239,10 @@ export async function updateAttempt(
   });
 }
 
-/** Whether the stored drawing has anything on it; an unreadable one counts as drawn (it can't be told). */
+/**
+ * Whether the stored drawing has anything on it ("?" notes from Find gaps aren't part of the design); an
+ * unreadable one counts as drawn (it can't be told).
+ */
 async function hasDrawing(slug: string, id: string): Promise<boolean> {
   let scene: StoredScene | null;
   try {
@@ -239,9 +251,24 @@ async function hasDrawing(slug: string, id: string): Promise<boolean> {
     if (err instanceof CorruptFileError) return true;
     throw err;
   }
-  return (scene?.elements ?? []).some(
-    (e) => !(typeof e === "object" && e !== null && (e as { isDeleted?: unknown }).isDeleted === true),
-  );
+  return designElements(scene?.elements ?? []).length > 0;
+}
+
+/**
+ * Whether the candidate typed anything to the interviewer (see `spokeInInterview`); an unreadable interview
+ * counts as said (it can't be told), as an unreadable drawing counts as drawn.
+ */
+async function spoke(slug: string, id: string): Promise<boolean> {
+  let raw: unknown;
+  try {
+    raw = await readJson<unknown>(threadFile(slug, id, "interview"));
+  } catch (err) {
+    if (err instanceof CorruptFileError) return true;
+    throw err;
+  }
+  if (raw === null) return false;
+  const parsed = threadFileSchema.safeParse(raw);
+  return !parsed.success || spokeInInterview(parsed.data.messages);
 }
 
 /** Finishes the attempt (once), recording whether it was empty (see `Attempt.finishedEmpty`). */
@@ -250,7 +277,7 @@ export async function finishAttempt(slug: string, id: string, elapsedSeconds: nu
     const attempt = await requireAttempt(slug, id);
     if (attempt.status === "finished") return attempt;
     const noNotes = Object.values(attempt.notes).every((text) => typeof text !== "string" || !text.trim());
-    const finishedEmpty = noNotes && !(await hasDrawing(slug, id));
+    const finishedEmpty = noNotes && !(await hasDrawing(slug, id)) && !(await spoke(slug, id));
     const now = new Date().toISOString();
     const next: Attempt = {
       ...attempt,

@@ -3,6 +3,7 @@
 import "@excalidraw/excalidraw/index.css";
 import type {
   AppState,
+  BinaryFiles,
   ExcalidrawImperativeAPI,
   ExcalidrawInitialDataState,
   ExcalidrawProps,
@@ -34,6 +35,7 @@ import { MIN_LABEL_PX, type Size } from "@/components/diagram/fit";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResolvedTheme } from "@/hooks/use-theme";
+import { withBadges } from "@/lib/canvas/badges";
 import type { ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
 import { loadExcalidraw } from "@/lib/canvas/load-excalidraw";
 import { useDprRepaint } from "@/lib/excalidraw/use-dpr-repaint";
@@ -129,11 +131,14 @@ const Viewer = dynamic(
         <Excalidraw
           {...props}
           // A function, so every (re)mount builds a fresh scene: a route hidden by Next's Activity
-          // unmounts the editor's scene and initialises it again from here when shown.
+          // unmounts the editor's scene and initialises it again from here when shown. Component
+          // shapes get their badges here, in this view only (see withBadges).
           initialData={async () => {
             const data = await source(lib);
-            onLoaded(data.elements ?? []);
-            return data;
+            const badged = withBadges(data.elements ?? []);
+            const elements = badged.elements as LoadedElements;
+            onLoaded(elements);
+            return { ...data, elements, files: { ...data.files, ...(badged.files as BinaryFiles) } };
           }}
           excalidrawAPI={(api) => onApi(api, lib)}
           viewModeEnabled

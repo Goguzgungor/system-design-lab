@@ -23,32 +23,46 @@ const STATUS_TONE: Record<KeyPointStatus, string> = {
   missing: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
 };
 
-/** The interviewer's assessment of one key point, with the candidate's words it rests on, beside the owner's own tick. */
+const PILL = "inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-[11px] font-medium whitespace-nowrap";
+
+/**
+ * The interviewer's assessment of one key point, with the candidate's words it rests on, beside the owner's
+ * own tick. `prompted`: addressed only after the interviewer named it, labelled beside the status.
+ */
 function Assessment({
   status,
+  prompted,
   reason,
   evidence,
+  interview,
 }: {
   status: KeyPointStatus;
+  prompted?: boolean;
   reason: string;
   evidence: { evidence?: string; verbatim?: boolean };
+  /** The evaluation graded an interview too (see `EvidenceQuote`). */
+  interview?: boolean;
 }) {
   return (
     <div className="mt-2 flex items-start gap-2 text-[13px] leading-5">
-      <span
-        data-status={status}
-        title="The interviewer's assessment"
-        className={cn(
-          "inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-[11px] font-medium whitespace-nowrap",
-          STATUS_TONE[status],
+      <span className="flex shrink-0 flex-col items-start gap-1">
+        <span data-status={status} title="The interviewer's assessment" className={cn(PILL, STATUS_TONE[status])}>
+          {keyPointStatusLabel(status)}
+        </span>
+        {prompted && (
+          <span
+            data-prompted
+            title="Raised only after the interviewer pointed it out"
+            className={cn(PILL, "border border-dashed border-foreground/25 text-muted-foreground")}
+          >
+            After a prompt
+          </span>
         )}
-      >
-        {keyPointStatusLabel(status)}
       </span>
       <div className="min-w-0">
         <p className="text-muted-foreground">{reason}</p>
         {/* "Not found" only beside a missing status; beside covered or partial it would contradict it. */}
-        <EvidenceQuote shown={shownEvidence(evidence, status === "missing")} className="mt-1" />
+        <EvidenceQuote shown={shownEvidence(evidence, status === "missing")} interview={interview} className="mt-1" />
       </div>
     </div>
   );
@@ -112,7 +126,7 @@ export function KeypointChecklist({
   /** Key point id → components of the diagram that signal it. */
   hints: Record<string, ComponentId[]>;
   /** The current evaluation's assessment of each key point; none counts as missing, as in the score. */
-  evaluation?: Pick<EvaluationResult, "keyPoints">;
+  evaluation?: Pick<EvaluationResult, "keyPoints" | "gradedInterview">;
 }) {
   const headingId = useId();
   const [checked, setChecked] = useState(selfCheck);
@@ -217,8 +231,10 @@ export function KeypointChecklist({
                   {assessed && (
                     <Assessment
                       status={assessment?.status ?? "missing"}
+                      prompted={assessment?.prompted}
                       reason={assessment?.reason ?? "Not assessed by the interviewer."}
                       evidence={assessment ?? {}}
+                      interview={evaluation?.gradedInterview}
                     />
                   )}
                 </div>
