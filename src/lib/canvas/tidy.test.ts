@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, expect, it } from "vitest";
 import messy from "./__fixtures__/messy-scene.json";
-import { tidyElements } from "./tidy";
+import { FRAME_TITLE_ROOM, tidyElements, tidyScene } from "./tidy";
 
 type El = Record<string, any>;
 type Point = { x: number; y: number };
@@ -15,10 +15,20 @@ const NODES = ["auth", "client", "lb", "api", "db"];
 const EDGES = [
   { id: "a-https", from: "client", to: "lb", labelId: "a-https-label" },
   { id: "a-elbow", from: "lb", to: "api" },
-  { id: "a-sql", from: "api", to: "db" },
+  { id: "a-sql", from: "api", to: "db", labelId: "a-sql-label" },
+  { id: "a-read", from: "api", to: "db", labelId: "a-read-label" },
 ];
+const EDGE_LABELS = EDGES.flatMap((e) => (e.labelId ? [e.labelId] : []));
 /** What is not part of the graph and does not go with a shape. */
 const REST = ["far-note", "line", "scribble", "logo"];
+/** An arrow from a shape to something of the rest. */
+const SPLIT = ["a-split"];
+/** The ? note in the frame: its box, label and arrow. */
+const FRAME_NOTE = ["fm", "fm-text", "fm-arrow"];
+/** Text that goes with a shape: free text near it, and the free text labelling it. */
+const ATTACHED_TEXT = { "near-db": "db", "auth-text": "auth" } as Record<string, string>;
+/** The laid-out part: everything but the rest and the arrow into it. */
+const laidOut = (elements: El[]) => elements.filter((e) => !e.isDeleted && !REST.includes(e.id) && !SPLIT.includes(e.id));
 
 const absolute = (e: El): Point[] => (e.points as number[][]).map(([px, py]) => ({ x: e.x + px, y: e.y + py }));
 
@@ -107,7 +117,7 @@ describe("tidyElements on a messy drawing", () => {
     const after = tidied();
     const all = byId(after);
     const labels = after.filter((e) => e.type === "text" && e.containerId && all.get(e.containerId)?.type !== "arrow");
-    expect(labels.map((e) => e.containerId).sort()).toEqual(["api", "client", "db", "lb"]);
+    expect(labels.map((e) => e.containerId).sort()).toEqual(["api", "client", "db", "fm", "lb"]);
     for (const label of labels) expect(inside(boxOf(label), boxOf(all.get(label.containerId)!))).toBe(true);
     // The shape labelled by free text inside it keeps that text inside.
     expect(inside(boxOf(all.get("auth-text")!), boxOf(all.get("auth")!))).toBe(true);
@@ -133,13 +143,35 @@ describe("tidyElements on a messy drawing", () => {
     }
   });
 
-  it("puts the arrow's label at its middle", () => {
+  it("puts each arrow's label at its middle, where the layout made room for it", () => {
     const after = byId(tidied());
-    const label = after.get("a-https-label")!;
-    expect(label.containerId).toBe("a-https");
-    const mid = middle(absolute(after.get("a-https")!));
-    expect(Math.abs(label.x + label.width / 2 - mid.x)).toBeLessThanOrEqual(2);
-    expect(Math.abs(label.y + label.height / 2 - mid.y)).toBeLessThanOrEqual(2);
+    for (const edge of EDGES.filter((e) => e.labelId)) {
+      const label = after.get(edge.labelId!)!;
+      expect(label.containerId).toBe(edge.id);
+      const mid = middle(absolute(after.get(edge.id)!));
+      expect(Math.abs(label.x + label.width / 2 - mid.x), edge.id).toBeLessThanOrEqual(2);
+      expect(Math.abs(label.y + label.height / 2 - mid.y), edge.id).toBeLessThanOrEqual(2);
+      // Clear of every shape (and of the frame's own outline), and of the other labels.
+      for (const id of NODES) expect(overlap(boxOf(label), boxOf(after.get(id)!)), `${edge.labelId} / ${id}`).toBe(false);
+      for (const other of EDGE_LABELS) {
+        if (other !== edge.labelId) expect(overlap(boxOf(label), boxOf(after.get(other)!)), `${edge.labelId} / ${other}`).toBe(false);
+      }
+    }
+    // The two arrows between the API and the database are apart.
+    expect(middle(absolute(after.get("a-sql")!))).not.toEqual(middle(absolute(after.get("a-read")!)));
+  });
+
+  it("keeps room for the text that goes with a shape: it never lands on another shape", () => {
+    const after = byId(tidied());
+    for (const [text, owner] of Object.entries(ATTACHED_TEXT)) {
+      for (const id of NODES) {
+        if (id !== owner) expect(overlap(boxOf(after.get(text)!), boxOf(after.get(id)!)), `${text} / ${id}`).toBe(false);
+      }
+    }
+    // Nor an arrow sticking out of a shape.
+    for (const id of NODES) {
+      if (id !== "api") expect(overlap(boxOf(after.get("a-loose")!), boxOf(after.get(id)!)), `a-loose / ${id}`).toBe(false);
+    }
   });
 
   it("moves free text next to a shape, and an arrow bound only to it, with that shape", () => {
@@ -163,7 +195,7 @@ describe("tidyElements on a messy drawing", () => {
       expect(d.x).toBeCloseTo(moved[0].x, 6);
       expect(d.y).toBeCloseTo(moved[0].y, 6);
     }
-    const layout = union(out.filter((e) => !e.isDeleted && !REST.includes(e.id)).map(boxOf));
+    const layout = union(laidOut(out).map(boxOf));
     for (const id of REST) expect(boxOf(after.get(id)!).minY).toBeGreaterThan(layout.maxY);
   });
 
@@ -171,20 +203,83 @@ describe("tidyElements on a messy drawing", () => {
     const input = scene();
     const drawing = union(input.filter((e) => !e.isDeleted).map(boxOf));
     const out = tidied(input);
-    const layout = union(out.filter((e) => !e.isDeleted && !REST.includes(e.id)).map(boxOf));
+    const layout = union(laidOut(out).map(boxOf));
     expect(Math.abs(layout.minX - drawing.minX)).toBeLessThanOrEqual(1);
     expect(Math.abs(layout.minY - drawing.minY)).toBeLessThanOrEqual(1);
   });
 
-  it("keeps a frame around everything in it, with its name", () => {
+  it("keeps a frame around everything in it, with its name, and room for the name above it", () => {
     const after = tidied();
     const frame = after.find((e) => e.id === "backend")!;
     expect(frame.name).toBe("Backend");
     const members = after.filter((e) => e.frameId === "backend");
-    expect(members.map((e) => e.id).sort()).toEqual(["a-sql", "api", "api-label", "db", "db-label"]);
+    expect(members.map((e) => e.id).sort()).toEqual(
+      ["a-read", "a-read-label", "a-sql", "a-sql-label", "api", "api-label", "db", "db-label", "fm", "fm-arrow", "fm-text", "frame-icon"].sort(),
+    );
     for (const member of members) expect(inside(boxOf(member), boxOf(frame)), member.id).toBe(true);
-    // No shape outside the frame is drawn inside it.
-    for (const id of ["auth", "client", "lb"]) expect(overlap(boxOf(after.find((e) => e.id === id)!), boxOf(frame))).toBe(false);
+    // Nothing else is drawn inside it (but text that goes with one of its shapes, kept by it), nor where
+    // its name goes, just above it.
+    const box = boxOf(frame);
+    const title = { ...box, minY: box.minY - FRAME_TITLE_ROOM, maxY: box.minY };
+    for (const el of after) {
+      if (el.isDeleted || el.frameId === "backend" || el.id === "backend" || Array.isArray(el.points)) continue;
+      expect(overlap(boxOf(el), title), `${el.id} / title`).toBe(false);
+      if (el.id === "near-db") continue;
+      expect(overlap(boxOf(el), box), el.id).toBe(false);
+    }
+  });
+
+  it("keeps an image and a ? note in a frame as they were, inside it", () => {
+    const before = byId(scene());
+    const after = byId(tidied());
+    const frame = boxOf(after.get("backend")!);
+    const icon = after.get("frame-icon")!;
+    for (const key of ["type", "width", "height", "fileId", "status", "scale", "crop", "frameId"]) {
+      expect(icon[key], key).toEqual(before.get("frame-icon")![key]);
+    }
+    expect(inside(boxOf(icon), frame)).toBe(true);
+    // The note keeps its look, its label, its place by the database and its arrow to it.
+    const db = delta(before.get("db")!, after.get("db")!);
+    for (const id of FRAME_NOTE) {
+      expect(after.get(id)!.frameId, id).toBe("backend");
+      expect(after.get(id)!.customData, id).toEqual(before.get(id)!.customData);
+      expectMove(delta(before.get(id)!, after.get(id)!), db);
+    }
+    expect(after.get("fm-arrow")!.startBinding.elementId).toBe("fm");
+    expect(after.get("fm-arrow")!.endBinding.elementId).toBe("db");
+    expect(after.get("db")!.boundElements).toEqual(before.get("db")!.boundElements);
+    expect(inside(boxOf(after.get("fm-text")!), boxOf(after.get("fm")!))).toBe(true);
+  });
+
+  it("makes an elbow arrow from a shape to the rest a plain one, still bound at both ends", () => {
+    const before = byId(scene());
+    const after = byId(tidied());
+    const arrow = after.get("a-split")!;
+    expect(arrow.elbowed).toBe(false);
+    expect(arrow.roundness).toEqual({ type: 2 });
+    expect(arrow.startBinding.elementId).toBe("client");
+    expect(arrow.endBinding.elementId).toBe("logo");
+    expect(arrow.startBinding.fixedPoint).toBeUndefined();
+    expect(arrow.endBinding.fixedPoint).toBeUndefined();
+    for (const key of ["fixedSegments", "startIsSpecial", "endIsSpecial"]) expect(arrow[key], key).toBeUndefined();
+    // Straight from end to end (its right angles would not survive the move), the ends going with what
+    // they are bound to.
+    expect(arrow.points).toHaveLength(2);
+    expect(arrow.points[0]).toEqual([0, 0]);
+    const points = absolute(arrow);
+    const was = absolute(before.get("a-split")!);
+    expectMove({ x: points[0].x - was[0].x, y: points[0].y - was[0].y }, delta(before.get("client")!, after.get("client")!));
+    const [end, wasEnd] = [points[points.length - 1], was[was.length - 1]];
+    expectMove({ x: end.x - wasEnd.x, y: end.y - wasEnd.y }, delta(before.get("logo")!, after.get("logo")!));
+  });
+
+  it("names what to fit the view to: the laid-out part and its notes, not the rest", () => {
+    const result = tidyScene(scene())!;
+    const focus = new Set(result.focus);
+    for (const id of [...NODES, ...EDGES.map((e) => e.id), ...EDGE_LABELS, "backend", ...FRAME_NOTE, "near-db", "a-loose"]) {
+      expect(focus.has(id), id).toBe(true);
+    }
+    for (const id of [...REST, ...SPLIT, "gone"]) expect(focus.has(id), id).toBe(false);
   });
 
   it("bumps the version of everything it moves and never changes its input", () => {
@@ -230,63 +325,142 @@ describe("tidyElements", () => {
     expect(tidyElements([])).toBeNull();
   });
 
-  it("moves a ? note with the shape it is about, and never lays it out", () => {
-    const flag = { sdlMarker: true };
-    const marker: El[] = [
-      {
-        ...scene().find((e) => e.id === "auth"),
-        id: "m",
-        x: 900,
-        y: 300,
-        width: 220,
-        height: 60,
-        customData: flag,
-        strokeStyle: "dashed",
-        boundElements: [
-          { type: "text", id: "m-text" },
-          { type: "arrow", id: "m-arrow" },
-        ],
-      },
-      {
-        ...scene().find((e) => e.id === "api-label"),
-        id: "m-text",
-        containerId: "m",
-        frameId: null,
-        x: 910,
-        y: 317.5,
-        width: 200,
-        text: "? What if it fails?",
-        originalText: "? What if it fails?",
-        customData: flag,
-      },
-      {
-        ...scene().find((e) => e.id === "a-sql"),
-        id: "m-arrow",
-        frameId: null,
-        x: 900,
-        y: 330,
-        points: [
-          [0, 0],
-          [-80, 86],
-        ],
-        startBinding: { elementId: "m", focus: 0, gap: 1 },
-        endBinding: { elementId: "api", focus: 0, gap: 4 },
-        strokeStyle: "dashed",
-        customData: flag,
-      },
-    ];
-    const input = [...scene(), ...marker];
+  it("puts a ? note next to the shape it is about, clear of everything, and never lays it out", () => {
+    const input = [...scene(), ...note("m", "api", { x: 900, y: 300 })];
     input.find((e) => e.id === "api")!.boundElements.push({ type: "arrow", id: "m-arrow" });
-    const before = byId(input);
-    const after = byId(tidied(input));
-    const api = delta(before.get("api")!, after.get("api")!);
-    for (const id of ["m", "m-text", "m-arrow"]) expectMove(delta(before.get(id)!, after.get(id)!), api);
-    expect(after.get("m-arrow")!.points).toEqual(before.get("m-arrow")!.points);
+    const out = tidied(input);
+    const after = byId(out);
+    const m = boxOf(after.get("m")!);
+    const api = boxOf(after.get("api")!);
+    // Beside the API, clear of every other element (the frame included).
+    expect(gap(m, api)).toBeLessThan(400);
+    for (const el of out) {
+      if (el.isDeleted || ["m", "m-text", "m-arrow"].includes(el.id) || Array.isArray(el.points)) continue;
+      expect(overlap(m, boxOf(el)), el.id).toBe(false);
+    }
+    expect(inside(boxOf(after.get("m-text")!), m)).toBe(true);
+    // Its arrow runs from the note to the API, still bound to both.
+    const arrow = after.get("m-arrow")!;
+    expect(arrow.startBinding.elementId).toBe("m");
+    expect(arrow.endBinding.elementId).toBe("api");
+    const ends = absolute(arrow);
+    expect(offOutline(ends[0], m)).toBeLessThanOrEqual(1);
+    expect(offOutline(ends[ends.length - 1], api)).toBeLessThanOrEqual(6);
     // The rest of the layout is the same as without the note.
     const plain = byId(tidied());
     for (const id of NODES) {
       expect(after.get(id)!.x - after.get("client")!.x).toBeCloseTo(plain.get(id)!.x - plain.get("client")!.x, 6);
       expect(after.get(id)!.y - after.get("client")!.y).toBeCloseTo(plain.get(id)!.y - plain.get("client")!.y, 6);
     }
+    expect(tidyScene(input)!.focus).toEqual(expect.arrayContaining(["m", "m-text", "m-arrow"]));
+  });
+
+  it("keeps a ? note where it was next to its shape when that place is still clear", () => {
+    // Two shapes and an arrow; the note 60 right of the second.
+    const input = [
+      ...simpleShape("a", 0, 0),
+      ...simpleShape("b", 400, 300),
+      edge("ab", "a", "b"),
+      ...note("n", "b", { x: 640, y: 306 }),
+    ];
+    input.find((e) => e.id === "b")!.boundElements.push({ type: "arrow", id: "n-arrow" });
+    const before = byId(input);
+    const after = byId(tidied(input));
+    const b = delta(before.get("b")!, after.get("b")!);
+    expect(Math.hypot(b.x, b.y)).toBeGreaterThan(1);
+    for (const id of ["n", "n-text"]) expectMove(delta(before.get(id)!, after.get(id)!), b);
+  });
+
+  it("stacks a ? note about nothing to the right of the layout", () => {
+    const input = [...scene(), ...note("u", null, { x: -500, y: -500 })];
+    const out = tidied(input);
+    const after = byId(out);
+    const layout = union(laidOut(out).filter((e) => !["u", "u-text"].includes(e.id)).map(boxOf));
+    const u = boxOf(after.get("u")!);
+    expect(u.minX).toBeGreaterThan(layout.maxX);
+    expect(u.minY).toBeGreaterThanOrEqual(layout.minY - 1);
+    expect(u.minY).toBeLessThan(layout.maxY);
+    // Run again: it stays.
+    const again = byId(tidied(out));
+    expect(again.get("u")!.x).toBeCloseTo(after.get("u")!.x, 6);
+    expect(again.get("u")!.y).toBeCloseTo(after.get("u")!.y, 6);
   });
 });
+
+/** A ? note at `at` (box, label and, about a shape, an arrow to it). */
+function note(id: string, anchor: string | null, at: Point): El[] {
+  const flag = { sdlMarker: true };
+  const base = scene().find((e) => e.id === "auth")!;
+  const out: El[] = [
+    {
+      ...base,
+      id,
+      x: at.x,
+      y: at.y,
+      width: 220,
+      height: 60,
+      customData: anchor ? { ...flag, anchorId: anchor } : flag,
+      strokeStyle: "dashed",
+      boundElements: [{ type: "text", id: `${id}-text` }, ...(anchor ? [{ type: "arrow", id: `${id}-arrow` }] : [])],
+    },
+    {
+      ...scene().find((e) => e.id === "lb-label")!,
+      id: `${id}-text`,
+      containerId: id,
+      x: at.x + 10,
+      y: at.y + 17.5,
+      width: 200,
+      text: "? What if it fails?",
+      originalText: "? What if it fails?",
+      customData: flag,
+    },
+  ];
+  if (anchor) {
+    out.push({
+      ...scene().find((e) => e.id === "a-https")!,
+      id: `${id}-arrow`,
+      x: at.x,
+      y: at.y + 30,
+      points: [
+        [0, 0],
+        [-60, 20],
+      ],
+      boundElements: null,
+      startBinding: { elementId: id, focus: 0, gap: 1 },
+      endBinding: { elementId: anchor, focus: 0, gap: 4 },
+      strokeStyle: "dashed",
+      customData: { ...flag, anchorId: anchor },
+    });
+  }
+  return out;
+}
+
+function simpleShape(id: string, x: number, y: number): El[] {
+  const base = scene().find((e) => e.id === "lb")!;
+  const label = scene().find((e) => e.id === "lb-label")!;
+  return [
+    { ...base, id, x, y, boundElements: [{ type: "text", id: `${id}-label` }] },
+    { ...label, id: `${id}-label`, containerId: id, x: x + 25, y: y + 24 },
+  ];
+}
+
+function edge(id: string, from: string, to: string): El {
+  const base = scene().find((e) => e.id === "a-elbow")!;
+  return {
+    ...base,
+    id,
+    elbowed: false,
+    roundness: { type: 2 },
+    points: [
+      [0, 0],
+      [100, 100],
+    ],
+    startBinding: { elementId: from, focus: 0, gap: 4 },
+    endBinding: { elementId: to, focus: 0, gap: 4 },
+  };
+}
+
+/** How far apart two boxes are (0 when they touch or overlap). */
+function gap(a: Box, b: Box): number {
+  return Math.hypot(Math.max(b.minX - a.maxX, 0, a.minX - b.maxX), Math.max(b.minY - a.maxY, 0, a.minY - b.maxY));
+}

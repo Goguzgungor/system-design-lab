@@ -8,14 +8,26 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { findGapsRequest } from "@/lib/api/gaps-client";
+import { graphElements } from "@/lib/canvas/extract";
 import { bindMarkerArrows, markerAnchors, placeMarkers, removeMarkers } from "@/lib/canvas/markers";
-import { tidyElements } from "@/lib/canvas/tidy";
+import { tidyScene } from "@/lib/canvas/tidy";
+import { gapsErrorMessage } from "@/lib/interview/gaps-view";
 import type { CanvasHandle } from "./canvas";
 
 /** Room Excalidraw's own UI takes at the top (toolbar) and bottom (zoom and undo) of the canvas. */
 const UI_INSET = { top: 64, bottom: 56, left: 0, right: 0 };
 /** Share of the room the drawing fills when the view is fitted to it. */
 const FIT_SHARE = 0.9;
+/**
+ * How the buttons fit the corner Excalidraw's toolbar (550px, in the middle of the top edge) leaves them,
+ * by canvas width (px): with their labels from LABELS_FROM (the widest bar, "Looking for gaps…", is 233px),
+ * as a row of icons from ICONS_FROM (three are 116px), else as a column of icons down the right edge.
+ */
+const LABELS_FROM = 1120;
+const ICONS_FROM = 880;
+type BarLayout = "labels" | "icons" | "column";
+const barLayout = (canvasWidth: number): BarLayout =>
+  canvasWidth >= LABELS_FROM ? "labels" : canvasWidth >= ICONS_FROM ? "icons" : "column";
 
 type Scene = readonly ExcalidrawElement[];
 
@@ -25,12 +37,28 @@ const showsMarkers = (elements: readonly ExcalidrawElement[]) =>
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Fits the view to the drawing, never zooming in past `maxZoom` (100% at most). */
-function fitView({ api }: CanvasHandle, maxZoom = 1): void {
-  api.scrollToContent(api.getSceneElements(), {
+/** Excalidraw's own zoom limits. */
+const MIN_ZOOM = 0.1;
+
+/**
+ * Fits the view to the elements with these ids, zoomed out only as far as they need and never in past
+ * `maxZoom` (100% at most).
+ */
+function fitView({ api, lib }: CanvasHandle, ids: ReadonlySet<string>, maxZoom = 1): void {
+  const shown = api.getSceneElements().filter((e) => ids.has(e.id));
+  if (!shown.length) return;
+  // Excalidraw rounds a fitted zoom down to a 10% step (30% where 38% fits): the zoom is worked out here
+  // and given to it as both its least and its most.
+  const [x1, y1, x2, y2] = lib.getCommonBounds(shown);
+  const { width, height } = api.getAppState();
+  const room = { width: width - UI_INSET.left - UI_INSET.right, height: height - UI_INSET.top - UI_INSET.bottom };
+  const fits = Math.min(room.width / Math.max(1, x2 - x1), room.height / Math.max(1, y2 - y1)) * FIT_SHARE;
+  const zoom = Math.max(MIN_ZOOM, Math.min(1, maxZoom, fits));
+  api.scrollToContent(shown, {
     fitToViewport: true,
     viewportZoomFactor: FIT_SHARE,
-    maxZoom: Math.min(1, maxZoom),
+    minZoom: zoom,
+    maxZoom: zoom,
     canvasOffsets: UI_INSET,
     animate: !reducedMotion(),
   });
@@ -51,9 +79,11 @@ function inView({ api }: CanvasHandle, elements: readonly ExcalidrawElement[]): 
  * while the drawing has some. Returns the `renderTopRightUI` for the canvas, or undefined (nothing shown)
  * while the canvas is read-only or the attempt is finished.
  *
- * - Tidy up lays the diagram out (see tidyElements) as one undoable step and fits the view to it.
+ * - Tidy up lays the diagram out (see tidyScene) as one undoable step and fits the view to the laid-out
+ *   diagram and its notes (what it moved below them stays out of the way).
  * - Find gaps saves, asks the interviewer what the design is missing, and replaces the "?" notes on the
- *   canvas with the new ones, as one undoable step (see markers.ts).
+ *   canvas with the new ones, as one undoable step (see markers.ts). Its failures read in the candidate's
+ *   terms (see gapsErrorMessage); the technical reason shows on the Settings page.
  */
 export function useCanvasAssistant({
   canvas,
@@ -87,17 +117,18 @@ export function useCanvasAssistant({
     if (!canvas || disabledRef.current) return;
     const { api, lib } = canvas;
     const scene = api.getSceneElementsIncludingDeleted();
-    const next = tidyElements(scene) as Scene | null;
-    if (!next) {
+    const tidied = tidyScene(scene);
+    if (!tidied) {
       toast.info("Nothing to tidy yet", { description: "Add components and connect them with arrows first." });
       return;
     }
+    const next = tidied.elements as Scene;
     if (next.every((el, i) => el === scene[i])) {
       toast.info("Already tidy");
       return;
     }
     api.updateScene({ elements: next, captureUpdate: lib.CaptureUpdateAction.IMMEDIATELY });
-    fitView(canvas);
+    fitView(canvas, new Set(tidied.focus));
     toast.success("Tidied up — Ctrl/⌘ Z to undo");
   }, [canvas]);
 
@@ -116,8 +147,8 @@ export function useCanvasAssistant({
       try {
         // The interviewer reads the stored drawing and notes.
         await saveNow();
-      } catch (err) {
-        toast.error("Couldn't save, so couldn't look for gaps", { description: (err as Error).message });
+      } catch {
+        toast.error("Couldn't look for gaps", { description: "Your latest changes couldn't be saved. Try again in a moment." });
         return;
       }
       const { markers: found } = await findGapsRequest(slug, attemptId);
@@ -135,22 +166,29 @@ export function useCanvasAssistant({
         toast.info("No gaps spotted");
         return;
       }
-      const added = api.getSceneElements().filter((e) => e.customData?.sdlMarker === true && e.type === "rectangle");
-      // Out of sight, the notes would go unnoticed: zoom out as far as needed (never in) to show them.
-      if (!inView(canvas, added)) fitView(canvas, api.getAppState().zoom.value);
+      const shown = api.getSceneElements();
+      const added = shown.filter((e) => e.customData?.sdlMarker === true && e.type === "rectangle");
+      // Out of sight, the notes would go unnoticed: zoom out as far as needed (never in) to show them with
+      // the diagram they are about.
+      if (!inView(canvas, added)) {
+        const { nodes, edges } = graphElements(shown);
+        const ids = new Set([...nodes.map((n) => n.elementId), ...edges.map((e) => e.arrowId), ...added.map((e) => e.id)]);
+        fitView(canvas, ids, api.getAppState().zoom.value);
+      }
       toast.success(found.length === 1 ? "Added 1 ? note" : `Added ${found.length} ? notes`, {
         description: "Questions to think about. Move or delete them as you like.",
       });
     } catch (err) {
-      toast.error("Couldn't look for gaps", { description: (err as Error).message });
+      toast.error("Couldn't look for gaps", { description: gapsErrorMessage(err) });
     } finally {
       setLooking(false);
     }
   }, [canvas, saveNow, slug, attemptId]);
 
   const render = useCallback<NonNullable<ExcalidrawProps["renderTopRightUI"]>>(
-    () => (
+    (isMobile, appState) => (
       <CanvasAssistantBar
+        layout={isMobile ? "icons" : barLayout(appState.width)}
         ready={canvas !== null}
         looking={looking}
         markers={markers}
@@ -166,6 +204,7 @@ export function useCanvasAssistant({
 
 /** The assistant's buttons (see useCanvasAssistant). */
 export function CanvasAssistantBar({
+  layout = "labels",
   ready,
   looking,
   markers,
@@ -173,6 +212,8 @@ export function CanvasAssistantBar({
   onFindGaps,
   onClear,
 }: {
+  /** Labelled buttons, or (the canvas is narrow) icons only, each still named and with its tooltip. */
+  layout?: BarLayout;
   ready: boolean;
   /** Find gaps is running. */
   looking: boolean;
@@ -189,17 +230,29 @@ export function CanvasAssistantBar({
     onClear();
     tidyRef.current?.focus();
   };
+  const compact = layout !== "labels";
+  // Down the right edge, tooltips open to the left, clear of the buttons below.
+  const side = layout === "column" ? "left" : "bottom";
   return (
-    <div data-slot="canvas-assistant" className="flex items-center gap-1">
+    <div data-slot="canvas-assistant" className={layout === "column" ? "flex flex-col items-end gap-1" : "flex items-center gap-1"}>
       {/* Icon only, and hidden while new notes are on their way (they replace these): the corner is narrow. */}
       {markers && !looking && (
-        <AssistantButton label="Clear ? notes" iconOnly hint="Clear ? notes: remove them from the canvas" disabled={!ready} onClick={clear}>
+        <AssistantButton
+          label="Clear ? notes"
+          iconOnly
+          hint="Clear ? notes: remove them from the canvas"
+          side={side}
+          disabled={!ready}
+          onClick={clear}
+        >
           <EraserIcon aria-hidden />
         </AssistantButton>
       )}
       <AssistantButton
         ref={tidyRef}
         label="Tidy up"
+        iconOnly={compact}
+        side={side}
         hint="Lay the diagram out left to right (Ctrl/⌘ Z undoes it)"
         disabled={!ready}
         onClick={onTidy}
@@ -208,6 +261,8 @@ export function CanvasAssistantBar({
       </AssistantButton>
       <AssistantButton
         label={looking ? "Looking for gaps…" : "Find gaps"}
+        iconOnly={compact}
+        side={side}
         hint="Ask the interviewer what your design is missing so far; each gap becomes a ? note"
         disabled={!ready || looking}
         busy={looking}
@@ -230,6 +285,7 @@ function AssistantButton({
   hint,
   disabled,
   busy = false,
+  side = "bottom",
   onClick,
   children,
 }: {
@@ -240,6 +296,8 @@ function AssistantButton({
   hint: string;
   disabled: boolean;
   busy?: boolean;
+  /** Where the tooltip shows. */
+  side?: "bottom" | "left";
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -264,7 +322,7 @@ function AssistantButton({
         {children}
         {!iconOnly && label}
       </TooltipTrigger>
-      <TooltipContent side="bottom">{hint}</TooltipContent>
+      <TooltipContent side={side}>{hint}</TooltipContent>
     </Tooltip>
   );
 }

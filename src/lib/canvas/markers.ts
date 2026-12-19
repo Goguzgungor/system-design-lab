@@ -12,11 +12,24 @@
 import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
 import { badgeBox } from "./badges";
 import { changedElement } from "./element-update";
+import {
+  absolutePoints,
+  box,
+  boundsOf,
+  centre,
+  grow,
+  heightOf,
+  isEl,
+  num,
+  overlaps,
+  polylineCrosses,
+  union,
+  widthOf,
+  type Bounds,
+  type El,
+  type Point,
+} from "./geometry";
 import { LINE_HEIGHT, wrapText } from "./text";
-
-type El = Record<string, unknown>;
-
-const isEl = (v: unknown): v is El => typeof v === "object" && v !== null;
 
 /** A marker's look: Excalidraw's orange stroke on its light yellow, dashed. */
 export const MARKER_STYLE = {
@@ -85,7 +98,8 @@ export function removeMarkers(elements: readonly unknown[]): unknown[] {
 
 // Placement, in scene units.
 const MARKER_WIDTH = 220;
-const MARKER_FONT_SIZE = 16;
+/** The size of a component's label (see skeletons.ts), so a note reads as well as the design at 100%. */
+export const MARKER_FONT_SIZE = 16;
 /** Excalidraw keeps bound text this far inside its container. */
 const BOUND_TEXT_PADDING = 5;
 /** Room above and below the question inside the note. */
@@ -107,47 +121,36 @@ const STACK_GAP = 16;
 /** The arrow stops this far off its shape's outline (Excalidraw's binding gap). */
 const ARROW_GAP = 4;
 
-interface Bounds {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-}
-interface Point {
-  x: number;
-  y: number;
+/**
+ * What a note must keep clear of: the boxes of what is drawn (and of each component's badge), and the
+ * lines of arrows and lines (their boxes would rule out the open space between their ends).
+ */
+export interface NoteObstacles {
+  boxes: Bounds[];
+  lines: Point[][];
 }
 
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-
-function boundsOf(el: El): Bounds {
-  if (Array.isArray(el.points) && el.points.length) {
-    const points = el.points.filter((p): p is [number, number] => Array.isArray(p) && typeof p[0] === "number");
-    const xs = points.map((p) => num(el.x) + p[0]);
-    const ys = points.map((p) => num(el.y) + num(p[1]));
-    if (xs.length) return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
-  }
-  const [x, y] = [num(el.x), num(el.y)];
-  return { minX: x, minY: y, maxX: x + num(el.width), maxY: y + num(el.height) };
-}
-
-const overlaps = (a: Bounds, b: Bounds) => a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
-const grow = (b: Bounds, by: number): Bounds => ({ minX: b.minX - by, minY: b.minY - by, maxX: b.maxX + by, maxY: b.maxY + by });
-const centre = (b: Bounds): Point => ({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
-const box = (x: number, y: number, w: number, h: number): Bounds => ({ minX: x, minY: y, maxX: x + w, maxY: y + h });
-
-/** What is drawn, as boxes to keep clear: every live element, and the badge on each component shape. */
-function takenAreas(elements: readonly unknown[]): Bounds[] {
-  const taken: Bounds[] = [];
+export function noteObstacles(elements: readonly unknown[]): NoteObstacles {
+  const obstacles: NoteObstacles = { boxes: [], lines: [] };
   for (const el of elements) {
     if (!isEl(el) || el.isDeleted === true) continue;
-    taken.push(boundsOf(el));
+    if ((el.type === "arrow" || el.type === "line") && absolutePoints(el).length) {
+      obstacles.lines.push(absolutePoints(el));
+      continue;
+    }
+    obstacles.boxes.push(boundsOf(el));
     if (isEl(el.customData) && typeof el.customData.componentId === "string" && typeof el.type === "string") {
       const badge = badgeBox({ type: el.type, x: num(el.x), y: num(el.y), width: num(el.width), height: num(el.height) });
-      taken.push(box(badge.x, badge.y, badge.size, badge.size));
+      obstacles.boxes.push(box(badge.x, badge.y, badge.size, badge.size));
     }
   }
-  return taken;
+  return obstacles;
+}
+
+/** Whether a note at `spot` keeps clear of the obstacles. */
+export function isClear(obstacles: NoteObstacles, spot: Bounds): boolean {
+  const room = grow(spot, CLEARANCE);
+  return !obstacles.boxes.some((b) => overlaps(room, b)) && !obstacles.lines.some((line) => polylineCrosses(line, room));
 }
 
 /** Where on a shape's outline the line from its middle towards `toward` leaves it, `gap` further out. */
@@ -157,7 +160,7 @@ function outlinePoint(shape: El, toward: Point, gap: number): Point {
   const [dx, dy] = [toward.x - c.x, toward.y - c.y];
   const length = Math.hypot(dx, dy);
   if (!length) return c;
-  const [rx, ry] = [Math.max(1, (b.maxX - b.minX) / 2), Math.max(1, (b.maxY - b.minY) / 2)];
+  const [rx, ry] = [Math.max(1, widthOf(b) / 2), Math.max(1, heightOf(b) / 2)];
   // How far along (dx, dy), as a share of it, the outline is.
   let t: number;
   if (shape.type === "ellipse") t = 1 / Math.hypot(dx / rx, dy / ry);
@@ -173,11 +176,57 @@ function facingSide(note: Bounds, target: Point): Point {
   const [dx, dy] = [target.x - c.x, target.y - c.y];
   // Compared as shares of the note's half sizes, so a wide note leaves from its top or bottom when the
   // target is more above or below it than beside it.
-  const across = Math.abs(dx) / ((note.maxX - note.minX) / 2);
-  const down = Math.abs(dy) / ((note.maxY - note.minY) / 2);
+  const across = Math.abs(dx) / (widthOf(note) / 2);
+  const down = Math.abs(dy) / (heightOf(note) / 2);
   if (across >= down) return { x: dx < 0 ? note.minX : note.maxX, y: c.y };
   return { x: c.x, y: dy < 0 ? note.minY : note.maxY };
 }
+
+/** A note's arrow: from the middle of the note's side facing its shape to just off the shape's outline. */
+export function noteArrowEnds(note: Bounds, shape: El): [Point, Point] {
+  const start = facingSide(note, centre(boundsOf(shape)));
+  return [start, outlinePoint(shape, start, ARROW_GAP)];
+}
+
+/** The first clear spot for a note next to a shape: right, below, above, then left, further out each round. */
+export function spotNear(anchor: Bounds, size: { width: number; height: number }, obstacles: NoteObstacles): Bounds | null {
+  const { width, height } = size;
+  const c = centre(anchor);
+  for (let round = 0; round < MARKER_ROUNDS; round++) {
+    const gap = MARKER_GAP + round * MARKER_STEP;
+    const spots = [
+      box(anchor.maxX + gap, c.y - height / 2, width, height),
+      box(c.x - width / 2, anchor.maxY + gap, width, height),
+      box(c.x - width / 2, anchor.minY - gap - height, width, height),
+      box(anchor.minX - gap - width, c.y - height / 2, width, height),
+    ];
+    const spot = spots.find((b) => isClear(obstacles, b));
+    if (spot) return spot;
+  }
+  return null;
+}
+
+/**
+ * Stacks notes of the given sizes in a column starting at `from` (their top-left corner), each at the
+ * first clear place going down, and adds them to the obstacles.
+ */
+export function stackNotes(
+  sizes: readonly { width: number; height: number }[],
+  from: Point,
+  obstacles: NoteObstacles,
+): Bounds[] {
+  let y = from.y;
+  return sizes.map(({ width, height }) => {
+    let note = box(from.x, y, width, height);
+    while (!isClear(obstacles, note)) note = box(from.x, note.minY + STACK_GAP, width, height);
+    obstacles.boxes.push(note);
+    y = note.maxY + STACK_GAP;
+    return note;
+  });
+}
+
+/** Where notes about nothing go: right of everything in `area`, from its top. */
+export const besideArea = (area: Bounds): Point => ({ x: area.maxX + MARKER_GAP, y: area.minY });
 
 const randomId = () =>
   typeof globalThis.crypto?.randomUUID === "function"
@@ -201,17 +250,16 @@ export function placeMarkers(
 ): ExcalidrawElementSkeleton[] {
   const live = new Map<string, El>();
   for (const el of elements) if (isEl(el) && el.isDeleted !== true && typeof el.id === "string") live.set(el.id, el);
-  const taken = takenAreas(elements);
-  const free = (b: Bounds) => !taken.some((t) => overlaps(grow(b, CLEARANCE), t));
+  const obstacles = noteObstacles(elements);
   const placed: { note: Bounds; anchor: El | undefined; question: string }[] = [];
   const later: { question: string; anchor: El | undefined; size: { width: number; height: number } }[] = [];
 
   for (const marker of markers) {
     const size = noteSize(marker.question);
     const anchor = marker.anchorId ? live.get(marker.anchorId) : undefined;
-    const spot = anchor ? spotNear(boundsOf(anchor), size, free) : null;
+    const spot = anchor ? spotNear(boundsOf(anchor), size, obstacles) : null;
     if (spot) {
-      taken.push(spot);
+      obstacles.boxes.push(spot);
       placed.push({ note: spot, anchor, question: marker.question });
     } else {
       later.push({ question: marker.question, anchor, size });
@@ -220,21 +268,12 @@ export function placeMarkers(
 
   // The rest, stacked right of everything (the notes placed so far included).
   if (later.length) {
-    const drawing = taken.length ? taken.reduce((a, b) => ({
-      minX: Math.min(a.minX, b.minX),
-      minY: Math.min(a.minY, b.minY),
-      maxX: Math.max(a.maxX, b.maxX),
-      maxY: Math.max(a.maxY, b.maxY),
-    })) : box(0, 0, 0, 0);
-    const x = drawing.maxX + MARKER_GAP;
-    let y = drawing.minY;
-    for (const { question, anchor, size } of later) {
-      let note = box(x, y, size.width, size.height);
-      while (!free(note)) note = box(x, note.minY + STACK_GAP, size.width, size.height);
-      taken.push(note);
-      placed.push({ note, anchor, question });
-      y = note.maxY + STACK_GAP;
-    }
+    const drawn = [...live.values()].map(boundsOf);
+    const all = [...drawn, ...placed.map((p) => p.note)];
+    const from = all.length ? besideArea(union(all)) : { x: 0, y: 0 };
+    stackNotes(later.map((l) => l.size), from, obstacles).forEach((note, i) => {
+      placed.push({ note, anchor: later[i].anchor, question: later[i].question });
+    });
   }
 
   const flag = { sdlMarker: true };
@@ -257,8 +296,7 @@ export function placeMarkers(
       customData: anchor ? { ...flag, anchorId: anchor.id } : flag,
     } as ExcalidrawElementSkeleton);
     if (!anchor) continue;
-    const start = facingSide(note, centre(boundsOf(anchor)));
-    const end = outlinePoint(anchor, start, ARROW_GAP);
+    const [start, end] = noteArrowEnds(note, anchor);
     out.push({
       type: "arrow",
       id: `${id}-arrow`,
@@ -283,32 +321,11 @@ export function placeMarkers(
 }
 
 /** A note's size: fixed width, tall enough for its wrapped question. */
-function noteSize(question: string): { width: number; height: number } {
+export function noteSize(question: string): { width: number; height: number } {
   const inner = MARKER_WIDTH - 2 * BOUND_TEXT_PADDING - MEASURE_SLACK;
   const lines = wrapText(`? ${question}`, MARKER_FONT_SIZE, inner).text.split("\n").length;
   const text = lines * MARKER_FONT_SIZE * LINE_HEIGHT;
   return { width: MARKER_WIDTH, height: Math.max(MARKER_MIN_HEIGHT, Math.ceil(text) + 2 * (BOUND_TEXT_PADDING + MARKER_TEXT_MARGIN)) };
-}
-
-/** The first free spot for a note next to a shape: right, below, above, then left, further out each round. */
-function spotNear(
-  anchor: Bounds,
-  { width, height }: { width: number; height: number },
-  free: (b: Bounds) => boolean,
-): Bounds | null {
-  const c = centre(anchor);
-  for (let round = 0; round < MARKER_ROUNDS; round++) {
-    const gap = MARKER_GAP + round * MARKER_STEP;
-    const spots = [
-      box(anchor.maxX + gap, c.y - height / 2, width, height),
-      box(c.x - width / 2, anchor.maxY + gap, width, height),
-      box(c.x - width / 2, anchor.minY - gap - height, width, height),
-      box(anchor.minX - gap - width, c.y - height / 2, width, height),
-    ];
-    const spot = spots.find(free);
-    if (spot) return spot;
-  }
-  return null;
 }
 
 /** Each note arrow's shape, from `placeMarkers`' skeletons: what `bindMarkerArrows` binds them to. */

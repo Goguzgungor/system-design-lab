@@ -229,11 +229,25 @@ function attachPorts(
 /** The outline of a box laid out by `layoutBoxes`: where its arrows start and end. */
 export type BoxShape = "rectangle" | "ellipse" | "diamond";
 
+/** Room kept on each side of a box, beyond the box itself. */
+export interface BoxMargin {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
 export interface BoxNode {
   id: string;
   width: number;
   height: number;
   shape: BoxShape;
+  /**
+   * Room the layout keeps around the box for what goes with it (text beside it, say). Nothing else is
+   * placed there; the box's arrows still start and end on its own outline. Across the layout's direction
+   * the box stays in the middle of it (the larger side is kept on both), so arrows still meet it head-on.
+   */
+  margin?: BoxMargin;
 }
 
 export interface BoxEdge {
@@ -254,10 +268,15 @@ export interface BoxLayoutOptions {
 }
 
 export interface BoxLayout {
-  /** Each box's place (top-left corner) and size, which is its own. */
+  /** Each box's place (top-left corner) and size, which is its own (its margin not included). */
   nodes: Record<string, Box>;
   /** Routed polyline per edge (same order as the edges), from the source boundary to the target boundary. */
   edges: Point[][];
+  /**
+   * Where each labelled edge's label goes (its centre), in the room kept for it: its route's middle point,
+   * where Excalidraw puts an arrow's label. Undefined for an edge without a label.
+   */
+  labels: (Point | undefined)[];
   /** Each group's box. */
   groups: Record<string, Box>;
   /** How far the layout reaches right and down (it starts at 0, 0), labels included. */
@@ -285,9 +304,11 @@ export function layoutBoxes(
   g.setDefaultEdgeLabel(() => ({}));
 
   const shapes: Record<string, BoxShape> = {};
+  const margins: Record<string, BoxMargin> = {};
   for (const n of nodes) {
     shapes[n.id] = n.shape;
-    g.setNode(n.id, { width: n.width, height: n.height });
+    const m = (margins[n.id] = centredAcross(n.margin ?? NO_MARGIN, direction));
+    g.setNode(n.id, { width: n.width + m.left + m.right, height: n.height + m.top + m.bottom });
   }
   for (const group of groups) {
     g.setNode(group.id, {});
@@ -316,8 +337,9 @@ export function layoutBoxes(
   };
   for (const n of nodes) {
     const p = g.node(n.id);
-    boxes[n.id] = { x: p.x - n.width / 2, y: p.y - n.height / 2, width: n.width, height: n.height };
-    reach(boxes[n.id]);
+    const m = margins[n.id];
+    boxes[n.id] = { x: p.x - p.width / 2 + m.left, y: p.y - p.height / 2 + m.top, width: n.width, height: n.height };
+    reach({ x: p.x - p.width / 2, y: p.y - p.height / 2, width: p.width, height: p.height });
   }
   const groupBoxes: Record<string, Box> = {};
   for (const group of groups) {
@@ -325,20 +347,59 @@ export function layoutBoxes(
     groupBoxes[group.id] = { x: p.x - p.width / 2, y: p.y - p.height / 2, width: p.width, height: p.height };
     reach(groupBoxes[group.id]);
   }
+  const labels: (Point | undefined)[] = [];
   const routes = edges.map((e, i) => {
     const routed = g.edge({ v: e.from, w: e.to, name: String(i) });
+    labels.push(e.label ? { x: routed.x, y: routed.y } : undefined);
     if (e.label) {
       width = Math.max(width, routed.x + routed.width / 2);
       height = Math.max(height, routed.y + routed.height / 2);
     }
-    return routed.points.map(({ x, y }: Point) => ({ x, y }));
+    const points: Point[] = routed.points.map(({ x, y }: Point) => ({ x, y }));
+    // Dagre ends a route on the outline of the box with its margin; it starts and ends on the box's own.
+    if (hasMargin(margins[e.from]) || hasMargin(margins[e.to])) {
+      const n = points.length;
+      const toward = (inner: Point | undefined, other: Box) => inner ?? { x: other.x + other.width / 2, y: other.y + other.height / 2 };
+      points[0] = outlineHit(boxes[e.from], toward(n > 2 ? points[1] : undefined, boxes[e.to]));
+      points[n - 1] = outlineHit(boxes[e.to], toward(n > 2 ? points[n - 2] : undefined, boxes[e.from]));
+    }
+    return points;
   });
   const routed = attachPorts(edges, direction, boxes, shapes, routes);
   for (const p of routed.flat()) {
     width = Math.max(width, p.x);
     height = Math.max(height, p.y);
   }
-  return { nodes: boxes, edges: routed, groups: groupBoxes, width, height };
+  return { nodes: boxes, edges: routed, labels, groups: groupBoxes, width, height };
+}
+
+const NO_MARGIN: BoxMargin = { top: 0, right: 0, bottom: 0, left: 0 };
+/** The margin with its sides across the layout's direction made equal (the larger of the two). */
+function centredAcross(m: BoxMargin, direction: string): BoxMargin {
+  if (direction === "LR" || direction === "RL") {
+    const across = Math.max(m.top, m.bottom);
+    return { ...m, top: across, bottom: across };
+  }
+  const across = Math.max(m.left, m.right);
+  return { ...m, left: across, right: across };
+}
+const hasMargin = (m: BoxMargin) => m.top > 0 || m.right > 0 || m.bottom > 0 || m.left > 0;
+
+/** Where the line from a box's middle towards `toward` leaves the box (as dagre ends its routes). */
+function outlineHit(b: Box, toward: Point): Point {
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  const dx = toward.x - cx;
+  const dy = toward.y - cy;
+  if (!dx && !dy) return { x: cx, y: cy };
+  let w = b.width / 2;
+  let h = b.height / 2;
+  if (Math.abs(dy) * w > Math.abs(dx) * h) {
+    if (dy < 0) h = -h;
+    return { x: cx + (h * dx) / dy, y: cy + h };
+  }
+  if (dx < 0) w = -w;
+  return { x: cx + w, y: cy + (w * dy) / dx };
 }
 
 export function layoutGraph(
