@@ -189,6 +189,10 @@ describe("buildDebriefTurnPrompt", () => {
     );
     expect(prompt).toMatch(/A gap or a lower score only because the diagram doesn't show something they described is a misreading/);
     expect(prompt).toMatch(/only when it contradicts or misleads about what they described, and then only as a minor point/);
+    // The same definitions the evaluation grades against: the architecture's components and data flow count
+    // drawn or described, and drawing everything described is not interview craft.
+    expect(prompt).toMatch(/high-level architecture included \(its components and data flow count whether drawn or described\)/);
+    expect(prompt).toMatch(/Drawing everything they described is not interview craft, so a craft gap about it is a misreading too/);
   });
 
   it("lets the interviewer refer to the reference, which the candidate now sees", () => {

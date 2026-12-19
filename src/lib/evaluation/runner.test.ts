@@ -471,6 +471,23 @@ describe("startEvaluation with the conversation", () => {
     warn.mockRestore();
   });
 
+  it("tells the evaluator, and the follow-ups after it, that the conversation is part of one answer", async () => {
+    const systemPrompt = ({ args }: { args: string[] }) => args[args.indexOf("--system-prompt") + 1];
+    const without = await finishedAttempt();
+    await startEvaluation(SLUG, without.id);
+    expect((await settled(without.id)).status).toBe("done");
+    expect(systemPrompt((await calls())[0])).not.toMatch(/as one answer/);
+
+    const a = await finishedAttempt();
+    await appendMessages(SLUG, a.id, "interview", interview);
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect(systemPrompt((await calls())[1])).toMatch(/as one answer: what they said in the interview conversation/);
+    await startFollowUpGrading(SLUG, a.id, 1, "Serve stale entries and fall back to the database.");
+    await gradingEnded(a.id, 1);
+    expect(systemPrompt((await calls())[2])).toMatch(/as one answer: what they said in the interview conversation/);
+  });
+
   it("records no unread thread when every thread could be read, or there is none", async () => {
     const a = await finishedAttempt();
     await appendMessages(SLUG, a.id, "interview", interview);

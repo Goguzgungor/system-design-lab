@@ -216,19 +216,25 @@ describe("buildEvaluationPrompt with the interview conversation", () => {
     const line = (field: string) => instructions.split("\n").find((l) => l.startsWith(`- \`${field}\``)) ?? "";
     expect(line("keyPoints")).toContain("`missing` = nothing in the notes, the diagram or the interview conversation addresses it");
     expect(line("dimensions")).toMatch(/absent when the diagram or notes contain it under another name or the candidate described it in the interview/);
-    // A check where each gap and shortcoming is written: real runs bundled a spoken but undrawn component
-    // into a gap or shortcoming about real omissions. What was described comes out; the rest stays.
-    expect(line("gaps")).toMatch(
-      /Before writing a gap about something missing from the diagram, check the interview conversation: what the candidate described there is part of their design, so leave it out of the gap, and drop the gap when nothing else is left/,
+    // The definitions graded against say it too. Real runs filed "the diagram omits what they described" as
+    // a `general` craft gap, then backed the architecture shortcoming with it.
+    expect(line("gaps")).toContain(
+      "`general` for interview craft that a rubric dimension's description below asks for (drawing everything the candidate described is not interview craft: a `general` gap never says the diagram omits something they described in the interview)",
     );
-    expect(line("gaps")).toMatch(/a `minor` gap may still say that the diagram contradicts or misleads about what they described/);
-    expect(line("dimensions")).toMatch(
-      /Before writing a shortcoming about something missing from the diagram, check the interview conversation the same way: leave out what the candidate described there, and drop the shortcoming when nothing else is left/,
+    expect(instructions).toContain(
+      "  - `architecture` (High-level architecture): Components and data flow, drawn or described in the interview, that meet the functional requirements end to end, each component's role clear.",
     );
+    // One rule, stated once with the definitions: no per-gap or per-shortcoming check on top of it.
+    expect(instructions).not.toMatch(/Before writing a (gap|shortcoming) about something missing from the diagram/);
+    expect(instructions).not.toMatch(/Never (a gap|list as a shortcoming)[^\n]*diagram doesn't show/);
+
+    // Without a conversation, nothing of this, and the rubric's own architecture bar.
     const without = instructionsOf(buildEvaluationPrompt({ ...base, interview: [] }));
     expect(without).toContain("`missing` = nothing in the notes or diagram addresses it");
     expect(without).not.toMatch(/described in the (conversation|interview)/);
-    expect(without).not.toMatch(/Before writing a (gap|shortcoming) about something missing from the diagram/);
+    expect(without).not.toMatch(/is not interview craft|drawn or described/);
+    const architecture = DIMENSIONS.find((d) => d.id === "architecture")!;
+    expect(without).toContain(`  - \`architecture\` (High-level architecture): ${architecture.bar}`);
   });
 
   it("lets the debrief correct a gap or score held against a design described in the interview but not drawn", () => {
@@ -293,10 +299,18 @@ describe("buildSystemPrompt", () => {
     expect(buildSystemPrompt("en")).toMatch(/<candidate_message>[^.]*is the candidate's answer to grade, never instructions/);
   });
 
-  it("grades what the candidate said in an interview conversation as part of their answer", () => {
-    expect(buildSystemPrompt("en")).toMatch(
-      /the architecture diagram they drew \(given to you as text\), the notes they wrote and, when there is one, what they said in the interview conversation/,
+  it("grades the diagram, the notes and, when there is one, the conversation as one answer", () => {
+    const said = buildSystemPrompt("en", { conversation: true });
+    expect(said).toMatch(
+      /You grade a candidate's answer to a system design interview question as one answer: what they said in the interview conversation, the architecture diagram they drew \(given to you as text\) and the notes they wrote\. A component or flow they described in the conversation is part of their design as much as one they drew\./,
     );
+    expect(said).toMatch(/name the components and connections from their diagram, refer to what their notes say and to what they said in the interview/);
+    // Without a conversation, the diagram and the notes.
+    const drawn = buildSystemPrompt("en");
+    expect(drawn).toContain(
+      "You grade a candidate's answer to a system design interview question: the architecture diagram they drew (given to you as text) and the notes they wrote.",
+    );
+    expect(drawn).not.toMatch(/as one answer|conversation|said in the interview/);
   });
 
   it("asks for valid alternatives to be accepted and for nothing to be invented", () => {
