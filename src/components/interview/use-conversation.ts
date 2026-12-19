@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/api/attempts-client";
 import { getConversationRequest, isConversationBusy, postConversationRequest } from "@/lib/api/conversation-client";
 import type { ConversationPost } from "@/lib/api/schemas";
 import { CANDIDATE_MESSAGE_MAX, type ConversationState, type Thread } from "@/lib/interview/types";
+import { requestErrorMessage } from "@/lib/interview/view";
 
 /** How often the thread is read while an interviewer turn is running. */
 export const POLL_MS = 700;
@@ -19,6 +20,11 @@ export interface ConversationOptions {
    * the latest work: the workspace saves the notes and the drawing. A failure doesn't stop the turn.
    */
   beforeTurn?: () => Promise<void>;
+  /**
+   * The server took an interviewer turn and it is running (a message, a retry, a check-in). Not called
+   * for a request it refused, nor for a check-in it skipped (the candidate's message was unanswered).
+   */
+  onTurnStart?: (turn: "reply" | "checkin") => void;
   /** An interviewer turn ended: `ok` when it was stored (or passed silently), false when it failed. */
   onTurnEnd?: (turn: "reply" | "checkin", ok: boolean) => void;
 }
@@ -29,15 +35,18 @@ export interface Conversation {
   send(text: string): Promise<boolean>;
   /** Asks authored clarifying question `index`; its answer is added at once. */
   clarify(index: number): Promise<void>;
-  /** Asks the interviewer to take a look; silent unless it has something to say. */
-  checkIn(): Promise<void>;
+  /**
+   * Asks the interviewer to take a look; silent unless it has something to say. Resolves true when the
+   * server took it, false when it didn't start (a turn running, the candidate's message unanswered, a
+   * failure).
+   */
+  checkIn(): Promise<boolean>;
   /** Asks again for the reply (or check-in) that failed. */
   retry(): Promise<void>;
   /** The candidate's own request is on its way, or the interviewer is replying: nothing more can be said. */
   busy: boolean;
 }
 
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const isConflict = (err: unknown, code: string) => err instanceof ApiError && err.status === 409 && err.code === code;
 
 function useTabVisible(): boolean {
@@ -138,14 +147,23 @@ export function useConversation(
     await optionsRef.current.beforeTurn?.().catch(() => {});
   };
   const replyRunning = () => stateRef.current.pending?.kind === "reply";
+  /** Posts a turn; resolves with the kind of turn the server's answer shows running (see `onTurnStart`). */
+  const postTurn = async (body: ConversationPost): Promise<"reply" | "checkin" | null> => {
+    const started = (await post(body)).pending?.kind ?? null;
+    if (started) optionsRef.current.onTurnStart?.(started);
+    return started;
+  };
 
-  /** A turn the server refused: a busy thread is said so and read again; anything else is toasted. */
+  /**
+   * A turn the server refused (or never got): a busy thread is said so and read again; anything else is
+   * toasted in the candidate's terms, never with the technical reason.
+   */
   const refused = (err: unknown, what: string) => {
     if (isConversationBusy(err)) {
       toast(STILL_ANSWERING);
       refetch();
     } else {
-      toast.error(what, { description: errorText(err) });
+      toast.error(what, { description: requestErrorMessage(err) });
       if (err instanceof ApiError && err.status === 409) refetch();
     }
   };
@@ -167,7 +185,7 @@ export function useConversation(
     });
     try {
       await beforeTurn();
-      await post({ thread, action: "say", text: trimmed });
+      await postTurn({ thread, action: "say", text: trimmed });
       return true;
     } catch (err) {
       if (stateRef.current.messages.at(-1)?.id.startsWith("sending-")) apply(before);
@@ -199,7 +217,7 @@ export function useConversation(
     startCandidateAction();
     try {
       await beforeTurn();
-      await post({ thread, action: "retry" });
+      await postTurn({ thread, action: "retry" });
     } catch (err) {
       // Answered meanwhile (another tab retried): just catch up.
       if (isConflict(err, "nothing-to-retry")) refetch();
@@ -209,16 +227,17 @@ export function useConversation(
     }
   };
 
-  const checkIn = async (): Promise<void> => {
-    if (inFlightRef.current || stateRef.current.pending) return;
+  const checkIn = async (): Promise<boolean> => {
+    if (inFlightRef.current || stateRef.current.pending) return false;
     try {
       await beforeTurn();
-      if (inFlightRef.current || stateRef.current.pending) return;
-      await post({ thread: "interview", action: "checkin" });
+      if (inFlightRef.current || stateRef.current.pending) return false;
+      return (await postTurn({ thread: "interview", action: "checkin" })) === "checkin";
     } catch (err) {
       // Silent, like the check-in itself: a busy thread means a turn is running anyway.
       if (isConversationBusy(err)) refetch();
       else optionsRef.current.onTurnEnd?.("checkin", false);
+      return false;
     }
   };
 

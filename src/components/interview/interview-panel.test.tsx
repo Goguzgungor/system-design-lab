@@ -176,6 +176,28 @@ describe("InterviewPanel", () => {
     expect((composer() as HTMLTextAreaElement).value).toBe("My question");
   });
 
+  it("toasts a refused request in the candidate's terms, never with the server's technical message", async () => {
+    postMock.mockRejectedValueOnce(new ApiError("✖ Invalid input: expected string, received undefined\n  → at text", 400));
+    render(<Harness />);
+    fireEvent.change(composer(), { target: { value: "Can I shard by user id?" } });
+    fireEvent.click(sendButton());
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Couldn't send your message", {
+        description: "That wasn't accepted. Reload the page and try again.",
+      }),
+    );
+    expect((composer() as HTMLTextAreaElement).value).toBe("Can I shard by user id?");
+
+    postMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.click(screen.getByRole("button", { name: CLARIFICATIONS[0].question }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Couldn't ask that question", {
+        description: "Couldn't reach the server. Try again in a moment.",
+      }),
+    );
+    expect(JSON.stringify(toast.error.mock.calls)).not.toMatch(/invalid input|fetch/i);
+  });
+
   it("without the interviewer, disables the composer and says why; the chips still work", async () => {
     postMock.mockResolvedValue(EMPTY);
     render(<Harness available={false} />);

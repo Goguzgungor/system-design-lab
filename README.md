@@ -194,7 +194,7 @@ canvases (the reference keeps its authored direction), chips and gaps that link 
 
 - The timer runs only while the workspace tab is visible, and toasts at 5 minutes
   left and at 0.
-- Ctrl/⌘ `\` hides or shows the problem and notes panel (remembered).
+- Ctrl/⌘ `\` hides or shows the interview and notes panel (remembered).
 - Palette hover cards link to `/components#<id>`; new shapes land to the right of
   the style panel.
 - Unsaved work is kept as a draft in the tab (sessionStorage) for 7 days. "Unsaved —

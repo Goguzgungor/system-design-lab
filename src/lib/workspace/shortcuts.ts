@@ -9,7 +9,7 @@ type ShortcutEvent = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" 
 const isBackslash = (event: ShortcutEvent) => event.code === "Backslash" || event.key === "\\" || event.key === "|";
 const hasCommand = (event: ShortcutEvent) => (event.metaKey || event.ctrlKey) && !event.altKey;
 
-/** Ctrl/⌘ \ hides or shows the problem and notes. */
+/** Ctrl/⌘ \ hides or shows the interview and notes. */
 export const isToggleSideKey = (event: ShortcutEvent) => hasCommand(event) && !event.shiftKey && isBackslash(event);
 
 /** Ctrl/⌘ Shift \ hides or shows the component palette. */

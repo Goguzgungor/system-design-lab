@@ -62,7 +62,7 @@ const Editor = dynamic(
               <WelcomeScreen.Center.Heading>
                 Drag components from the palette on the right, or click one to add it.
                 <br />
-                Connect them with arrows (A). Need more room? Hide the problem and notes with Ctrl/⌘ \, the
+                Connect them with arrows (A). Need more room? Hide the interview and notes with Ctrl/⌘ \, the
                 palette with Ctrl/⌘ Shift \.
               </WelcomeScreen.Center.Heading>
             </WelcomeScreen.Center>

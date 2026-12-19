@@ -1,5 +1,6 @@
+import { ApiError } from "@/lib/api/attempts-client";
 import { cliErrorHint } from "@/lib/evaluation/view";
-import { REPLY_INTERRUPTED, type ChatMessage } from "./types";
+import { CONVERSATION_CLOSED, REPLY_INTERRUPTED, type ChatMessage } from "./types";
 
 /** The kind of turn an error belongs to. */
 export type FailedTurn = "reply" | "checkin";
@@ -43,6 +44,27 @@ export function conversationErrorView(error: string, turn: FailedTurn): Conversa
   }
   if (/could not start claude/i.test(error)) return { message: "The interviewer is unavailable: check Settings", hint: null };
   return { message: "Something went wrong.", hint: null };
+}
+
+/**
+ * What a toast says about a request the server refused or never got (sending a message, asking a
+ * clarifying question, retrying), in the candidate's terms: the server's own message is technical (a
+ * validation report, an attempt id, a file name) and never shows. A closed thread's reason is written for
+ * the candidate and shows as it is. A busy thread has its own toast (see `useConversation`).
+ */
+export function requestErrorMessage(err: unknown): string {
+  if (!(err instanceof ApiError)) return "Couldn't reach the server. Try again in a moment.";
+  if (err.status === 409 && err.code === CONVERSATION_CLOSED) return err.message;
+  switch (err.status) {
+    case 400:
+      return "That wasn't accepted. Reload the page and try again.";
+    case 404:
+      return "This attempt can't be found anymore.";
+    case 409:
+      return "The conversation changed meanwhile. It's up to date now.";
+    default:
+      return "Something went wrong. Try again in a moment.";
+  }
 }
 
 /** How much of an interviewer message a notification shows. */

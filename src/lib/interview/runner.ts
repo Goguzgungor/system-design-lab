@@ -14,7 +14,7 @@ import { getEvaluation, getEvaluationState } from "@/lib/evaluation/runner";
 import { getSettings } from "@/lib/settings";
 import { buildDebriefTurnPrompt, buildInterviewTurnPrompt, buildInterviewerSystemPrompt, checkInJsonSchema } from "./prompt";
 import { appendMessages, getConversation } from "./store";
-import { CONVERSATION_BUSY, REPLY_INTERRUPTED, type ChatMessage, type ConversationState, type Thread } from "./types";
+import { CONVERSATION_BUSY, CONVERSATION_CLOSED, REPLY_INTERRUPTED, type ChatMessage, type ConversationState, type Thread } from "./types";
 
 /** How long one interviewer turn (a reply or a check-in) may take. */
 export const TURN_TIMEOUT_MS = 180_000;
@@ -40,7 +40,7 @@ export class ConversationBusyError extends ConversationConflictError {
 }
 export class ConversationClosedError extends ConversationConflictError {
   constructor(message: string) {
-    super(message, "conversation-closed");
+    super(message, CONVERSATION_CLOSED);
   }
 }
 export class NothingToRetryError extends ConversationConflictError {

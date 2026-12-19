@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { REPLY_INTERRUPTED } from "./types";
-import { conversationErrorView, failedTurn, interviewerModelHint, messagePreview } from "./view";
+import { ApiError } from "@/lib/api/attempts-client";
+import { CONVERSATION_CLOSED, REPLY_INTERRUPTED } from "./types";
+import { conversationErrorView, failedTurn, interviewerModelHint, messagePreview, requestErrorMessage } from "./view";
 import type { ChatMessage } from "./types";
 
 const PLUMBING = /claude|\bcli\b|model|exited|code \d|\/login|ENOENT|spawn/i;
@@ -64,6 +65,37 @@ describe("conversationErrorView", () => {
         expect(`${message} ${hint ?? ""}`).not.toMatch(PLUMBING);
       }
     }
+  });
+});
+
+describe("requestErrorMessage", () => {
+  it("never repeats the server's technical message", () => {
+    const technical = [
+      new ApiError("✖ Invalid input: expected string, received undefined\n  → at text", 400),
+      new ApiError("There is no clarifying question 7", 400),
+      new ApiError("Attempt 20261219-100000-abcd of url-shortener not found", 404),
+      new ApiError("Attempt 20261219-100000-abcd is finished and read-only", 409),
+      new ApiError("Corrupt data file data/attempts/x.json: fix or remove it", 500, "corrupt-file"),
+      new ApiError("Request failed with status 502", 502),
+      new TypeError("Failed to fetch"),
+      "ECONNREFUSED 127.0.0.1:3000",
+    ];
+    for (const err of technical) {
+      const message = requestErrorMessage(err);
+      expect(message).toMatch(/\.$/);
+      expect(message).not.toMatch(/invalid input|clarifying question 7|20261219|read-only|corrupt|data\/|status \d|fetch|ECONN|claude|\bcli\b|model/i);
+    }
+  });
+
+  it("says what each failure means for the candidate", () => {
+    expect(requestErrorMessage(new TypeError("Failed to fetch"))).toBe("Couldn't reach the server. Try again in a moment.");
+    expect(requestErrorMessage(new ApiError("x", 404))).toBe("This attempt can't be found anymore.");
+    expect(requestErrorMessage(new ApiError("x", 500))).toBe("Something went wrong. Try again in a moment.");
+  });
+
+  it("shows a closed thread's reason, which is written for the candidate", () => {
+    const closed = new ApiError("The interview is over: this attempt is finished", 409, CONVERSATION_CLOSED);
+    expect(requestErrorMessage(closed)).toBe("The interview is over: this attempt is finished");
   });
 });
 
