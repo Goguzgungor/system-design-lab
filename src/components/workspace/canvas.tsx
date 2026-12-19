@@ -181,7 +181,7 @@ export function Canvas({
   const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>(
     (elements, appState, files) => {
       badgesRef.current?.update(elements, appState);
-      const edited = labelWatch(appState.editingTextElement);
+      const edited = labelWatch(appState.editingTextElement, elements);
       if (edited) queueMicrotask(() => fitEditedLabel(apiRef.current, edited));
       if (appState.openSidebar?.tab === LIBRARY_TAB) {
         queueMicrotask(() => apiRef.current?.updateScene({ appState: { openSidebar: null } }));

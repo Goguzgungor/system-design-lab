@@ -124,17 +124,30 @@ function followShape(arrow: El, shapeId: string, moved: (p: Point) => Point): El
 /** What the watch reads of Excalidraw's appState.editingTextElement. */
 type EditingText = { id: string; containerId?: string | null } | null | undefined;
 
+/** The text the candidate typed into the shape's label (Excalidraw's originalText), if it has one. */
+function labelText(elements: readonly unknown[], shapeId: string): string | undefined {
+  const label = elements.find(
+    (el): el is El => isEl(el) && el.type === "text" && el.containerId === shapeId && el.isDeleted !== true,
+  );
+  if (!label) return undefined;
+  return typeof label.originalText === "string" ? label.originalText : String(label.text ?? "");
+}
+
 /**
- * Follows Excalidraw's `editingTextElement` from its onChange: returns the shape whose label the
- * candidate has just finished editing (once), else null.
+ * Follows Excalidraw's `editingTextElement` (and the scene) from its onChange: returns the shape whose
+ * label the candidate has just finished editing (once), else null. A label opened and closed again
+ * with the text it started with is left alone, so a look at an old shape never resizes it.
  */
-export function createLabelEditWatch(): (editing: EditingText) => string | null {
+export function createLabelEditWatch(): (editing: EditingText, elements: readonly unknown[]) => string | null {
   let current: string | null = null;
-  return (editing) => {
+  let before: string | undefined;
+  return (editing, elements) => {
     const next = editing?.containerId ?? null;
     if (next === current) return null;
     const ended = current;
+    const changed = ended !== null && labelText(elements, ended) !== before;
     current = next;
-    return ended;
+    before = next === null ? undefined : labelText(elements, next);
+    return changed ? ended : null;
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LABEL_FONT_SIZE as REFERENCE_LABEL_FONT_SIZE } from "@/lib/canvas/layout";
-import { CATEGORY_STYLE, SIZE_FOR, shapeFor } from "@/lib/canvas/styles";
+import { SIZE_FOR, componentLook, shapeFor } from "@/lib/canvas/styles";
 import { LINE_HEIGHT, wrapText } from "@/lib/canvas/text";
 import { COMPONENT_CATEGORY_BY_ID, COMPONENT_IDS, COMPONENT_NAME_BY_ID } from "@/lib/content/constants";
 import { COMPONENT_LABEL_FONT_SIZE, newComponentSize, newComponentSkeleton } from "./new-component";
@@ -32,7 +32,7 @@ describe("newComponentSkeleton", () => {
       type: "rectangle",
       x: 40,
       y: 60,
-      backgroundColor: CATEGORY_STYLE.edge.background,
+      backgroundColor: componentLook("rate-limiter").backgroundColor,
       customData: { componentId: "rate-limiter" },
     });
   });

@@ -6,12 +6,14 @@ import { COMPONENT_SECTIONS } from "@/lib/content/constants";
 import type { ComponentDoc } from "@/lib/content/parse";
 import { lucideIcon } from "@/lib/icons";
 import { componentCategoryLabel } from "@/lib/labels";
+import { cn } from "@/lib/utils";
 
 /**
  * A component's card. The library search reads its text from the page; `data-search-skip` marks the
  * labels every card repeats (category, section headings), which would otherwise match every card.
  */
 export function ComponentCard({ doc }: { doc: ComponentDoc }) {
+  const look = componentLook(doc.id);
   return (
     <article
       id={doc.id}
@@ -19,8 +21,12 @@ export function ComponentCard({ doc }: { doc: ComponentDoc }) {
     >
       <header className="flex items-start gap-3">
         <span
-          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-[#1e1e1e]"
-          style={{ backgroundColor: componentLook(doc.id).backgroundColor }}
+          className={cn(
+            "flex size-9 shrink-0 items-center justify-center rounded-lg text-[#1e1e1e]",
+            // A hollow type (Client) keeps its outline, as on the canvas.
+            look.tone === "hollow" && "border border-[#1e1e1e]/40",
+          )}
+          style={{ backgroundColor: look.backgroundColor }}
         >
           {createElement(lucideIcon(doc.icon), { className: "size-4.5", "aria-hidden": true })}
         </span>

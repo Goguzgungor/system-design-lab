@@ -7,15 +7,23 @@ import { COMPONENT_CATEGORY_BY_ID, type ComponentCategory, type ComponentId } fr
  *   color shades 1, 2 and 3); the base tone is the category's colour in the palette and the library.
  * - The tone and, for boxes, the corners tell the types of a category apart: neighbours in a drawing
  *   never look the same. Square corners mark network and messaging plumbing (DNS, CDN, load balancer,
- *   queue, event stream); every other box is rounded.
- * - The outline says a data role: bold for the primary that takes the writes, dashed for a copy (read
- *   replica) or for what is outside our system (an external service), dotted for an index derived from
- *   the records (search, geospatial, vector).
+ *   queue, event stream); every other box is rounded. Client, the user's device outside our system, is
+ *   hollow: white, the canvas's own colour in either theme.
+ * - The outline says a role: bold for the primary that takes the writes, dashed for a copy (read
+ *   replica) or for what is outside our system (an external service), dotted for what is consulted
+ *   beside the request path rather than being a hop or a store of record on it (an index derived from
+ *   the records, DNS, a rate limiter).
  */
 
-export type Tone = "light" | "base" | "deep";
+/** A category's own tones. */
+export type CategoryTone = "light" | "base" | "deep";
+/** A type's fill: one of its category's tones, or hollow (Client). */
+export type Tone = "hollow" | CategoryTone;
 
-export const CATEGORY_TONES: Record<ComponentCategory, Record<Tone, string>> = {
+/** A hollow shape's fill: white, which Excalidraw's dark filter turns into its dark canvas colour. */
+export const HOLLOW_FILL = "#ffffff";
+
+export const CATEGORY_TONES: Record<ComponentCategory, Record<CategoryTone, string>> = {
   edge: { light: "#d0ebff", base: "#a5d8ff", deep: "#74c0fc" },
   compute: { light: "#d3f9d8", base: "#b2f2bb", deep: "#8ce99a" },
   cache: { light: "#ffe3e3", base: "#ffc9c9", deep: "#ffa8a8" },
@@ -69,17 +77,19 @@ const INDEX = { tone: "light", outline: "dotted" } as const;
 
 /**
  * Every type's cues. Pairs often drawn side by side differ by two tone steps, or by a tone step and a
- * corner or outline (Client, Load Balancer and API Gateway; Scheduler and Worker; a relational database
- * and a search index). docs/design.md lists the table with its reasons.
+ * corner or outline (Scheduler and Worker; a relational database and a search index). Every pair of edge
+ * types does: two tone steps, a step and corners or outline, or, on one tone, corners and outline (six
+ * types share four fills). docs/design.md lists the table with its reasons.
  */
 const TYPE_STYLE: Record<ComponentId, TypeStyle> = {
-  // Edge: the user's device is lightest; plumbing is square.
-  client: { tone: "light" },
-  dns: { tone: "light", ...SHARP },
+  // Edge: the user's device is hollow, outside our system; plumbing is square; DNS and the rate limiter
+  // are consulted beside the request path, dotted.
+  client: { tone: "hollow" },
+  dns: { outline: "dotted", ...SHARP },
   cdn: { tone: "deep", ...SHARP },
-  "load-balancer": SHARP,
-  "api-gateway": { tone: "deep" },
-  "rate-limiter": {},
+  "load-balancer": { tone: "light", ...SHARP },
+  "api-gateway": {},
+  "rate-limiter": { tone: "deep", outline: "dotted" },
   // Compute: base serves requests, light supports or coordinates other services, deep does the work off
   // the request path.
   "app-server": {},
@@ -148,7 +158,7 @@ export function componentLook(id: ComponentId): ComponentLook {
   return {
     shape,
     tone,
-    backgroundColor: CATEGORY_TONES[category][tone],
+    backgroundColor: tone === "hollow" ? HOLLOW_FILL : CATEGORY_TONES[category][tone],
     outline,
     corners: shape === "rectangle" ? corners : "rounded",
   };

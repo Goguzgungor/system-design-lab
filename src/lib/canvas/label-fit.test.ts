@@ -162,22 +162,47 @@ describe("fitLabelInShape", () => {
 });
 
 describe("createLabelEditWatch", () => {
-  it("names the shape once its label's edit ends, and nothing otherwise", () => {
+  /** The scene's labels, by the shape they are in (as Excalidraw keeps the typed text: originalText). */
+  const scene = (labels: Record<string, string>) =>
+    Object.entries(labels).map(([shape, text]) => ({
+      id: `${shape}-label`,
+      type: "text",
+      containerId: shape,
+      originalText: text,
+      text: text.replace(" ", "\n"),
+      isDeleted: false,
+    }));
+
+  it("names the shape once its label's edit ends with a new text, and nothing otherwise", () => {
     const watch = createLabelEditWatch();
-    expect(watch(null)).toBeNull();
-    expect(watch({ id: "t", containerId: "shape" })).toBeNull();
-    expect(watch({ id: "t", containerId: "shape" })).toBeNull();
-    expect(watch(null)).toBe("shape");
-    expect(watch(null)).toBeNull();
+    expect(watch(null, scene({ shape: "Search" }))).toBeNull();
+    expect(watch({ id: "shape-label", containerId: "shape" }, scene({ shape: "Search" }))).toBeNull();
+    expect(watch({ id: "shape-label", containerId: "shape" }, scene({ shape: "Elastic" }))).toBeNull();
+    expect(watch(null, scene({ shape: "Elasticsearch (hotels)" }))).toBe("shape");
+    expect(watch(null, scene({ shape: "Elasticsearch (hotels)" }))).toBeNull();
     // Free text has no shape to fit.
-    expect(watch({ id: "free", containerId: null })).toBeNull();
-    expect(watch(null)).toBeNull();
+    expect(watch({ id: "free", containerId: null }, [])).toBeNull();
+    expect(watch(null, [])).toBeNull();
+  });
+
+  it("leaves a label alone when its edit ends with the text it started with", () => {
+    const watch = createLabelEditWatch();
+    watch({ id: "shape-label", containerId: "shape" }, scene({ shape: "Elasticsearch (hotels)" }));
+    watch({ id: "shape-label", containerId: "shape" }, scene({ shape: "Elasticsearch (hotels) x" }));
+    expect(watch(null, scene({ shape: "Elasticsearch (hotels)" }))).toBeNull();
+  });
+
+  it("names a shape whose new label was typed in", () => {
+    const watch = createLabelEditWatch();
+    // Excalidraw adds the label's text element as the edit starts.
+    watch({ id: "shape-label", containerId: "shape" }, []);
+    expect(watch(null, scene({ shape: "Elasticsearch" }))).toBe("shape");
   });
 
   it("names the previous shape when editing moves straight to another label", () => {
     const watch = createLabelEditWatch();
-    watch({ id: "a-label", containerId: "a" });
-    expect(watch({ id: "b-label", containerId: "b" })).toBe("a");
-    expect(watch(undefined)).toBe("b");
+    watch({ id: "a-label", containerId: "a" }, scene({ a: "One", b: "Two" }));
+    expect(watch({ id: "b-label", containerId: "b" }, scene({ a: "One more", b: "Two" }))).toBe("a");
+    expect(watch(undefined, scene({ a: "One more", b: "Two more" }))).toBe("b");
   });
 });
