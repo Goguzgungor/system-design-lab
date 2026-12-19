@@ -28,16 +28,25 @@ const evidence = (about: string) =>
       "An empty string only after searching every notes section and the whole diagram and finding nothing.",
   }) as const;
 
+/** Whether a key point came after the interviewer's prompt (`PROMPTED_RULES`); asked only with an interview. */
+const prompted = {
+  type: "boolean",
+  description:
+    "True only when the interviewer named this specific missing thing or problem in the interview and the candidate addressed it only afterwards. False when it is the candidate's own: raised before the interviewer named it, or a good answer to generic probing. Always false for a missing key point.",
+} as const;
+
 /**
  * JSON Schema passed to `claude --json-schema` for an evaluation of one question (fields computed in
- * code are left out). Key point ids are limited to the question's, one entry per key point.
+ * code are left out). Key point ids are limited to the question's, one entry per key point. With
+ * `conversation` (an interview to grade), each key point also says whether it came after the
+ * interviewer's prompt; without one the schema is v1's.
  *
  * The properties are in the order the judgement should be made: evidence and key points first, then
  * what is missing and what is beyond the bar, then the scores, the verdict and the summary last. Models
  * tend to write fields in schema order, and the instructions list them in the same order, but nothing
  * enforces it.
  */
-export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
+export function evaluationJsonSchemaFor(keyPointIds: readonly string[], { conversation = false } = {}) {
   return object({
     keyPoints: {
       type: "array",
@@ -49,6 +58,8 @@ export function evaluationJsonSchemaFor(keyPointIds: readonly string[]) {
         id: { type: "string", enum: keyPointIds, description: "A key point id from the reference solution." },
         evidence: evidence("that bear on this key point"),
         status: { type: "string", enum: KEY_POINT_STATUSES },
+        // After the status, judged as usual, and before the reason that says so.
+        ...(conversation && { prompted }),
         reason: text(
           "Why this status: starts from what the evidence gives and names only what is still open, consistent with the evidence.",
         ),
@@ -219,6 +230,9 @@ function outputShape(
         id: ids.keyPoint,
         evidence: later.evidence,
         status: z.enum(KEY_POINT_STATUSES),
+        // Asked of the model only when there was an interview (`evaluationJsonSchemaFor`); absent otherwise,
+        // and in evaluations saved before it was asked for.
+        prompted: z.boolean().optional(),
         reason: modelText,
       }),
     ),
@@ -318,12 +332,15 @@ export const storedFollowUpsSchema = z.object({ sessionId: nonEmpty, followUps: 
 /**
  * Validates the model's structured output for a question (throws a ZodError) and normalises it:
  * dimensions in rubric order; key points in the question's order, the first of a repeated id kept.
- * Key points left unassessed after that (only possible through repeats) are logged.
+ * Key points left unassessed after that (only possible through repeats) are logged. A missing key point
+ * never came after a prompt: nothing was addressed.
  */
 export function parseEvaluationOutput(structured: unknown, keyPointIds: readonly string[]): EvaluationOutput {
   const out = evaluationOutputSchemaFor(keyPointIds).parse(structured);
   const byId = new Map<string, EvaluationOutput["keyPoints"][number]>();
-  for (const kp of out.keyPoints) if (!byId.has(kp.id)) byId.set(kp.id, kp);
+  for (const kp of out.keyPoints) {
+    if (!byId.has(kp.id)) byId.set(kp.id, kp.prompted && kp.status === "missing" ? { ...kp, prompted: false } : kp);
+  }
   const unassessed = keyPointIds.filter((id) => !byId.has(id));
   if (unassessed.length) {
     console.warn(`evaluation: the model did not assess key point(s) ${unassessed.join(", ")}; they score as missing`);

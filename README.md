@@ -167,7 +167,7 @@ so a test that sets neither fails instead of calling `claude` or writing to `./d
 
 ## How evaluation runs
 
-"Evaluate" builds a prompt from the question, the reference solution, your diagram
+"Evaluate my attempt" builds a prompt from the question, the reference solution, your diagram
 (extracted as a graph: nodes, connections, labels, free text) and your notes. It runs
 `claude -p --safe-mode --tools "" --output-format json --model <model> --json-schema <schema> --system-prompt <interviewer prompt>`
 with the prompt on stdin and `DATA_DIR/.evaluator/` as the working directory. The
@@ -191,6 +191,19 @@ listed as "Beyond the bar": the interviewer is told not to count it against you,
 the dimension scores (and the 0–100 score computed from them) are the model's, and the
 code does not adjust them.
 
+After a prompt: when there was an interview, a key point you addressed only after the
+interviewer named that specific missing thing or problem ("you have a dual write to
+Kafka") still counts toward its status, but is labelled "after a prompt" in the key
+points and in `evaluation.md`. One such point costs only its own dimension's 4: the
+interviewer is told that dimension can't score 4 on it (it shows as "raised only after
+the interviewer pointed it out" under "Held back by"), so it is capped at 3, while the
+key point's coverage and the other dimensions are judged as usual. Two or more such
+points also rule out Strong hire: a strong-hire candidate drives the design. A good
+answer to generic probing ("how does this scale?") is your own, and scope or numbers
+the interviewer gave as answers are never held against you. Only key points are
+labelled: interview craft such as requirements or estimates written after a check-in
+asked for them is not marked "after a prompt".
+
 Recovery: the previous score stays visible (and counts) while a re-run is running or
 after it fails ("· previous N"), and the previous evaluation stays readable
 (collapsed) during a re-run. After a server restart a stuck run, or a stuck follow-up
@@ -204,11 +217,12 @@ the interviewer" (kept in `debrief.json`). Challenge a gap or a score ("Which ga
 score do you disagree with, and why?"); the interviewer answers with the evaluation,
 your design and the interview in front of it, and concedes where you are right.
 "Re-evaluate with this discussion" re-runs the evaluation with the discussion
-included: it can correct a misreading of something you did write or say, or argue that
-an alternative is valid, but a new design idea raised only in the debrief never counts
-as covered. While it re-runs the discussion waits. Below it, "Interview transcript"
-shows the workspace conversation read-only next to the grading, and the "clarifying
-questions asked" line counts the authored questions you asked.
+included: it can correct a misreading of something you did write or say, argue that
+an alternative is valid, or show that a point marked "after a prompt" was your own, but
+a new design idea raised only in the debrief never counts as covered. While it re-runs
+the discussion waits. Below it, "Interview transcript" shows the workspace conversation
+read-only next to the grading, and the "clarifying questions asked" line counts the
+authored questions you asked.
 
 The review page has a sidebar rail, a sticky section nav with linkable sections,
 Focus (remembered) and Full view, "Legible view" and "Fit whole drawing" for the

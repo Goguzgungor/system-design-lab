@@ -5,6 +5,7 @@ import { formatDuration, isOverTimeLimit } from "@/lib/format";
 import { transcript } from "@/lib/interview/prompt";
 import type { ChatMessage } from "@/lib/interview/types";
 import { candidateBlock } from "@/lib/prompt/candidate-block";
+import { PROMPTED_RULES } from "@/lib/prompt/prompted";
 import { DIMENSIONS, GENERAL_GAP, VERDICTS, type DimensionId, type FeedbackLanguage } from "./types";
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -94,14 +95,20 @@ function clarificationsAsked(input: EvaluationPromptInput): number {
   return [...asked].filter((i) => Number.isInteger(i) && i >= 0 && i < count).length;
 }
 
-/** What the conversation counts for (the spec's G4). */
+/**
+ * What the conversation counts for (the spec's G4). A point addressed only after the interviewer named it
+ * still counts, but costs something visible (gate round 1: a steered attempt scored 100 and Strong hire).
+ */
 const INTERVIEW_RULES = [
   "How the interview conversation counts:",
   "- What the candidate said in the interview counts as their answer, the same as their notes and diagram, and can be quoted as evidence.",
   "- Components, flows and mechanisms the candidate described in the conversation are part of their design for every key point and every rubric dimension, high-level architecture included: judge what they drew, wrote and described as one design. That the diagram doesn't show something they described is never a gap and never lowers a score or a key point's status. Only when the diagram contradicts or misleads about the design they described may a `minor` gap say so.",
   "- Assumptions the interviewer stated or accepted set the scope of this attempt (scale, features in or out, constraints): judge the design against that scope.",
   "- A choice the candidate defended in the conversation is judged on that reasoning: when the reasoning is sound for the requirements and the scope, the choice is a valid alternative, not a gap.",
-  "- Something the candidate addressed only after the interviewer pointed it out still counts, and the reason says so (the key point's reason or the dimension's justification notes that it came after the interviewer's prompt).",
+  ...PROMPTED_RULES,
+  "- A prompted point still counts toward its key point's status, judged as usual (covered or partial). Set that key point's `prompted` to true, and its reason says it came after the interviewer's prompt.",
+  '- The dimension a prompted point belongs to (the one whose description it falls under, for example reliability for a failure mode the interviewer pointed out) can\'t score 4 on its basis: list it in that dimension\'s `shortcomings` as "… raised only after the interviewer pointed it out", with the key point\'s id as its basis.',
+  "- A strong-hire candidate drives the design: two or more prompted points rule out strong-hire.",
   "- Never quote the interviewer's lines as evidence: only the candidate's own words are evidence.",
 ];
 
@@ -123,6 +130,9 @@ const DEBRIEF_RULES = [
   "- New design ideas raised only in the debrief never count as covered: they are not part of the design, so they never change a key point's status, a gap or a score. Never quote the debrief as evidence.",
   "- The interviewer's replies in the debrief are opinions, not evidence: check every claim yourself.",
 ];
+/** With an interview (where a point can have been prompted), what the debrief may say about it. */
+const DEBRIEF_PROMPTED_RULE =
+  "- The debrief can show that a key point marked as prompted was the candidate's own (they had it before the interviewer named it, or it answered generic probing): check it against the interview conversation with the definition above.";
 
 export function buildEvaluationPrompt(input: EvaluationPromptInput): string {
   const { question: q, notes, elapsedSeconds } = input;
@@ -190,20 +200,32 @@ export function buildEvaluationPrompt(input: EvaluationPromptInput): string {
   const evidence = said
     ? "a short verbatim quote (a phrase or a line) of the candidate's notes or diagram, or of one of their own messages in the interview conversation, or an empty string only after searching every notes section, the diagram and their messages and finding nothing"
     : "a short verbatim quote (a phrase or a line) of the candidate's notes or diagram, or an empty string only after searching every notes section and the diagram and finding nothing";
+  // What a prompted point costs, where each field is written; nothing without an interview (v1's prompt).
+  const prompted = said
+    ? {
+        keyPoint:
+          " Then `prompted`: true only for a point that is prompted as defined above, false otherwise (always false for a missing key point).",
+        reason: "; for a prompted point it says it came after the interviewer's prompt",
+        dimension:
+          ' A key point marked `prompted` is a shortcoming of the dimension it belongs to ("… raised only after the interviewer pointed it out", its basis the key point\'s id), so that dimension scores at most 3.',
+        verdict:
+          " A strong-hire candidate drives the design: with two or more key points marked `prompted`, the verdict is not strong-hire.",
+      }
+    : { keyPoint: "", reason: "", dimension: "", verdict: "" };
   out.push("# Instructions", "");
   if (said) out.push(...INTERVIEW_RULES, "");
-  if (debrief) out.push(...DEBRIEF_RULES, "");
+  if (debrief) out.push(...DEBRIEF_RULES, ...(said ? [DEBRIEF_PROMPTED_RULE] : []), "");
   out.push(
     "Fill in the JSON schema, in this order (the scores come after the evidence, the gaps and the bar are settled):",
-    `- \`keyPoints\`: exactly one entry per key point of the reference, using these ids verbatim: ${q.keyPoints.map((k) => k.id).join(", ")}. Fill \`evidence\` first: ${evidence}. Then the status, judged against the key point's description: what it asks for (any one of the alternatives it lists) is at the bar. \`covered\` = all of that is addressed (the reference's way or a valid alternative); reference specifics the description does not ask for are not needed. \`partial\` = some of it is addressed, or it is hand-waved. \`missing\` = ${said ? "nothing in the notes, the diagram or the interview conversation addresses it" : "nothing in the notes or diagram addresses it"}. The reason starts from what the evidence gives and names only what is still open; it must agree with the evidence. Numbers, targets or option names that appear only in the reference (not in the problem, the clarifying answers or this key point's description) are never in what you say is missing.`,
+    `- \`keyPoints\`: exactly one entry per key point of the reference, using these ids verbatim: ${q.keyPoints.map((k) => k.id).join(", ")}. Fill \`evidence\` first: ${evidence}. Then the status, judged against the key point's description: what it asks for (any one of the alternatives it lists) is at the bar. \`covered\` = all of that is addressed (the reference's way or a valid alternative); reference specifics the description does not ask for are not needed. \`partial\` = some of it is addressed, or it is hand-waved. \`missing\` = ${said ? "nothing in the notes, the diagram or the interview conversation addresses it" : "nothing in the notes or diagram addresses it"}.${prompted.keyPoint} The reason starts from what the evidence gives and names only what is still open; it must agree with the evidence${prompted.reason}. Numbers, targets or option names that appear only in the reference (not in the problem, the clarifying answers or this key point's description) are never in what you say is missing.`,
     "- `strengths`: 1-5 specific strengths.",
     `- \`gaps\`: what is expected at this level in ${interview} and is missing or wrong, most important first. Anything a key point's description asks for is expected: when it is missing, it goes here, never in \`beyondTheBar\`. Each gap names its \`keyPoint\` first: the id of the key point whose description asks for what is missing, or \`${GENERAL_GAP}\` for interview craft that a rubric dimension's description below asks for${said ? ` (drawing everything the candidate described is not interview craft: a \`${GENERAL_GAP}\` gap never says the diagram omits something they described in the interview)` : ""}. Anything tied to neither is beyond the bar: it goes in \`beyondTheBar\` if worth learning, never here. Each gap's \`evidence\`: ${evidence}. When the quote is non-empty, the detail starts from what it gives and names only what it leaves open; never call the quoted thing missing or unspecified. Numbers, targets or option names that appear only in the reference (not in the problem, the clarifying answers or the key point's description) are never in what you say is missing. Severity \`critical\` = the design fails a core requirement, \`major\` = a significant weakness an interviewer would press on, \`minor\` = polish.`,
     `- \`beyondTheBar\`: depth from the reference that no key point's description and no rubric dimension's description asks for, that a strong candidate would not be expected to give in ${interview} at this level, and that this candidate did not give. It is for learning: items here never lower a score, a key point's status or the verdict, and never appear in \`gaps\` too. Empty when there is none.`,
     "- `validAlternatives`: choices that differ from the reference but are sound; empty when there are none.",
-    `- \`dimensions\`: exactly one entry per dimension below, each id once, judged against the dimension's description. List the dimension's \`shortcomings\` first: each names what is lacking, in the candidate's terms, and its \`basis\`: the id of a key point, or the exact title of one of your gaps. For interview craft the basis is the title of the \`general\` gap you wrote for it; \`general\` alone backs nothing. A shortcoming you cannot back this way is beyond the bar: leave it out. Then the score: 1 = missing, 2 = weak, 3 = solid, 4 = excellent, against what this interview expects at this level. The score reflects only the shortcomings listed; a score below 4 needs at least one. Then the justification, one paragraph citing the candidate's components, connections or notes. The justification mentions only the shortcomings listed. It must agree with the key point evidence and the gaps above and describe the design in the candidate's terms, not the reference's: never claim a component, API or concept is absent when the diagram or notes contain it under another name${said ? " or the candidate described it in the interview" : ""}.`,
+    `- \`dimensions\`: exactly one entry per dimension below, each id once, judged against the dimension's description. List the dimension's \`shortcomings\` first: each names what is lacking, in the candidate's terms, and its \`basis\`: the id of a key point, or the exact title of one of your gaps. For interview craft the basis is the title of the \`general\` gap you wrote for it; \`general\` alone backs nothing. A shortcoming you cannot back this way is beyond the bar: leave it out.${prompted.dimension} Then the score: 1 = missing, 2 = weak, 3 = solid, 4 = excellent, against what this interview expects at this level. The score reflects only the shortcomings listed; a score below 4 needs at least one. Then the justification, one paragraph citing the candidate's components, connections or notes. The justification mentions only the shortcomings listed. It must agree with the key point evidence and the gaps above and describe the design in the candidate's terms, not the reference's: never claim a component, API or concept is absent when the diagram or notes contain it under another name${said ? " or the candidate described it in the interview" : ""}.`,
     ...DIMENSIONS.map((d) => `  - \`${d.id}\` (${d.label}): ${(said && SAID_BARS[d.id]) || d.bar}`),
     "- `followUpQuestions`: 3-5 questions you would ask next, probing the weakest or most interesting parts of this design.",
-    `- \`verdict\`: one of ${VERDICTS.join(", ")}, for a candidate at the level this ${q.difficulty} question targets, judged against what ${interview} expects.`,
+    `- \`verdict\`: one of ${VERDICTS.join(", ")}, for a candidate at the level this ${q.difficulty} question targets, judged against what ${interview} expects.${prompted.verdict}`,
     "- `summary`: 2-4 sentences.",
     "",
     "Justifications, key point reasons and the summary never cite anything you put in `beyondTheBar` as a shortcoming. The summary names only shortcomings that a key point or a gap backs.",

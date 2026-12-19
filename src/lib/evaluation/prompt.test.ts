@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { NoteSection } from "@/lib/attempts/types";
 import { parseQuestion } from "@/lib/content/parse";
 import type { ChatMessage } from "@/lib/interview/types";
+import { PROMPTED_RULES } from "@/lib/prompt/prompted";
 import { buildEvaluationPrompt, buildFollowUpPrompt, buildSystemPrompt } from "./prompt";
 import { evaluationJsonSchemaFor } from "./schema";
 import { DIMENSIONS } from "./types";
@@ -209,14 +211,63 @@ describe("buildEvaluationPrompt with the interview conversation", () => {
     expect(section).toContain("Have you thought about the read path?");
   });
 
-  it("gives the four fair-grading rules for the conversation", () => {
+  it("gives the fair-grading rules for the conversation", () => {
     const instructions = instructionsOf(withInterview);
     expect(instructions).toMatch(/What the candidate said in the interview counts as their answer[^.\n]*and can be quoted as evidence/);
     expect(instructions).toMatch(/Assumptions the interviewer stated or accepted set the scope of this attempt/);
     expect(instructions).toMatch(/A choice the candidate defended in the conversation is judged on that reasoning/);
-    expect(instructions).toMatch(
-      /Something the candidate addressed only after the interviewer pointed it out still counts, and the reason says so/,
+    // Superseded by the prompted-point rules: "still counts" alone let a steered attempt score 100.
+    expect(instructions).not.toMatch(/still counts, and the reason says so/);
+  });
+
+  it("defines a prompted point narrowly: the interviewer named the specific missing thing, and the candidate addressed it only afterwards", () => {
+    const instructions = instructionsOf(withInterview);
+    for (const rule of PROMPTED_RULES) expect(instructions).toContain(rule);
+    const rules = PROMPTED_RULES.join("\n");
+    expect(rules).toMatch(
+      /only when the interviewer named the specific missing thing or problem \(for example "you have a dual write to Kafka" or "what holds the room while payment runs\?"\) and the candidate addressed it only afterwards/,
     );
+    // When the conversation doesn't show it came afterwards, it is the candidate's own.
+    expect(rules).toMatch(/had already written, drawn or said it before the interviewer named it, or doesn't show that it came only afterwards, it is their own/);
+    // Generic probing is normal interviewing.
+    expect(rules).toMatch(
+      /Generic probing \("walk me through failure handling", "how does this scale\?"\) is normal interviewing: a good answer to it is the candidate's own, not prompted/,
+    );
+    // Interviewer-given scope (gate round 1 held a default the interviewer gave against Requirements).
+    expect(rules).toMatch(
+      /Scope and facts the interviewer gave as answers \(clarifications, assumptions, numbers\) are never held against the candidate, in Requirements or anywhere else: they set the scope/,
+    );
+  });
+
+  it("makes a prompted point cost something visible: still counted, labelled, no 4 on its basis, and several rule out strong-hire", () => {
+    const instructions = instructionsOf(withInterview);
+    expect(instructions).toMatch(
+      /A prompted point still counts toward its key point's status, judged as usual \(covered or partial\)\. Set that key point's `prompted` to true, and its reason says it came after the interviewer's prompt/,
+    );
+    expect(instructions).toMatch(
+      /The dimension a prompted point belongs to \(the one whose description it falls under, for example reliability for a failure mode the interviewer pointed out\) can't score 4 on its basis: list it in that dimension's `shortcomings` as "… raised only after the interviewer pointed it out", with the key point's id as its basis/,
+    );
+    expect(instructions).toMatch(/A strong-hire candidate drives the design: two or more prompted points rule out strong-hire/);
+    // Where each field is written, the same rules.
+    const line = (field: string) => instructions.split("\n").find((l) => l.startsWith(`- \`${field}\``)) ?? "";
+    expect(line("keyPoints")).toMatch(
+      /Then the status[\s\S]*Then `prompted`: true only for a point that is prompted as defined above, false otherwise \(always false for a missing key point\)\. The reason starts from what the evidence gives/,
+    );
+    expect(line("keyPoints")).toMatch(/for a prompted point it says it came after the interviewer's prompt/);
+    expect(line("dimensions")).toMatch(
+      /A key point marked `prompted` is a shortcoming of the dimension it belongs to \("… raised only after the interviewer pointed it out", its basis the key point's id\), so that dimension scores at most 3/,
+    );
+    expect(line("verdict")).toMatch(/with two or more key points marked `prompted`, the verdict is not strong-hire/);
+  });
+
+  it("lets the debrief show that a point marked as prompted was the candidate's own", () => {
+    const instructions = instructionsOf(buildEvaluationPrompt({ ...base, interview, debrief }));
+    expect(instructions).toMatch(
+      /The debrief can show that a key point marked as prompted was the candidate's own \(they had it before the interviewer named it, or it answered generic probing\): check it against the interview conversation with the definition above/,
+    );
+    // Without an interview nothing can have been prompted: no such rule.
+    const debriefOnly = instructionsOf(buildEvaluationPrompt({ ...base, interview: [], debrief }));
+    expect(debriefOnly).not.toMatch(/prompted/);
   });
 
   it("counts a design described in the conversation for every key point and dimension, architecture included, drawn or not", () => {
@@ -288,8 +339,24 @@ describe("buildEvaluationPrompt with the interview conversation", () => {
       expect(p).not.toContain("<candidate_message>");
       expect(p).not.toMatch(/stated or accepted set the scope/);
       expect(p).not.toMatch(/raised only in the debrief/);
+      expect(p).not.toMatch(/prompted|after a prompt|pointed it out/);
     }
     expect(withInterview).not.toContain("# Debrief after the previous evaluation");
+  });
+
+  it("keeps an attempt without a conversation on v1's prompts and JSON schema, byte for byte", () => {
+    // Hashes of the prompts as they were before the prompted-point rules (765501e); any change to them
+    // changes what v1 attempts are graded with.
+    const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+    const ids = question.keyPoints.map((k) => k.id);
+    expect(sha(buildEvaluationPrompt({ question, graphText, notes, elapsedSeconds: 1500, revealedClarifications: [0, 2], interview: [] }))).toBe(
+      "27506b62b1e7647ca4718d8a57b23b77cd99a02105fcfc0a12b0f300ca735eeb",
+    );
+    expect(sha(buildSystemPrompt("en"))).toBe("a03ebfd91e110dcdba58b9fdb8592911cb52398a1485ad72e5f3bdc36678afd3");
+    expect(sha(buildSystemPrompt("tr"))).toBe("9d96bc53112bf3ad0a656dffdd0110b4f8e4919d0a0082df0dc8c2f352eebf39");
+    expect(sha(JSON.stringify(evaluationJsonSchemaFor(ids)))).toBe(
+      "7eeb35e749aa1fd54fa5d63c5e0e3e7b1b6c2e1cc362d7c3603b89a3796e3122",
+    );
   });
 
   it("counts the authored clarifying questions asked: revealed ones and those picked in the conversation, once each", () => {

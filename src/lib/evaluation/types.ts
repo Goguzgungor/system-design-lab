@@ -96,10 +96,16 @@ export interface EvaluationResult {
   verdict: Verdict;
   /** `shortcomings` is absent in evaluations saved before it was asked for. */
   dimensions: { id: DimensionId; score: RubricScore; justification: string; shortcomings?: Shortcoming[] }[];
-  /** `quotedFrom` is there only with `verbatim: true`, and absent in evaluations saved before it was recorded. */
+  /**
+   * `quotedFrom` is there only with `verbatim: true`, and absent in evaluations saved before it was recorded.
+   * `prompted`: the candidate addressed the point only after the interviewer named it (`PROMPTED_RULES`),
+   * shown as "after a prompt"; never true beside `missing`. Asked for only when there was an interview, so
+   * absent without one and in evaluations saved before it was asked for.
+   */
   keyPoints: {
     id: string;
     status: KeyPointStatus;
+    prompted?: boolean;
     reason: string;
     evidence?: Evidence;
     verbatim?: Verbatim;
@@ -140,7 +146,8 @@ export interface EvaluationResult {
    */
   unexplainedScores?: { dimension: DimensionId; score: RubricScore }[];
   /**
-   * Shortcomings backed by a key point the same evaluation marked `covered`: a contradiction, recorded by
+   * Shortcomings backed by a key point the same evaluation marked `covered` (and not `prompted`, where the
+   * shortcoming is what the prompt costs): a contradiction, recorded by
    * `backShortcomings` for debugging the grader, never shown. Absent in evaluations saved before it was.
    */
   shortcomingsOnCoveredKeyPoints?: { dimension: DimensionId; what: string; basis: string }[];

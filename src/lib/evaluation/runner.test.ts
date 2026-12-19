@@ -516,6 +516,25 @@ describe("startEvaluation with the conversation", () => {
     expect((await getEvaluation(SLUG, a.id))?.gradedInterview).toBe(true);
   });
 
+  it("asks which key points came after the interviewer's prompt only with an interview, and keeps the answer", async () => {
+    const jsonSchema = ({ args }: { args: string[] }) => args[args.indexOf("--json-schema") + 1];
+    const plain = await finishedAttempt();
+    await startEvaluation(SLUG, plain.id);
+    expect((await settled(plain.id)).status).toBe("done");
+    expect(jsonSchema((await calls())[0])).not.toContain('"prompted"');
+    expect((await getEvaluation(SLUG, plain.id))?.keyPoints.some((k) => "prompted" in k)).toBe(false);
+
+    const a = await finishedAttempt();
+    await appendMessages(SLUG, a.id, "interview", interview);
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect(JSON.parse(jsonSchema((await calls())[1])).properties.keyPoints.items.required).toContain("prompted");
+    // The fake marks the first key point (covered) as prompted.
+    const keyPoints = (await getEvaluation(SLUG, a.id))?.keyPoints ?? [];
+    expect(keyPoints.map((k) => k.prompted)).toEqual(keyPoints.map((_, i) => i === 0));
+    expect(await fs.readFile(path.join(attemptDir(SLUG, a.id), "evaluation.md"), "utf8")).toContain("Covered (after a prompt)");
+  });
+
   it("records no unread thread when every thread could be read, or there is none", async () => {
     const a = await finishedAttempt();
     await appendMessages(SLUG, a.id, "interview", interview);

@@ -59,10 +59,12 @@ function evaluation() {
       justification: `Justification for ${id}.`,
     })),
     // Covered points quote "Redis" (word for word in a diagram with a Redis node), partial ones paraphrase.
+    // Asked whether each came after the interviewer's prompt (only with an interview): the first did.
     keyPoints: keyPointIds.map((id, i) => ({
       id,
       evidence: { covered: "Redis", partial: `Notes on ${id}`, missing: "" }[statuses[i % 3]],
       status: statuses[i % 3],
+      ...(schema.properties.keyPoints.items.properties.prompted && { prompted: i === 0 }),
       reason: `Reason for ${id}.`,
     })),
     strengths: ["Clear separation of the read and write paths."],

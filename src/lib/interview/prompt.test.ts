@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { NoteSection } from "@/lib/attempts/types";
 import { parseQuestion } from "@/lib/content/parse";
 import type { ExtractedGraph } from "@/lib/canvas/extract";
+import { PROMPTED_RULES } from "@/lib/prompt/prompted";
 import {
   buildDebriefTurnPrompt,
   buildGapsPrompt,
@@ -208,6 +209,16 @@ describe("buildDebriefTurnPrompt", () => {
     // drawn or described, and drawing everything described is not interview craft.
     expect(prompt).toMatch(/high-level architecture included \(its components and data flow count whether drawn or described\)/);
     expect(prompt).toMatch(/Drawing everything they described is not interview craft, so a craft gap about it is a misreading too/);
+  });
+
+  it("judges a point marked “after a prompt” by the evaluation's own definition, when there was an interview", () => {
+    for (const rule of PROMPTED_RULES) expect(prompt).toContain(`  ${rule}`);
+    expect(prompt).toMatch(
+      /When the candidate shows that a point marked "after a prompt" was their own \(they had it before you named it, or it answered generic probing\), or that the evaluation held scope or facts you gave against them, that is a misreading: say so/,
+    );
+    // No interview, nothing can have been prompted: the debrief prompt stays as it was.
+    const p = buildDebriefTurnPrompt({ question, notes, graphText, interview: [], evaluationMarkdown, messages: debrief });
+    expect(p).not.toMatch(/after a prompt|prompted/);
   });
 
   it("lets the interviewer refer to the reference, which the candidate now sees", () => {
