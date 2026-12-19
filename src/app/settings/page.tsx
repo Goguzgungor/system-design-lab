@@ -13,7 +13,7 @@ export default function SettingsPage() {
       <header>
         <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          How the AI interviewer evaluates your attempts. Changes are saved at once.
+          How the AI interviewer talks with you and evaluates your attempts. Changes are saved at once.
         </p>
       </header>
       <Suspense fallback={<Skeleton className="h-60 rounded-xl" />}>

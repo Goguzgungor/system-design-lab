@@ -12,6 +12,10 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { toast } from "sonner";
+import { useEvaluatorStatus } from "@/components/evaluator-status";
+import { InterviewPanel, type InterviewPanelHandle } from "@/components/interview/interview-panel";
+import { useConversation } from "@/components/interview/use-conversation";
+import { useInterviewerNotices } from "@/components/interview/use-interviewer-notices";
 import { DifficultyBadge } from "@/components/questions/difficulty-badge";
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -24,9 +28,13 @@ import {
   patchAttemptRequest,
   saveSceneRequest,
 } from "@/lib/api/attempts-client";
+import { getSettingsRequest } from "@/lib/api/evaluation-client";
 import { MAX_ELAPSED_SECONDS, type NoteSection, type StoredScene } from "@/lib/attempts/types";
 import type { Difficulty } from "@/lib/content/constants";
 import type { QA } from "@/lib/content/parse";
+import { CHECK_IN_TICK_MS, shouldCheckIn } from "@/lib/interview/checkin-policy";
+import type { ChatMessage, CheckInFrequency, ConversationState } from "@/lib/interview/types";
+import { workSignature } from "@/lib/interview/work-signature";
 import { attemptHref, questionHref, reviewHref } from "@/lib/routes";
 import type { AttemptFields } from "@/lib/workspace/attempt-patch";
 import { SaveRejectedError } from "@/lib/workspace/save-queue";
@@ -37,7 +45,6 @@ import { Canvas, type CanvasHandle } from "./canvas";
 import { FinishDialog, SaveStatus, SceneConflictNotice } from "./header-controls";
 import { NotesPanel } from "./notes-panel";
 import { Palette, type PaletteComponent } from "./palette";
-import { ProblemPanel } from "./problem-panel";
 import { attemptJson, createSaveQueues, type SceneConflict, useSaveState, useSceneConflict } from "./save-queues";
 import { Timer, useStopwatch } from "./timer";
 import { usePaletteHidden } from "./use-palette-hidden";
@@ -71,13 +78,13 @@ const ELAPSED_SAVE_INTERVAL_MS = 15_000;
 const storableSeconds = (seconds: number) => Math.min(seconds, MAX_ELAPSED_SECONDS);
 
 /**
- * Width of the problem and notes panel. With the 176 px palette and the 56 px sidebar rail, this keeps
+ * Width of the interview and notes panel. With the 176 px palette and the 56 px sidebar rail, this keeps
  * the canvas at least 730 px wide in a 1280 px window: narrower, Excalidraw switches to its phone layout.
  */
 const SIDE_PANEL_WIDTH = 300;
 const SIDE_PANEL_MIN_WIDTH = 260;
 
-/** Whether the problem and notes panel is hidden, kept so a reload shows the canvas where it was. */
+/** Whether the interview and notes panel is hidden, kept so a reload shows the canvas where it was. */
 const SIDE_COLLAPSED_KEY = "sdl:workspace-side-collapsed";
 
 function readSideCollapsed(): boolean {
@@ -96,10 +103,28 @@ function writeSideCollapsed(collapsed: boolean): void {
   }
 }
 
+/** A turn waits at most this long for the latest work to be saved; then it goes ahead with what is stored. */
+const SAVE_BEFORE_TURN_MS = 4_000;
+
+/** When the interviewer last said something, in ms; null when it hasn't yet. */
+function lastInterviewerAt(messages: readonly ChatMessage[]): number | null {
+  let last: number | null = null;
+  for (const m of messages) {
+    const at = m.role === "interviewer" ? Date.parse(m.at) : NaN;
+    if (!Number.isNaN(at) && (last === null || at > last)) last = at;
+  }
+  return last;
+}
+
+/** The authored clarifying questions asked in the conversation. */
+const clarificationsAsked = (messages: readonly ChatMessage[]) => [
+  ...new Set(messages.flatMap((m) => (m.kind === "clarification" && m.clarification !== undefined ? [m.clarification] : []))),
+];
+
 /**
- * The practice workspace: problem and clarifying questions, notes, the Excalidraw canvas with the
- * component palette, a timer, and autosave. Nothing typed or drawn is lost on refresh or close: changes
- * save about a second after they happen, and whatever is unsaved when the page is unloaded or the tab is
+ * The practice workspace: the interview (the problem, the conversation with the interviewer and the
+ * clarifying questions), notes, the Excalidraw canvas with the component palette, a timer, and autosave.
+ * Nothing typed or drawn is lost on refresh or close: changes save about a second after they happen, and whatever is unsaved when the page is unloaded or the tab is
  * hidden is also sent with `navigator.sendBeacon` / a keepalive request, and kept as a draft in the tab
  * (a reload can render before that request lands; the reloaded page applies the draft).
  *
@@ -110,20 +135,29 @@ function writeSideCollapsed(collapsed: boolean): void {
  * own (drawn while the server was unreachable, say), they are never dropped silently: they can be copied
  * to a new attempt, and reloading or leaving asks first.
  *
+ * The interviewer checks in now and then while the attempt is open (see `shouldCheckIn`), and a message
+ * that arrives out of view raises a toast and a dot on the panel's toggle.
+ *
  * With Cache Components, Next keeps a page you navigate away from mounted but hidden (React Activity):
  * effects clean up on hide and run again when you come back, so everything below is written to survive
- * hide/show cycles (see also `Canvas`).
+ * hide/show cycles (see also `Canvas`). The conversation stops reading and the check-ins stop while
+ * hidden, and catch up when shown.
  */
 export function Workspace({
   question,
   attempt,
   scene,
   components,
+  conversation: initialConversation,
+  checkIns,
 }: {
   question: WorkspaceQuestion;
   attempt: WorkspaceAttempt;
   scene: StoredScene | null;
   components: PaletteComponent[];
+  /** The interview thread as the page loaded it (a reply may be running). */
+  conversation: ConversationState;
+  checkIns: CheckInFrequency;
 }) {
   const { slug } = question;
   const attemptId = attempt.id;
@@ -131,7 +165,6 @@ export function Workspace({
   const stopwatch = useStopwatch(attempt.elapsedSeconds);
   const [canvas, setCanvas] = useState<CanvasHandle | null>(null);
   const [notes, setNotes] = useState(attempt.notes);
-  const [revealed, setRevealed] = useState(attempt.revealedClarifications);
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [paletteHidden, setPaletteHidden] = usePaletteHidden();
   const [confirmed, setConfirmed] = useState(false);
@@ -180,7 +213,6 @@ export function Workspace({
     setShownDraft(draft);
     const patch = draft.attempt;
     if (patch?.notes) setNotes((current) => ({ ...current, ...patch.notes }));
-    if (patch?.revealedClarifications) setRevealed(patch.revealedClarifications);
   }
 
   // The latest notes and clarifications, for saves that happen outside rendering.
@@ -211,8 +243,11 @@ export function Workspace({
     draftStore.save(unsaved && { ...unsaved, ...queues.sceneOrigin() });
   }, [queues, draftStore]);
 
+  // The drawing as last reported (or as the page or the draft opened it), for "has the work changed?".
+  const elementsRef = useRef<readonly unknown[]>(scene?.elements ?? []);
   const onSceneChange = useCallback(
     (next: StoredScene) => {
+      elementsRef.current = next.elements;
       if (!closedRef.current) queues.scene.push(next);
     },
     [queues],
@@ -225,11 +260,14 @@ export function Workspace({
     pushAttempt();
   }
 
-  function changeRevealed(next: number[]) {
-    fieldsRef.current = { ...fieldsRef.current, revealedClarifications: next };
-    setRevealed(next);
-    pushAttempt();
-  }
+  /** The clarifying questions asked so far, kept with the attempt as in v1 (only ever added to). */
+  const changeRevealed = useCallback(
+    (next: number[]) => {
+      fieldsRef.current = { ...fieldsRef.current, revealedClarifications: next };
+      pushAttempt();
+    },
+    [pushAttempt],
+  );
 
   // Timer: saved when it starts or stops, and every 15 s while it runs.
   useEffect(() => {
@@ -263,6 +301,7 @@ export function Workspace({
     }
     if (draft.scene) {
       queues.scene.push(draft.scene);
+      elementsRef.current = draft.scene.elements;
       // Saves as the tab that wrote the draft, the page before a reload (the drawing its beacon may have
       // stored since is its own, not another tab's), unless that tab is still open: a duplicated browser
       // tab copies the drafts of the original. Asking takes a moment; the drawing is saved a second
@@ -508,6 +547,139 @@ export function Workspace({
     if (readSideCollapsed()) sidePanelRef.current?.collapse();
   }, [sidePanelRef]);
 
+  // The interview. Each turn first saves the work, so the interviewer reads the latest notes and drawing.
+  const evaluator = useEvaluatorStatus();
+  const interviewerReady = evaluator.check.state === "checked" && evaluator.check.status.available;
+  // This tab's last check-in (asked for, whether or not the interviewer spoke), the work as the
+  // interviewer last read it (any turn reads it), and check-ins failed in a row.
+  const checkInsRef = useRef({ lastAt: null as number | null, lastSignature: null as string | null, failed: 0 });
+  const workNow = useCallback(() => workSignature(fieldsRef.current.notes, elementsRef.current), []);
+  const conversation = useConversation(slug, attemptId, "interview", initialConversation, {
+    beforeTurn: async () => {
+      if (closedRef.current) return;
+      checkInsRef.current.lastSignature = workNow();
+      await Promise.race([saveNow(), new Promise((resolve) => window.setTimeout(resolve, SAVE_BEFORE_TURN_MS))]);
+    },
+    onTurnEnd: (turn, ok) => {
+      const memory = checkInsRef.current;
+      if (ok) memory.failed = 0;
+      else if (turn === "checkin") memory.failed += 1;
+    },
+  });
+  const messages = conversation.state.messages;
+
+  // The check-in setting may change on the Settings page while Next keeps this page hidden: it is read
+  // again each time the page is shown (not the first time: the page just loaded it).
+  const [checkInFrequency, setCheckInFrequency] = useState(checkIns);
+  const [checkInsProp, setCheckInsProp] = useState(checkIns);
+  if (checkIns !== checkInsProp) {
+    setCheckInsProp(checkIns);
+    setCheckInFrequency(checkIns);
+  }
+  const settingsShownRef = useRef(false);
+  useEffect(() => {
+    if (!settingsShownRef.current) {
+      settingsShownRef.current = true;
+      return;
+    }
+    const controller = new AbortController();
+    getSettingsRequest(controller.signal).then(
+      (settings) => {
+        if (!controller.signal.aborted) setCheckInFrequency(settings.checkIns);
+      },
+      () => {
+        // Server unreachable: keep the frequency known so far.
+      },
+    );
+    return () => controller.abort();
+  }, []);
+
+  // A clarifying question asked in the conversation (here or in another tab) counts as revealed, as in v1.
+  useEffect(() => {
+    if (closedRef.current) return;
+    const current = fieldsRef.current.revealedClarifications;
+    const added = clarificationsAsked(messages).filter((index) => !current.includes(index));
+    if (added.length) changeRevealed([...current, ...added]);
+  }, [messages, changeRevealed]);
+
+  // Check-ins: every 30 s, the policy decides whether the interviewer takes a look. Not on a finished
+  // attempt or a drawing changed in another tab; not while the page is hidden (the effect is cleaned up).
+  // Only when the work changed since the interviewer last read it (a reply reads it too), or, before
+  // that, since the attempt was opened here.
+  const composingRef = useRef(false);
+  const latestRef = useRef({ conversation, interviewerReady });
+  useLayoutEffect(() => {
+    latestRef.current = { conversation, interviewerReady };
+  });
+  const openedAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (openedAtRef.current === null) {
+      openedAtRef.current = Date.now();
+      checkInsRef.current.lastSignature = workNow();
+    }
+    const frequency = checkInFrequency;
+    if (frequency === "off") return;
+    const openedAt = openedAtRef.current;
+    const timer = window.setInterval(() => {
+      if (closedRef.current || queues.sceneConflict !== "none") return;
+      const { conversation: current, interviewerReady: available } = latestRef.current;
+      const memory = checkInsRef.current;
+      const now = Date.now();
+      const signature = workNow();
+      const go = shouldCheckIn({
+        now,
+        frequency,
+        openedAt,
+        lastInterviewerAt: lastInterviewerAt(current.state.messages),
+        lastCheckInAt: memory.lastAt,
+        signature,
+        lastCheckInSignature: memory.lastSignature,
+        pending: current.state.pending !== null || current.busy,
+        paused: stopwatch.isPausedBy("user"),
+        visible: document.visibilityState === "visible",
+        composing: composingRef.current,
+        available,
+        failedCheckIns: memory.failed,
+      });
+      if (!go) return;
+      memory.lastAt = now;
+      memory.lastSignature = signature;
+      void current.checkIn();
+    }, CHECK_IN_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [checkInFrequency, queues, stopwatch, workNow]);
+
+  // An interviewer message out of view (panel hidden, conversation scrolled up, tab in the background)
+  // raises a toast and a dot on the panel's toggle until it is seen.
+  const interviewRef = useRef<InterviewPanelHandle>(null);
+  const sideCollapsedRef = useRef(false);
+  const interviewInView = useCallback(
+    () =>
+      !sideCollapsedRef.current &&
+      document.visibilityState === "visible" &&
+      (interviewRef.current?.isAtBottom() ?? true),
+    [],
+  );
+  const showInterviewMessage = useCallback(
+    (id: string) => {
+      const panel = sidePanelRef.current;
+      if (panel?.isCollapsed()) panel.expand();
+      // Once the panel has its size back.
+      window.requestAnimationFrame(() => {
+        interviewRef.current?.showMessage(id);
+        interviewRef.current?.focusComposer();
+      });
+    },
+    [sidePanelRef],
+  );
+  const notices = useInterviewerNotices({
+    key: attemptId,
+    messages,
+    inView: interviewInView,
+    onOpen: showInterviewMessage,
+    enabled: !finished,
+  });
+
   // Hiding the palette while its search (or a component) has focus would drop the focus to the page:
   // it moves to the strip that brings the palette back, and from there to the search when it does.
   // Focus elsewhere (the canvas, the notes, the header button) stays where it is.
@@ -598,7 +770,7 @@ export function Workspace({
     }
   }
 
-  const sideToggleLabel = sideCollapsed ? "Show problem and notes" : "Hide problem and notes";
+  const sideToggleLabel = sideCollapsed ? "Show interview and notes" : "Hide interview and notes";
   const paletteToggleLabel = paletteHidden ? "Show components" : "Hide components";
 
   return (
@@ -621,16 +793,25 @@ export function Workspace({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={sideToggleLabel}
+                aria-label={notices.unseen ? `${sideToggleLabel} (new message from the interviewer)` : sideToggleLabel}
                 aria-keyshortcuts="Control+\ Meta+\"
                 aria-expanded={!sideCollapsed}
                 onClick={toggleSidePanel}
+                className="relative"
               />
             }
           >
             {sideCollapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
+            {notices.unseen && (
+              <span
+                aria-hidden
+                className="absolute top-1 right-1 size-2 rounded-full bg-sky-500 ring-2 ring-background dark:bg-sky-400"
+              />
+            )}
           </TooltipTrigger>
-          <TooltipContent side="bottom">{sideToggleLabel} (Ctrl/⌘ \)</TooltipContent>
+          <TooltipContent side="bottom">
+            {sideToggleLabel} (Ctrl/⌘ \){notices.unseen && " · new message from the interviewer"}
+          </TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger
@@ -686,17 +867,33 @@ export function Workspace({
           collapsedSize={0}
           onResize={(size) => {
             const collapsed = size.inPixels === 0;
+            const wasCollapsed = sideCollapsedRef.current;
+            sideCollapsedRef.current = collapsed;
             setSideCollapsed(collapsed);
             if (sideRestoredRef.current) writeSideCollapsed(collapsed);
+            // Shown again with a message waiting: bring it into view.
+            if (wasCollapsed && !collapsed && notices.unseen) {
+              const id = notices.unseen;
+              window.requestAnimationFrame(() => interviewRef.current?.showMessage(id));
+              notices.markSeen();
+            }
           }}
         >
           <ResizablePanelGroup orientation="vertical">
-            <ResizablePanel id={`${panelIds}problem`} defaultSize="45%" minSize={96}>
-              <ProblemPanel
+            {/* The conversation is the main thing to do here, so it gets most of the height. */}
+            <ResizablePanel id={`${panelIds}interview`} defaultSize="62%" minSize={180}>
+              <InterviewPanel
+                ref={interviewRef}
                 problem={question.problem}
                 clarifications={question.clarifyingQuestions}
-                revealed={revealed}
-                onRevealedChange={changeRevealed}
+                conversation={conversation}
+                available={!evaluator.unavailable}
+                onDraftChange={(hasText) => {
+                  composingRef.current = hasText;
+                }}
+                onAtBottomChange={(atBottom) => {
+                  if (atBottom && interviewInView()) notices.markSeen();
+                }}
               />
             </ResizablePanel>
             <ResizableHandle />

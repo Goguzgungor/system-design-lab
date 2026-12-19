@@ -7,7 +7,10 @@ import { ComponentIcon } from "@/components/workspace/component-icon";
 import { Workspace, WorkspaceSkeleton } from "@/components/workspace/workspace";
 import { getAttempt, getScene, isValidAttemptId } from "@/lib/attempts/store";
 import { getAllComponents, getQuestion } from "@/lib/content/load";
+import { getConversationState } from "@/lib/interview/runner";
+import type { ConversationState } from "@/lib/interview/types";
 import { reviewHref } from "@/lib/routes";
+import { getSettings } from "@/lib/settings";
 import { firstSentence, type PaletteEntry } from "@/lib/workspace/palette";
 
 /** What the workspace shows of the question: the problem and clarifications, not the solution. */
@@ -41,6 +44,19 @@ async function loadPalette(): Promise<(PaletteEntry & { icon: string })[]> {
   }));
 }
 
+/**
+ * The interview so far, with the turn running for it (after a reload mid-reply). An unreadable thread
+ * doesn't keep the attempt from opening: the workspace starts with none, and a turn says what is wrong.
+ */
+async function loadConversation(slug: string, attemptId: string): Promise<ConversationState> {
+  try {
+    return await getConversationState(slug, attemptId, "interview");
+  } catch (err) {
+    console.error(`attempt ${slug}/${attemptId}: could not read the interview: ${(err as Error).message}`);
+    return { messages: [], pending: null, error: null };
+  }
+}
+
 export async function generateMetadata({
   params,
 }: PageProps<"/questions/[slug]/attempts/[attemptId]">): Promise<Metadata> {
@@ -68,7 +84,12 @@ async function AttemptWorkspace({ params }: Pick<PageProps<"/questions/[slug]/at
   const attempt = await getAttempt(slug, attemptId);
   if (!attempt) notFound();
   if (attempt.status === "finished") redirect(reviewHref(slug, attemptId));
-  const [scene, palette] = await Promise.all([getScene(slug, attemptId), loadPalette()]);
+  const [scene, palette, conversation, settings] = await Promise.all([
+    getScene(slug, attemptId),
+    loadPalette(),
+    loadConversation(slug, attemptId),
+    getSettings(),
+  ]);
 
   return (
     <Workspace
@@ -89,6 +110,8 @@ async function AttemptWorkspace({ params }: Pick<PageProps<"/questions/[slug]/at
       }}
       scene={scene}
       components={palette.map(({ icon, ...entry }) => ({ ...entry, icon: <ComponentIcon name={icon} /> }))}
+      conversation={conversation}
+      checkIns={settings.checkIns}
     />
   );
 }

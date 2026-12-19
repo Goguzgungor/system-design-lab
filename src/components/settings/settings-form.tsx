@@ -8,15 +8,42 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { saveSettingsRequest } from "@/lib/api/evaluation-client";
 import { FEEDBACK_LANGUAGES, type FeedbackLanguage } from "@/lib/evaluation/types";
 import { evaluatorModelHint, evaluatorModelOptions } from "@/lib/evaluation/view";
+import { CHECK_IN_INTERVALS } from "@/lib/interview/checkin-policy";
+import type { CheckInFrequency } from "@/lib/interview/types";
+import { interviewerModelHint } from "@/lib/interview/view";
 import { feedbackLanguageLabel } from "@/lib/labels";
 import type { Settings } from "@/lib/settings";
 
 const LANGUAGE_ITEMS = FEEDBACK_LANGUAGES.map((value) => ({ value, label: feedbackLanguageLabel(value) }));
 
-/** The evaluator settings; each change is saved at once (and rolled back with a toast if that fails). */
+const minutes = (ms: number) => ms / 60_000;
+const { occasional, frequent } = CHECK_IN_INTERVALS;
+
+/** Each check-in frequency, with one line on what it does. */
+const CHECK_IN_ITEMS: { value: CheckInFrequency; label: string; hint: string }[] = [
+  { value: "off", label: "Off", hint: "The interviewer speaks only when you write to it." },
+  {
+    value: "occasional",
+    label: "Occasional",
+    hint: `Now and then, when your work has changed: first after ${minutes(occasional.firstAfterMs)} minutes, then at most every ${minutes(occasional.gapMs)}.`,
+  },
+  {
+    value: "frequent",
+    label: "Frequent",
+    hint: `More often: first after ${minutes(frequent.firstAfterMs)} minutes, then at most every ${minutes(frequent.gapMs)}.`,
+  },
+];
+const checkInItem = (value: CheckInFrequency) => CHECK_IN_ITEMS.find((item) => item.value === value) ?? CHECK_IN_ITEMS[1];
+
+/**
+ * The evaluator and interviewer settings; each change is saved at once (and rolled back with a toast if
+ * that fails).
+ */
 export function SettingsForm({ initial }: { initial: Settings }) {
   const modelId = useId();
   const languageId = useId();
+  const interviewerModelId = useId();
+  const checkInsId = useId();
   const [settings, setSettings] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [openSelect, setOpenSelect] = useState<keyof Settings | null>(null);
@@ -110,8 +137,82 @@ export function SettingsForm({ initial }: { initial: Settings }) {
       </Row>
 
       <Row
+        label={<Label htmlFor={interviewerModelId}>Interviewer model</Label>}
+        description={
+          <>
+            The Claude model the interviewer talks with you in: replies and check-ins during practice (passed to{" "}
+            <code className="font-mono text-xs whitespace-nowrap">claude --model</code>). Evaluations use the
+            evaluator model.
+            <span className="mt-1.5 block text-foreground">
+              {settings.interviewerModel}: {interviewerModelHint(settings.interviewerModel)}
+            </span>
+          </>
+        }
+      >
+        <Select<string>
+          value={settings.interviewerModel}
+          onValueChange={(value) => {
+            if (value && value !== settings.interviewerModel) void save({ interviewerModel: value });
+          }}
+          disabled={saving}
+          {...openProps("interviewerModel")}
+        >
+          <SelectTrigger id={interviewerModelId} className="w-48">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false} align="start" className="p-1">
+            {evaluatorModelOptions(settings.interviewerModel).map((model) => (
+              <SelectItem key={model} value={model} label={model}>
+                <span className="flex flex-col gap-0.5 py-0.5">
+                  <span>{model}</span>
+                  <span className="text-xs text-muted-foreground">{interviewerModelHint(model)}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Row>
+
+      <Row
+        label={<Label htmlFor={checkInsId}>Interviewer check-ins</Label>}
+        description={
+          <>
+            Whether the interviewer speaks up on its own while you work, the way a real one does: one question or
+            one piece of advice, only when it has something worth saying.
+            <span className="mt-1.5 block text-foreground">
+              {checkInItem(settings.checkIns).label}: {checkInItem(settings.checkIns).hint}
+            </span>
+          </>
+        }
+      >
+        <Select<CheckInFrequency>
+          value={settings.checkIns}
+          items={CHECK_IN_ITEMS}
+          onValueChange={(value) => {
+            if (value && value !== settings.checkIns) void save({ checkIns: value });
+          }}
+          disabled={saving}
+          {...openProps("checkIns")}
+        >
+          <SelectTrigger id={checkInsId} className="w-48">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false} align="start" className="w-72 p-1">
+            {CHECK_IN_ITEMS.map(({ value, label, hint }) => (
+              <SelectItem key={value} value={value} label={label}>
+                <span className="flex flex-col gap-0.5 py-0.5">
+                  <span>{label}</span>
+                  <span className="text-xs whitespace-normal text-muted-foreground">{hint}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Row>
+
+      <Row
         label={<p className="text-sm leading-none font-medium">Evaluator</p>}
-        description="Evaluations run the Claude Code CLI on this machine, signed in with your account."
+        description="Evaluations and the interviewer run the Claude Code CLI on this machine, signed in with your account."
       >
         <EvaluatorStatusLine check={check} onRetry={retry} className="max-w-sm" />
       </Row>

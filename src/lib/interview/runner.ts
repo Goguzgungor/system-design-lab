@@ -14,13 +14,14 @@ import { getEvaluation, getEvaluationState } from "@/lib/evaluation/runner";
 import { getSettings } from "@/lib/settings";
 import { buildDebriefTurnPrompt, buildInterviewTurnPrompt, buildInterviewerSystemPrompt, checkInJsonSchema } from "./prompt";
 import { appendMessages, getConversation } from "./store";
-import { CONVERSATION_BUSY, type ChatMessage, type ConversationState, type Thread } from "./types";
+import { CONVERSATION_BUSY, REPLY_INTERRUPTED, type ChatMessage, type ConversationState, type Thread } from "./types";
 
 /** How long one interviewer turn (a reply or a check-in) may take. */
 export const TURN_TIMEOUT_MS = 180_000;
 
-/** The `error` of a thread whose last message is the candidate's with no turn running: the reply never came. */
-export const REPLY_INTERRUPTED = "The interviewer's reply was interrupted. Retry to get an answer.";
+// The `error` of a thread whose last message is the candidate's with no turn running (in types.ts, so the
+// conversation UI can recognise it).
+export { REPLY_INTERRUPTED };
 
 /** The request conflicts with the conversation's state (HTTP 409); `code` tells the cases apart. */
 export class ConversationConflictError extends Error {

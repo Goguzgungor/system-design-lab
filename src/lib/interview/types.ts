@@ -31,3 +31,9 @@ export interface ConversationState {
 
 /** The `code` of the 409 for a turn started while another one is still running (another tab, a double send). */
 export const CONVERSATION_BUSY = "conversation-busy";
+
+/**
+ * The `error` of a thread whose last message is the candidate's with no turn running: the reply never
+ * came (the server restarted meanwhile, say). Written for the candidate: shown as it is.
+ */
+export const REPLY_INTERRUPTED = "The interviewer's reply was interrupted. Retry to get an answer.";
