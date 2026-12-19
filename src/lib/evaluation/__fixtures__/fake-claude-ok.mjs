@@ -9,6 +9,7 @@
 //                         | "flood"          6 MB of output
 //   FAKE_CLAUDE_DELAY_MS  wait this long before answering
 //   FAKE_CLAUDE_LOG       append { args, cwd, prompt } as one JSON line per call
+//   FAKE_CLAUDE_GAP_EVIDENCE  the evaluation's first gap quotes this instead of the notes
 import fs from "node:fs";
 
 const args = process.argv.slice(2);
@@ -69,7 +70,7 @@ function evaluation() {
       {
         keyPoint: keyPointIds[1],
         title: "No replication",
-        evidence: "shorten urls and redirect",
+        evidence: process.env.FAKE_CLAUDE_GAP_EVIDENCE ?? "shorten urls and redirect",
         detail: "The database is a single point of failure.",
         severity: "major",
       },

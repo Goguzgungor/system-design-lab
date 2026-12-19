@@ -117,8 +117,11 @@ function speaker(m: ChatMessage): string {
   return "**Interviewer:**";
 }
 
-/** The thread as alternating turns; the candidate's in neutralised blocks, the interviewer's as plain text. */
-function transcript(messages: ChatMessage[], empty: string): string[] {
+/**
+ * The thread as alternating turns; the candidate's in neutralised blocks, the interviewer's as plain text.
+ * Also the evaluation prompt's interview and debrief sections.
+ */
+export function transcript(messages: ChatMessage[], empty: string): string[] {
   if (!messages.length) return [empty, ""];
   const out: string[] = [];
   for (const m of messages) {

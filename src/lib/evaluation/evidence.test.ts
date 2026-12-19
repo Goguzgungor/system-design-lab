@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { ChatMessage } from "@/lib/interview/types";
 import { evaluationResult } from "./__fixtures__/evaluation-result";
-import { candidateText, isVerbatim, markVerbatim, shownEvidence } from "./evidence";
+import { candidateSaid, candidateText, isVerbatim, markVerbatim, shownEvidence } from "./evidence";
 
 const text = [
   "Components:\n- [Key-Value Store] Session registry + presence (Redis)\n\nConnections:\n- Chat service → Per-conversation seq (seq)",
@@ -42,6 +43,35 @@ describe("candidateText", () => {
     expect(joined).toContain("[Cache] Redis");
     expect(joined).toContain("Shorten URLs");
     expect(joined).toContain("POST /v1/shorten");
+  });
+
+  it("counts what the candidate said in the interview as theirs, never the interviewer's lines or the debrief", () => {
+    const notes = { requirements: "Shorten URLs", estimation: "", api: "", dataModel: "", deepDives: "" };
+    const at = "2026-12-19T10:00:00.000Z";
+    const interview: ChatMessage[] = [
+      { id: "1", role: "candidate", text: "I'd hash the long URL with a salt and retry on a collision.", at },
+      { id: "2", role: "interviewer", text: "Let's say 100 million new links a day.", at },
+    ];
+    // The debrief came after the design was graded: only the interview is said (see the runner).
+    const debrief: ChatMessage[] = [{ id: "3", role: "candidate", text: "I would also add a bloom filter.", at }];
+    const candidate = candidateText("[Cache] Redis", notes, candidateSaid(interview));
+    expect(isVerbatim("hash the long URL with a salt and retry on a collision", candidate)).toBe(true);
+    expect(isVerbatim("Shorten URLs", candidate)).toBe(true);
+    expect(isVerbatim("100 million new links a day", candidate)).toBe(false);
+    expect(isVerbatim(debrief[0].text, candidate)).toBe(false);
+    // Without the conversation, nothing said counts.
+    expect(isVerbatim("hash the long URL", candidateText("[Cache] Redis", notes))).toBe(false);
+  });
+
+  it("leaves out a suggested clarifying question the candidate picked: its words are the question's author's", () => {
+    const at = "2026-12-19T10:00:00.000Z";
+    expect(
+      candidateSaid([
+        { id: "1", role: "candidate", text: "Do links expire?", at, kind: "clarification", clarification: 1 },
+        { id: "2", role: "interviewer", text: "Not by default.", at, kind: "clarification", clarification: 1 },
+        { id: "3", role: "candidate", text: "Then no TTL index.", at },
+      ]),
+    ).toEqual(["Then no TTL index."]);
   });
 });
 

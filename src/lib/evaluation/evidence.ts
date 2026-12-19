@@ -1,4 +1,5 @@
 import { NOTE_SECTIONS, type NoteSection } from "@/lib/attempts/types";
+import type { ChatMessage } from "@/lib/interview/types";
 import type { EvaluationOutput } from "./types";
 
 /**
@@ -30,9 +31,22 @@ export function isVerbatim(quote: string, candidate: string): boolean {
   return q.length > 0 && plain(candidate).includes(q);
 }
 
-/** All the candidate wrote and drew, as the evaluator saw it: the diagram's text and every notes section. */
-export function candidateText(graphText: string, notes: Record<NoteSection, string>): string {
-  return [graphText, ...NOTE_SECTIONS.map((s) => notes[s] ?? "")].join("\n");
+/**
+ * All the candidate wrote, drew and said, as the evaluator saw it: the diagram's text, every notes
+ * section and `said`, their own messages in the interview (see `candidateSaid`). Each part is its own
+ * line, so a quote never spans two of them.
+ */
+export function candidateText(graphText: string, notes: Record<NoteSection, string>, said: readonly string[] = []): string {
+  return [graphText, ...NOTE_SECTIONS.map((s) => notes[s] ?? ""), ...said].join("\n");
+}
+
+/**
+ * The candidate's own words in a conversation thread: their messages, not the interviewer's, and not a
+ * suggested clarifying question they picked (its words are the question author's). The evaluation takes
+ * them from the interview only; the debrief is never evidence of the design.
+ */
+export function candidateSaid(messages: readonly ChatMessage[]): string[] {
+  return messages.filter((m) => m.role === "candidate" && m.kind !== "clarification").map((m) => m.text);
 }
 
 /** How a key point's or a gap's evidence is shown, the same way on the review page and in `evaluation.md`. */

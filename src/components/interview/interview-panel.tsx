@@ -23,7 +23,8 @@ export interface InterviewPanelHandle {
   isAtBottom(): boolean;
 }
 
-const SettingsLink = () => (
+/** "Settings", linked: where the interviewer's availability is checked and fixed. */
+export const SettingsLink = () => (
   <Link href="/settings" className="font-medium text-foreground underline underline-offset-4 hover:no-underline">
     Settings
   </Link>
@@ -62,7 +63,8 @@ function ProblemMessage({ problem, collapsible }: { problem: string; collapsible
   );
 }
 
-function TurnError({ message, hint, onRetry, retrying }: { message: string; hint: string | null; onRetry: () => void; retrying: boolean }) {
+/** A failed turn, as `conversationErrorView` words it, with Retry; also the debrief's on the review page. */
+export function TurnError({ message, hint, onRetry, retrying }: { message: string; hint: string | null; onRetry: () => void; retrying: boolean }) {
   return (
     <div role="alert" className="flex gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-[13px] leading-5">
       <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden />
