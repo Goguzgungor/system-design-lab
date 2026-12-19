@@ -14,6 +14,7 @@ import {
 } from "@/lib/attempts/store";
 import type { Attempt, EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
 import { extractGraph, graphToText, type ExtractedGraph } from "@/lib/canvas/extract";
+import { designElements } from "@/lib/canvas/markers";
 import { getQuestion } from "@/lib/content/load";
 import type { Question } from "@/lib/content/parse";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
@@ -166,9 +167,8 @@ function validated<T>(parse: () => T): T {
 const isEmptyGraph = (g: ExtractedGraph) =>
   !g.nodes.length && !g.edges.length && !g.looseArrows.length && !g.annotations.length;
 
-const liveElementCount = (elements: readonly unknown[]) =>
-  elements.filter((e) => typeof e === "object" && e !== null && (e as { isDeleted?: unknown }).isDeleted !== true)
-    .length;
+/** What is drawn, readable or not ("?" notes are not part of the design). */
+const liveElementCount = (elements: readonly unknown[]) => designElements(elements).length;
 
 const freshFollowUps = (r: EvaluationResult): FollowUp[] => r.followUpQuestions.map((question, index) => ({ index, question }));
 

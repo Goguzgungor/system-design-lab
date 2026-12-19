@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomInt } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { designElements } from "@/lib/canvas/markers";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
 import type { Attempt, EvaluationSummary, NoteSection, SceneSaveBase, StoredScene } from "./types";
 import { computeProgress, type QuestionProgress } from "./progress";
@@ -230,7 +231,10 @@ export async function updateAttempt(
   });
 }
 
-/** Whether the stored drawing has anything on it; an unreadable one counts as drawn (it can't be told). */
+/**
+ * Whether the stored drawing has anything on it ("?" notes from Find gaps aren't part of the design); an
+ * unreadable one counts as drawn (it can't be told).
+ */
 async function hasDrawing(slug: string, id: string): Promise<boolean> {
   let scene: StoredScene | null;
   try {
@@ -239,9 +243,7 @@ async function hasDrawing(slug: string, id: string): Promise<boolean> {
     if (err instanceof CorruptFileError) return true;
     throw err;
   }
-  return (scene?.elements ?? []).some(
-    (e) => !(typeof e === "object" && e !== null && (e as { isDeleted?: unknown }).isDeleted === true),
-  );
+  return designElements(scene?.elements ?? []).length > 0;
 }
 
 /** Finishes the attempt (once), recording whether it was empty (see `Attempt.finishedEmpty`). */

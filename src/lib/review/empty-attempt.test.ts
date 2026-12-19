@@ -11,6 +11,16 @@ describe("hasDrawnElements", () => {
     expect(hasDrawnElements([{ id: "a", isDeleted: true }, { id: "b", isDeleted: true }])).toBe(false);
     expect(hasDrawnElements([{ id: "a", isDeleted: true }, { id: "b" }])).toBe(true);
   });
+
+  it("does not count ? notes, which are not part of the design", () => {
+    const notes = [
+      { id: "m", type: "rectangle", customData: { sdlMarker: true } },
+      { id: "m-text", type: "text", containerId: "m" },
+    ];
+    expect(hasDrawnElements(notes)).toBe(false);
+    expect(isEmptyAttempt(notes, blank)).toBe(true);
+    expect(hasDrawnElements([...notes, { id: "b", type: "rectangle" }])).toBe(true);
+  });
 });
 
 describe("isEmptyAttempt", () => {

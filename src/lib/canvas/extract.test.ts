@@ -216,6 +216,25 @@ describe("extractGraph", () => {
     expect(out).not.toContain("Unconnected arrows:");
   });
 
+  it("ignores ? notes: the marker box, its label and its arrow to a component", () => {
+    const marker = { sdlMarker: true };
+    const g = extractGraph([
+      box("a", "cache", "ta", { boundElements: [{ type: "text", id: "ta" }, { type: "arrow", id: "m-arrow" }] }),
+      text("ta", "Redis", "a"),
+      box("m", null, "m-text", { customData: marker, x: 300, y: 0, width: 220, height: 60 }),
+      // Excalidraw keeps the label's own customData; recognised through its container either way.
+      text("m-text", "? What happens when this fails?", "m"),
+      arrow("m-arrow", "m", "a", { customData: marker, strokeStyle: "dashed" }),
+    ]);
+    expect(g).toEqual({
+      nodes: [{ elementId: "a", componentId: "cache", label: "Redis" }],
+      edges: [],
+      looseArrows: [],
+      annotations: [],
+    });
+    expect(graphToText(g)).not.toContain("?");
+  });
+
   it("disambiguates duplicate labels", () => {
     const g = extractGraph([
       box("a", "cache", "ta"),

@@ -7,6 +7,7 @@
 //   FAKE_REPLY       the reply text (default: a short interviewer reply)
 //   FAKE_DELTA_MS    delay between text deltas (default 40)
 //   FAKE_CHECKIN     "pass" → { interject: false, message: "" }; default → interjects with a question
+//   FAKE_STRUCTURED  JSON printed as the structured_output of a --json-schema call instead (e.g. gap markers)
 //   FAKE_FAIL=1      exits 1 with an error result, like a logged-out CLI
 //   FAKE_NO_RESULT=1 streams the deltas but never prints a result line
 //   FAKE_SPLIT_UTF8=1 writes every line in two pieces, split inside a multi-byte character when it has one
@@ -83,8 +84,9 @@ if (streaming) {
     process.stdout.write(JSON.stringify({ ...base, is_error: true, result: "Invalid API key · Please run /login" }));
     process.exit(1);
   }
-  const structured =
-    process.env.FAKE_CHECKIN === "pass"
+  const structured = process.env.FAKE_STRUCTURED
+    ? JSON.parse(process.env.FAKE_STRUCTURED)
+    : process.env.FAKE_CHECKIN === "pass"
       ? { interject: false, message: "" }
       : { interject: true, message: "What are the functional requirements?" };
   const { session_id, ...noSession } = base;

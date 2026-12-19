@@ -1,10 +1,12 @@
 import type { Attempt } from "@/lib/attempts/types";
+import { designElements } from "@/lib/canvas/markers";
 
-/** Whether a scene draws anything: deleted elements stay in it but aren't drawn. */
+/**
+ * Whether a scene draws anything: deleted elements stay in it but aren't drawn, and "?" notes from Find
+ * gaps aren't part of the design.
+ */
 export function hasDrawnElements(elements: readonly unknown[] | undefined): boolean {
-  return (elements ?? []).some(
-    (e) => typeof e === "object" && e !== null && (e as { isDeleted?: unknown }).isDeleted !== true,
-  );
+  return designElements(elements ?? []).length > 0;
 }
 
 /**

@@ -86,6 +86,21 @@ const elements: SceneElement[] = [
   ]),
 ];
 
+describe("sceneGraph and ? notes", () => {
+  it("leaves out ? notes: their box, label and arrow are not part of the design", () => {
+    const flag = { sdlMarker: true };
+    const graph = sceneGraph([
+      shape("api", 0, 0),
+      label("api-label", "api", "API"),
+      shape("note", 300, 0, { customData: flag, width: 220 }),
+      label("note-label", "note", "? What if this fails?"),
+      { ...arrow("note-arrow", "note", "api", [[300, 32], [140, 32]]), customData: flag },
+    ]);
+    expect(graph.nodes.map((n) => n.id)).toEqual(["api"]);
+    expect(graph.edges).toEqual([]);
+  });
+});
+
 describe("sceneGraph", () => {
   const graph = sceneGraph(elements);
 

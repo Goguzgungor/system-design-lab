@@ -6,6 +6,7 @@ import { z } from "zod";
 import { AttemptNotFoundError, getAttempt, getDataDir, getScene, withDataDir } from "@/lib/attempts/store";
 import type { Attempt } from "@/lib/attempts/types";
 import { extractGraph, graphToText } from "@/lib/canvas/extract";
+import { designElements } from "@/lib/canvas/markers";
 import { getQuestion } from "@/lib/content/load";
 import type { Question } from "@/lib/content/parse";
 import { ClaudeCliError, resolveBin, runClaude, streamClaude } from "@/lib/evaluation/claude-cli";
@@ -92,7 +93,7 @@ function inJobEnv<T>(start: (env: JobEnv) => Promise<T>): Promise<T> {
 }
 
 /** The CLI runs in `<dataDir>/.interviewer/`, an empty folder of its own, never inside the repo. */
-async function interviewerCwd(dataDir: string): Promise<string> {
+export async function interviewerCwd(dataDir: string): Promise<string> {
   const dir = path.join(dataDir, ".interviewer");
   await fs.mkdir(dir, { recursive: true });
   return dir;
@@ -277,9 +278,8 @@ export function retry(slug: string, id: string, thread: Thread): Promise<Convers
   });
 }
 
-const liveElementCount = (elements: readonly unknown[]) =>
-  elements.filter((e) => typeof e === "object" && e !== null && (e as { isDeleted?: unknown }).isDeleted !== true)
-    .length;
+/** What is drawn, readable or not ("?" notes are not part of the design). */
+const liveElementCount = (elements: readonly unknown[]) => designElements(elements).length;
 
 /** The stored diagram as the prompts take it: its text (empty when nothing readable) and how much is on it. */
 async function readDiagram(slug: string, id: string): Promise<{ graphText: string; canvasElements: number }> {

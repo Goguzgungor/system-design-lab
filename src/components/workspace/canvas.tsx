@@ -97,17 +97,21 @@ const LIBRARY_TAB = "library";
  * Excalidraw's editor class, which empties its scene; showing it again re-runs its initialisation from
  * `initialData`. So `initialData` is a function returning the latest scene, not the one the page loaded
  * with, and changes are only reported once that initialisation is done (see editor-phase.ts).
+ *
+ * `renderTopRightUI` fills Excalidraw's top-right corner (the canvas assistant).
  */
 export function Canvas({
   scene,
   readOnly = false,
   onSceneChange,
   onReady,
+  renderTopRightUI,
 }: {
   scene: StoredScene | null;
   readOnly?: boolean;
   onSceneChange: (scene: StoredScene) => void;
   onReady: (handle: CanvasHandle) => void;
+  renderTopRightUI?: ExcalidrawProps["renderTopRightUI"];
 }) {
   const theme = useResolvedTheme();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -200,6 +204,7 @@ export function Canvas({
         theme={theme}
         viewModeEnabled={readOnly}
         UIOptions={UI_OPTIONS}
+        renderTopRightUI={renderTopRightUI}
       />
       <ComponentBadges host={badgeHost} ref={badgesRef} />
     </div>

@@ -1,4 +1,5 @@
 import { COMPONENT_NAME_BY_ID, type ComponentId } from "@/lib/content/constants";
+import { withoutMarkers } from "./markers";
 
 export interface ExtractedNode {
   elementId: string;
@@ -105,8 +106,36 @@ function distanceTo(p: Point, shape: El): number {
   return Math.hypot(dx, dy);
 }
 
+/** Which elements make up the graph: what tidy lays out (see tidy.ts). */
+export interface GraphElements {
+  /** The node shapes, in drawing order, each with the free text inside it that labels it (if any). */
+  nodes: { elementId: string; labelTextId?: string }[];
+  /** The arrows bound to a node at both ends; `from` and `to` as in ExtractedEdge (its direction). */
+  edges: { arrowId: string; from: string; to: string }[];
+}
+
+interface SceneReading {
+  graph: ExtractedGraph;
+  elements: GraphElements;
+}
+
+/**
+ * The design drawn on the canvas, as a graph: component shapes and labelled generic shapes are its
+ * nodes, arrows bound to nodes at both ends its edges. "?" notes (see markers.ts) are never part of it.
+ */
 export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
-  const live = elements.filter((e): e is El => isEl(e) && e.isDeleted !== true && typeof e.id === "string");
+  return readScene(elements).graph;
+}
+
+/** The elements that make up the graph `extractGraph` reads, chosen by the same rules. */
+export function graphElements(elements: readonly unknown[]): GraphElements {
+  return readScene(elements).elements;
+}
+
+function readScene(elements: readonly unknown[]): SceneReading {
+  const live = withoutMarkers(elements).filter(
+    (e): e is El => isEl(e) && e.isDeleted !== true && typeof e.id === "string",
+  );
 
   // Bound text keyed by container id (first non-empty wins).
   const textByContainer = new Map<string, string>();
@@ -124,6 +153,7 @@ export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
 
   const consumed = new Set<El>();
   const nodes: ExtractedNode[] = [];
+  const nodeElements: GraphElements["nodes"] = [];
   const nodeIds = new Set<string>();
   for (const el of live) {
     const id = el.id as string;
@@ -132,17 +162,21 @@ export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
     const bound = textByContainer.get(id);
     if (componentId) {
       nodes.push({ elementId: id, componentId, label: bound ?? COMPONENT_NAME_BY_ID[componentId] });
+      nodeElements.push({ elementId: id });
     } else if (GENERIC_SHAPES.has(type)) {
       let label = bound;
+      let labelTextId: string | undefined;
       if (!label) {
         const inside = freeTexts.find((t) => !consumed.has(t.el) && centreInside(t.el, el));
         if (inside) {
           consumed.add(inside.el);
           label = inside.text;
+          labelTextId = inside.el.id as string;
         }
       }
       if (!label) continue;
       nodes.push({ elementId: id, componentId: null, label });
+      nodeElements.push(labelTextId ? { elementId: id, labelTextId } : { elementId: id });
     } else {
       continue;
     }
@@ -171,6 +205,7 @@ export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
   };
 
   const edges: ExtractedEdge[] = [];
+  const edgeElements: GraphElements["edges"] = [];
   const looseArrows: ExtractedGraph["looseArrows"] = [];
   const nodeShapes = nodes.flatMap((n): El[] => {
     const shape = byId.get(n.elementId);
@@ -210,6 +245,8 @@ export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
       else if (startHead) edges.push({ from: to, to: from, label, dashed, direction: "forward" });
       else if (endHead) edges.push({ from, to, label, dashed, direction: "forward" });
       else edges.push({ from, to, label, dashed, direction: "none" });
+      const edge = edges[edges.length - 1];
+      edgeElements.push({ arrowId: el.id as string, from: edge.from, to: edge.to });
     } else {
       looseArrows.push({
         label,
@@ -219,7 +256,10 @@ export function extractGraph(elements: readonly unknown[]): ExtractedGraph {
     }
   }
 
-  return { nodes, edges, looseArrows, annotations };
+  return {
+    graph: { nodes, edges, looseArrows, annotations },
+    elements: { nodes: nodeElements, edges: edgeElements },
+  };
 }
 
 export function graphToText(g: ExtractedGraph): string {
