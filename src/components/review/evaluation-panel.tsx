@@ -42,6 +42,29 @@ const errorMessage = (err: unknown) => (err instanceof Error ? err.message : Str
 /** How long a run takes, for the copy (measured: about 20 s with sonnet). */
 const TIMING = "Usually under a minute with sonnet; opus can take a few minutes.";
 
+/** What starts the first evaluation: not "Ask the interviewer", which read like the debrief's chat beside it. */
+const EVALUATE = "Evaluate my attempt";
+
+/**
+ * The confirmation before a run starts, in the words of what started it: an empty attempt, the debrief's
+ * "Re-evaluate with this discussion", "Run again" (or "Try again") over a result, or the first run.
+ */
+export function confirmCopy({
+  empty,
+  fromDebrief,
+  replaces,
+}: {
+  empty: boolean;
+  fromDebrief: boolean;
+  /** Which result the run would replace, if any. */
+  replaces: "current" | "previous" | null;
+}): { title: string; action: string } {
+  if (empty) return { title: "Evaluate an empty attempt?", action: "Evaluate anyway" };
+  if (fromDebrief) return { title: "Re-evaluate with this discussion?", action: "Re-evaluate" };
+  if (replaces) return { title: "Run the evaluation again?", action: "Run again" };
+  return { title: `${EVALUATE}?`, action: EVALUATE };
+}
+
 /** What the evaluation panel shares with the debrief under it (see `useEvaluationRun`). */
 export interface EvaluationRun {
   phase: EvaluationPhase;
@@ -123,7 +146,7 @@ export function EvaluationPanel({
   const view = evaluationView(state);
   const serverSessionId = evaluationView(serverState).current?.sessionId;
   const { check, unavailable, retry: recheck } = useEvaluatorStatus();
-  const statusLine = <EvaluatorStatusLine check={check} onRetry={recheck} />;
+  const statusLine = <EvaluatorStatusLine check={check} onRetry={recheck} interviewer />;
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -230,6 +253,7 @@ export function EvaluationPanel({
     heldFor,
   };
   const fromDebrief = confirmFor === "debrief" && !empty;
+  const confirm = confirmCopy({ empty, fromDebrief, replaces });
   const startErrorNote = startError && (
     <p role="alert" className="text-[13px] text-destructive">
       Couldn&apos;t start the evaluation: {startError}
@@ -276,7 +300,7 @@ export function EvaluationPanel({
                 </div>
                 <Button onClick={() => requestStart()} disabled={startDisabled} className="shrink-0 self-start">
                   {starting ? <LoaderCircleIcon className="animate-spin" /> : <MessageSquareTextIcon />}
-                  Ask the interviewer
+                  {EVALUATE}
                 </Button>
               </div>
               {statusLine}
@@ -351,15 +375,7 @@ export function EvaluationPanel({
         <Dialog open={confirmOpen} onOpenChange={(open) => !starting && setConfirmOpen(open)}>
           <DialogContent showCloseButton={false}>
             <DialogHeader>
-              <DialogTitle>
-                {empty
-                  ? "Evaluate an empty attempt?"
-                  : fromDebrief
-                    ? "Re-evaluate with this discussion?"
-                    : replaces
-                      ? "Run the evaluation again?"
-                      : "Ask the interviewer?"}
-              </DialogTitle>
+              <DialogTitle>{confirm.title}</DialogTitle>
               <DialogDescription>
                 {empty && <>{EMPTY_ATTEMPT_NOTE} </>}
                 {replaces &&
@@ -378,9 +394,7 @@ export function EvaluationPanel({
             </DialogHeader>
             <DialogFooter>
               <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-              <Button onClick={() => void start()}>
-                {empty ? "Evaluate anyway" : fromDebrief ? "Re-evaluate" : replaces ? "Run again" : "Ask the interviewer"}
-              </Button>
+              <Button onClick={() => void start()}>{confirm.action}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

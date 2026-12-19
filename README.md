@@ -167,7 +167,7 @@ so a test that sets neither fails instead of calling `claude` or writing to `./d
 
 ## How evaluation runs
 
-"Evaluate" builds a prompt from the question, the reference solution, your diagram
+"Evaluate my attempt" builds a prompt from the question, the reference solution, your diagram
 (extracted as a graph: nodes, connections, labels, free text) and your notes. It runs
 `claude -p --safe-mode --tools "" --output-format json --model <model> --json-schema <schema> --system-prompt <interviewer prompt>`
 with the prompt on stdin and `DATA_DIR/.evaluator/` as the working directory. The

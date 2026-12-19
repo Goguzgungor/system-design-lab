@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EvaluationSummary } from "@/lib/attempts/types";
 import { evaluationResult } from "@/lib/evaluation/__fixtures__/evaluation-result";
 import { DIMENSIONS, type EvaluationState } from "@/lib/evaluation/types";
-import { EvaluationPanel } from "./evaluation-panel";
+import { EvaluationPanel, confirmCopy } from "./evaluation-panel";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }) }));
 // A static render has no clock (useNow ticks in an effect); a test sets one to see the running time.
@@ -60,11 +60,39 @@ const previous = evaluationResult({ summary: "An earlier, stale summary." });
 const button = (label: string) => new RegExp(`<button[^>]*>(?:(?!</button>)[\\s\\S])*${label}</button>`);
 
 describe("EvaluationPanel", () => {
-  it("offers to ask the interviewer when the attempt was never evaluated", () => {
+  it("offers to evaluate the attempt when it was never evaluated", () => {
     const html = render({ summary: null });
-    expect(html).toMatch(button("Ask the interviewer"));
+    // Not "Ask the interviewer": beside the debrief's "Discuss with the interviewer" it read like a chat.
+    expect(html).toMatch(button("Evaluate my attempt"));
+    expect(html).not.toContain("Ask the interviewer");
     expect(html).toContain("opus");
     expect(html).not.toContain("FOLLOW-UPS SLOT");
+  });
+
+  it("asks to confirm a start in the words of what started it", () => {
+    expect(confirmCopy({ empty: false, fromDebrief: false, replaces: null })).toEqual({
+      title: "Evaluate my attempt?",
+      action: "Evaluate my attempt",
+    });
+    expect(confirmCopy({ empty: false, fromDebrief: false, replaces: "current" })).toEqual({
+      title: "Run the evaluation again?",
+      action: "Run again",
+    });
+    expect(confirmCopy({ empty: false, fromDebrief: true, replaces: "current" })).toEqual({
+      title: "Re-evaluate with this discussion?",
+      action: "Re-evaluate",
+    });
+    expect(confirmCopy({ empty: true, fromDebrief: false, replaces: null })).toEqual({
+      title: "Evaluate an empty attempt?",
+      action: "Evaluate anyway",
+    });
+  });
+
+  it("checks the interviewer without naming the tool behind it", () => {
+    // A static render shows the check in progress; the ready line is the status line's own test.
+    const html = render({ summary: null });
+    expect(text(html)).toContain("Checking the interviewer…");
+    expect(html).not.toContain("Claude Code");
   });
 
   it("shows progress while running and never the result of an earlier run as the current one", () => {
