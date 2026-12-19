@@ -110,6 +110,22 @@ describe("sceneGraph", () => {
     ]);
   });
 
+  it("counts a shape's badge (an image that names it as `badgeOf`) as part of the shape, not as a node", () => {
+    const badge = (of: string): SceneElement => ({
+      ...shape(`badge-${of}`, 0, 0, { width: 28, height: 28 }),
+      type: "image",
+      customData: { badgeOf: of },
+    });
+    const g = sceneGraph([...elements, badge("api"), badge("db"), badge("gone"), badge("unknown")]);
+    expect(g.nodes.map((n) => n.id)).toEqual(["client", "lb", "api", "db"]);
+    expect(g.nodes[2].elementIds).toEqual(["api", "api-t", "badge-api"]);
+    // So a highlight keeps a shape's badge lit with it, and dims the badges of the shapes it dims.
+    const base = new Map(["badge-api", "badge-db", "client"].map((id) => [id, { opacity: 100, strokeWidth: 2 }]));
+    const styles = highlightStyles(g, "lb", base, 15);
+    expect(styles.get("badge-api")?.opacity).toBe(100);
+    expect(styles.get("badge-db")?.opacity).toBe(15);
+  });
+
   it("takes each arrow bound at both ends as an edge, with its label and its points in the scene", () => {
     expect(graph.edges.map((e) => `${e.from}>${e.to}`)).toEqual(["client>lb", "lb>api", "api>db"]);
     const reads = graph.edges[2];

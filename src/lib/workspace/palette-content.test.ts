@@ -22,8 +22,8 @@ beforeAll(async () => {
 const ids = (query: string) => searchPalette(entries, query).map((item) => item.id);
 
 describe("palette search over the component cards", () => {
-  it("loads all 40 cards", () => {
-    expect(entries).toHaveLength(40);
+  it("loads all 41 cards", () => {
+    expect(entries).toHaveLength(41);
   });
 
   it("finds presence on the WebSocket server and the key-value store before the CDN's point of presence", () => {
@@ -42,6 +42,10 @@ describe("palette search over the component cards", () => {
     ["redis", ["cache", "kv-store"]],
     ["s3", ["object-storage"]],
     ["postgres", ["sql-db"]],
+    ["primary", ["primary-db"]],
+    ["leader", ["primary-db"]],
+    ["master", ["primary-db"]],
+    ["writer", ["primary-db"]],
     ["mongodb", ["document-db"]],
     ["websockets", ["websocket-server"]],
     ["autocomplete", ["search-index"]],

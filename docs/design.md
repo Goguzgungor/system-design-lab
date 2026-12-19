@@ -24,7 +24,7 @@ is important to the owner's career.
 2. **Practice workspace** per question:
    - Problem statement; clarifying questions revealed one by one on request (like
      asking the interviewer).
-   - Excalidraw canvas with a **component palette**: the 40 fixed components grouped
+   - Excalidraw canvas with a **component palette**: the 41 fixed components grouped
      by category, searchable, drag-and-drop (and click-to-add) onto the canvas. Each
      dropped component is a labelled, colour-coded Excalidraw shape that remembers
      its component type (`customData`), so the attempt can be read as a graph.
@@ -68,7 +68,7 @@ cloud sync.
 | Topic | Decision |
 |---|---|
 | Framework | Next.js 16.5 App Router, TypeScript, Tailwind v4, shadcn/ui (base-nova), `cacheComponents: true`. Read `node_modules/next/dist/docs/` before writing Next code — APIs differ from older versions. |
-| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. Upgrade check: the review's read-only panes hide Excalidraw's menus by its internal class names `.App-bottom-bar` and `.layer-ui__wrapper` (`src/components/review/read-only-canvas.tsx`). |
+| Canvas | `@excalidraw/excalidraw` 0.18, client-only (`next/dynamic`, `ssr: false`), CSS `@excalidraw/excalidraw/index.css`. Upgrade check: the review's read-only panes hide Excalidraw's menus by its internal class names `.App-bottom-bar` and `.layer-ui__wrapper` (`src/components/review/read-only-canvas.tsx`). The workspace's component badges (`src/components/canvas/component-badges.tsx`) are portalled into the `.excalidraw` element and stacked with its `--zIndex-canvas` (1, after its canvases in the DOM): above `canvas.excalidraw__canvas.static` and the new-element canvas, below `canvas.interactive` (`--zIndex-interactiveCanvas`, 2: selection handles), the text editor `textarea.excalidraw-wysiwyg` (`--zIndex-wysiwyg`, 3) and `.layer-ui__wrapper` (`--zIndex-layerUI`, 4). Their dark colours copy Excalidraw's `THEME_FILTER` (`invert(93%) hue-rotate(180deg)`); read-only and inline diagrams get badges as SVG image elements, which Excalidraw draws through that filter (it counter-filters only raster images) (`src/lib/canvas/badges.ts`). |
 | Content | Markdown in `content/` (format: `content/README.md`), validated by `npm run content:check`; parsed by `src/lib/content/`. |
 | Runtime data | Files under `data/` (git-ignored): `data/attempts/<slug>/<attemptId>/` with `attempt.json` (metadata, notes, timer, self-check), `scene.excalidraw` (Excalidraw JSON), `evaluation.json` + `evaluation.md`, `followups.json`. Written by route handlers / server actions with `node:fs`. Atomic writes (write temp + rename). |
 | Reference diagram | `graph` block → `@dagrejs/dagre` layout → Excalidraw elements via `convertToExcalidrawElements`, shown in view mode. |

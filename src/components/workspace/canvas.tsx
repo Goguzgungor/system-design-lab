@@ -4,6 +4,7 @@ import "@excalidraw/excalidraw/index.css";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState, ExcalidrawProps } from "@excalidraw/excalidraw/types";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ComponentBadges, type ComponentBadgesHandle } from "@/components/canvas/component-badges";
 import { useResolvedTheme } from "@/hooks/use-theme";
 import type { StoredScene } from "@/lib/attempts/types";
 import { loadExcalidraw, type ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
@@ -86,7 +87,7 @@ const LIBRARY_TAB = "library";
 /**
  * The attempt's Excalidraw canvas. Opens the stored scene, follows the app theme, and reports the
  * saved part of the scene (see `toStoredScene`) whenever it changes. `readOnly` switches to Excalidraw's
- * view mode (pan and zoom only).
+ * view mode (pan and zoom only). Component shapes carry their badges (see ComponentBadges).
  *
  * When the canvas changes size (the problem and notes or the palette shown, hidden or resized), the
  * drawing keeps its middle where it was. Moved to a display with another pixel ratio, it is redrawn
@@ -117,6 +118,9 @@ export function Canvas({
   // The canvas size Excalidraw last reported, once the scene is open.
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const onSceneChangeRef = useRef(onSceneChange);
+  const badgesRef = useRef<ComponentBadgesHandle>(null);
+  // Excalidraw's own element, where the badges go (once the editor is ready).
+  const [badgeHost, setBadgeHost] = useState<HTMLElement | null>(null);
   useEffect(() => {
     onSceneChangeRef.current = onSceneChange;
   }, [onSceneChange]);
@@ -144,6 +148,7 @@ export function Canvas({
       const container = containerRef.current;
       if (!container) return;
       apiRef.current = api;
+      setBadgeHost(container.querySelector<HTMLElement>(".excalidraw"));
       onReady({
         api,
         lib,
@@ -157,6 +162,7 @@ export function Canvas({
   // Excalidraw calls onChange for every state change (selection, hover…); only saved content counts.
   const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>(
     (elements, appState, files) => {
+      badgesRef.current?.update(elements, appState);
       if (appState.openSidebar?.tab === LIBRARY_TAB) {
         queueMicrotask(() => apiRef.current?.updateScene({ appState: { openSidebar: null } }));
       }
@@ -195,6 +201,7 @@ export function Canvas({
         viewModeEnabled={readOnly}
         UIOptions={UI_OPTIONS}
       />
+      <ComponentBadges host={badgeHost} ref={badgesRef} />
     </div>
   );
 }
