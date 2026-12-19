@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_INTERVIEW_SHARE,
   DEFAULT_SIDE_SPLIT,
   INTERVIEW_MIN_HEIGHT,
   NOTES_MIN_HEIGHT,
   SPLIT_STEP,
+  interviewShare,
   parseSideSplit,
   serializeSideSplit,
   splitAfterKey,
@@ -11,14 +13,25 @@ import {
 } from "./side-split";
 
 describe("the side panel's split between the interview and the notes", () => {
-  it("gives the interview 60% of the height, notes shown, by default", () => {
-    expect(DEFAULT_SIDE_SPLIT).toEqual({ interview: 60, notesCollapsed: false });
+  it("gives the interview 68% of the height, notes shown, by default: no share is chosen until the candidate picks one", () => {
+    expect(DEFAULT_INTERVIEW_SHARE).toBe(68);
+    expect(DEFAULT_SIDE_SPLIT).toEqual({ interview: null, notesCollapsed: false });
+    expect(interviewShare(DEFAULT_SIDE_SPLIT)).toBe(68);
     expect(parseSideSplit(null)).toEqual(DEFAULT_SIDE_SPLIT);
   });
 
-  it("reads back what it stored", () => {
+  it("reads back what it stored, storing no share when none was chosen", () => {
     const split = { interview: 72.5, notesCollapsed: true };
     expect(parseSideSplit(serializeSideSplit(split))).toEqual(split);
+    const collapsedOnly = { interview: null, notesCollapsed: true };
+    expect(serializeSideSplit(collapsedOnly)).toBe('{"notesCollapsed":true}');
+    expect(parseSideSplit(serializeSideSplit(collapsedOnly))).toEqual(collapsedOnly);
+  });
+
+  it("keeps a share chosen under the earlier default", () => {
+    const earlier = parseSideSplit('{"interview":60,"notesCollapsed":false}');
+    expect(earlier).toEqual({ interview: 60, notesCollapsed: false });
+    expect(interviewShare(earlier)).toBe(60);
   });
 
   it.each(["", "{", "[]", "null", '{"interview":"60"}', '{"interview":-5}', '{"interview":140}', '{"interview":60,"notesCollapsed":"yes"}'])(
@@ -37,8 +50,8 @@ describe("the side panel's split between the interview and the notes", () => {
     expect(tight.min).toBe(tight.max);
     // Not measured yet: sensible bounds around the default.
     const unknown = splitBounds(0);
-    expect(unknown.min).toBeLessThan(DEFAULT_SIDE_SPLIT.interview);
-    expect(unknown.max).toBeGreaterThan(DEFAULT_SIDE_SPLIT.interview);
+    expect(unknown.min).toBeLessThan(DEFAULT_INTERVIEW_SHARE);
+    expect(unknown.max).toBeGreaterThan(DEFAULT_INTERVIEW_SHARE);
   });
 
   it("moves with the arrow keys, page keys, Home and End, within the bounds", () => {

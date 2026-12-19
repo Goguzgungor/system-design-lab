@@ -4,16 +4,28 @@
  * strip, giving the interview the whole height. Both are kept in localStorage.
  */
 export interface SideSplit {
-  /** The interview's share of the panel's height, in percent (the notes get the rest). */
-  interview: number;
+  /**
+   * The interview's share of the panel's height the candidate chose, in percent (the notes get the
+   * rest); null until they choose one, for the default (see `interviewShare`).
+   */
+  interview: number | null;
   /** The notes show only their tab strip. */
   notesCollapsed: boolean;
 }
 
 export const SIDE_SPLIT_KEY = "sdl:workspace-side-split";
 
-/** The conversation is the main thing to do there, so it gets most of the height. */
-export const DEFAULT_SIDE_SPLIT: SideSplit = { interview: 60, notesCollapsed: false };
+/**
+ * The conversation is the main thing to do there, so it gets most of the height: its share holds the
+ * clarifying questions and the composer too. The notes keep room for several lines.
+ */
+export const DEFAULT_INTERVIEW_SHARE = 68;
+
+/** No share chosen (so a later default applies too) and the notes shown. */
+export const DEFAULT_SIDE_SPLIT: SideSplit = { interview: null, notesCollapsed: false };
+
+/** The interview's share for `split`: the one chosen, or the default. */
+export const interviewShare = (split: SideSplit): number => split.interview ?? DEFAULT_INTERVIEW_SHARE;
 
 /** The interview's least height: its heading, the chips and the composer, and a few lines of conversation. */
 export const INTERVIEW_MIN_HEIGHT = 320;
@@ -26,8 +38,9 @@ export const SPLIT_STEP = 5;
 /** Bounds used before the panel is measured. */
 const UNMEASURED_BOUNDS = { min: 35, max: 85 };
 
+/** Without a share when none was chosen: collapsing the notes doesn't fix today's default. */
 export function serializeSideSplit(split: SideSplit): string {
-  return JSON.stringify(split);
+  return JSON.stringify(split.interview === null ? { notesCollapsed: split.notesCollapsed } : split);
 }
 
 /** The split kept in storage; the default for nothing, or for anything that isn't a split. */
@@ -39,11 +52,14 @@ export function parseSideSplit(raw: string | null): SideSplit {
   } catch {
     return DEFAULT_SIDE_SPLIT;
   }
-  if (typeof value !== "object" || value === null) return DEFAULT_SIDE_SPLIT;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return DEFAULT_SIDE_SPLIT;
   const { interview, notesCollapsed } = value as Record<string, unknown>;
-  if (typeof interview !== "number" || !Number.isFinite(interview) || interview < 0 || interview > 100) return DEFAULT_SIDE_SPLIT;
+  const chosen = interview !== undefined && interview !== null;
+  if (chosen && (typeof interview !== "number" || !Number.isFinite(interview) || interview < 0 || interview > 100)) {
+    return DEFAULT_SIDE_SPLIT;
+  }
   if (notesCollapsed !== undefined && typeof notesCollapsed !== "boolean") return DEFAULT_SIDE_SPLIT;
-  return { interview, notesCollapsed: notesCollapsed ?? false };
+  return { interview: chosen ? (interview as number) : null, notesCollapsed: notesCollapsed ?? false };
 }
 
 /**

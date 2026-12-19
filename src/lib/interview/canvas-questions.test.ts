@@ -50,6 +50,31 @@ describe("canvasQuestions", () => {
     expect(canvasQuestions(elements)).toEqual(["How do links expire?"]);
   });
 
+  // Notes can be copied, pasted or edited; none of that may grow every prompt.
+  it("gives at most 4, as Find gaps makes: the first ones (it puts the most important first)", () => {
+    const elements = ["A?", "B?", "C?", "D?", "E?", "F?"].flatMap((q, i) => note(`m${i}`, `Question ${q}`));
+    expect(canvasQuestions(elements)).toEqual(["Question A?", "Question B?", "Question C?", "Question D?"]);
+  });
+
+  it("cuts a long question at a word, to 160 characters at most, and marks the cut", () => {
+    const long = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ") + "?";
+    const [question] = canvasQuestions(note("m1", long));
+    expect(question.length).toBeLessThanOrEqual(160);
+    expect(question.endsWith("…")).toBe(true);
+    const kept = question.slice(0, -1);
+    expect(long.startsWith(kept)).toBe(true);
+    // At a word: what comes next in the original is the space before the next word.
+    expect(long[kept.length]).toBe(" ");
+  });
+
+  it("cuts a question without spaces where it must, and keeps one of exactly 160 characters whole", () => {
+    const [cut] = canvasQuestions(note("m1", "x".repeat(400)));
+    expect(cut).toHaveLength(160);
+    expect(cut.endsWith("…")).toBe(true);
+    const exact = `${"y".repeat(159)}?`;
+    expect(canvasQuestions(note("m2", exact))).toEqual([exact]);
+  });
+
   it("is empty for a canvas without notes", () => {
     expect(canvasQuestions(design)).toEqual([]);
     expect(canvasQuestions([])).toEqual([]);

@@ -169,6 +169,9 @@ export async function createAttempt(
   };
   // Once its folder exists, the question folder is no longer empty, so a delete leaves it alone.
   await withQuestionLock(slug, () => writeAttempt(attempt));
+  // Only the notes, the scene and the revealed questions carry over. The copy is a new interview, so
+  // `interview.json` stays behind, and with it `interview-seen.json`: it is tied to a message of that
+  // conversation and would tell a check-in about the wrong work.
   if (scene) await writeFileAtomic(sceneFile(slug, attempt.id), JSON.stringify(scene));
   return attempt;
 }

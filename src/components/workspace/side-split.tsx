@@ -9,7 +9,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import { DEFAULT_SIDE_SPLIT, clampSplit, splitAfterKey, splitBounds } from "@/lib/workspace/side-split";
+import { clampSplit, interviewShare, splitAfterKey, splitBounds } from "@/lib/workspace/side-split";
 import { cn } from "@/lib/utils";
 import { useSideSplit } from "./use-side-split";
 
@@ -26,9 +26,9 @@ const tenth = (share: number) => Math.round(share * 10) / 10;
 /**
  * The side panel, split between the interview (above) and the notes (below) by a divider that can be
  * dragged, or moved from the keyboard: up and down (page keys further), Home and End; Enter collapses the
- * notes, and a double-click goes back to the default split (the interview gets 60%). Neither goes below a
- * usable height. The notes can collapse to their tab strip, giving the interview the whole height (see
- * `NotesCollapse`). The split and the collapse are remembered (see `useSideSplit`).
+ * notes, and a double-click goes back to the default split (see `DEFAULT_INTERVIEW_SHARE`). Neither goes
+ * below a usable height. The notes can collapse to their tab strip, giving the interview the whole height
+ * (see `NotesCollapse`). The split and the collapse are remembered (see `useSideSplit`).
  */
 export function SideSplit({ interview, notes }: { interview: ReactNode; notes: (collapse: NotesCollapse) => ReactNode }) {
   const [split, setSplit] = useSideSplit();
@@ -53,10 +53,11 @@ export function SideSplit({ interview, notes }: { interview: ReactNode; notes: (
 
   const measured = () => containerRef.current?.getBoundingClientRect().height ?? height;
   const collapsed = split.notesCollapsed;
-  const share = clampSplit(dragShare ?? split.interview, height);
+  const share = clampSplit(dragShare ?? interviewShare(split), height);
   const { min, max } = splitBounds(height);
   const setCollapsed = (next: boolean) => setSplit({ ...split, notesCollapsed: next });
-  const setShare = (next: number) => setSplit({ ...split, interview: tenth(next) });
+  // A share is kept only once the candidate picks one; the default (null) follows the app's default.
+  const setShare = (next: number | null) => setSplit({ ...split, interview: next === null ? null : tenth(next) });
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Enter") {
@@ -122,7 +123,7 @@ export function SideSplit({ interview, notes }: { interview: ReactNode; notes: (
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          onDoubleClick={() => setShare(DEFAULT_SIDE_SPLIT.interview)}
+          onDoubleClick={() => setShare(null)}
           className={cn(
             "relative h-px w-full shrink-0 cursor-row-resize touch-none bg-border outline-none select-none",
             // A taller grab area than the line.

@@ -41,28 +41,28 @@ const divider = () => screen.getByRole("separator", { name: "Resize the intervie
 const interviewPane = () => screen.getByText("The conversation").parentElement!;
 
 describe("SideSplit", () => {
-  it("gives the interview 60% of the height by default, with an accessible divider", () => {
+  it("gives the interview 68% of the height by default, with an accessible divider", () => {
     renderSplit();
     const sep = divider();
     expect(sep.getAttribute("aria-orientation")).toBe("horizontal");
-    expect(sep.getAttribute("aria-valuenow")).toBe("60");
+    expect(sep.getAttribute("aria-valuenow")).toBe("68");
     expect(sep.getAttribute("aria-valuemin")).toBe(String(Math.round((320 / HEIGHT) * 100)));
     expect(sep.getAttribute("aria-valuemax")).toBe(String(Math.round(100 - (NOTES_MIN_HEIGHT / HEIGHT) * 100)));
     expect(sep.getAttribute("aria-controls")).toBe(interviewPane().id);
     expect(sep.tabIndex).toBe(0);
-    expect(interviewPane().style.flexBasis).toBe("60%");
+    expect(interviewPane().style.flexBasis).toBe("68%");
   });
 
   it("resizes with the arrow keys, and remembers the split", () => {
     renderSplit();
     fireEvent.keyDown(divider(), { key: "ArrowDown" });
-    expect(divider().getAttribute("aria-valuenow")).toBe("65");
-    expect(interviewPane().style.flexBasis).toBe("65%");
-    expect(stored()).toEqual({ interview: 65, notesCollapsed: false });
+    expect(divider().getAttribute("aria-valuenow")).toBe("73");
+    expect(interviewPane().style.flexBasis).toBe("73%");
+    expect(stored()).toEqual({ interview: 73, notesCollapsed: false });
     fireEvent.keyDown(divider(), { key: "ArrowUp" });
     fireEvent.keyDown(divider(), { key: "ArrowUp" });
-    expect(divider().getAttribute("aria-valuenow")).toBe("55");
-    expect(stored()).toEqual({ interview: 55, notesCollapsed: false });
+    expect(divider().getAttribute("aria-valuenow")).toBe("63");
+    expect(stored()).toEqual({ interview: 63, notesCollapsed: false });
   });
 
   it("stops at the bounds that keep both usable (Home and End)", () => {
@@ -90,12 +90,12 @@ describe("SideSplit", () => {
     expect(sep.getAttribute("aria-valuenow")).toBe("70");
   });
 
-  it("goes back to the default on a double-click", () => {
+  it("goes back to the default on a double-click, choosing no share", () => {
     renderSplit();
     fireEvent.keyDown(divider(), { key: "End" });
     fireEvent.doubleClick(divider());
-    expect(divider().getAttribute("aria-valuenow")).toBe("60");
-    expect(stored()).toEqual({ interview: 60, notesCollapsed: false });
+    expect(divider().getAttribute("aria-valuenow")).toBe("68");
+    expect(stored()).toEqual({ notesCollapsed: false });
   });
 
   it("opens as it was left", () => {
@@ -110,21 +110,32 @@ describe("SideSplit", () => {
     expect(screen.queryByRole("separator")).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Requirements" })).toBeNull();
     expect(interviewPane().style.flexGrow).toBe("1");
-    expect(stored()).toEqual({ interview: 60, notesCollapsed: true });
+    // Collapsing chooses no share: the default stays the default.
+    expect(stored()).toEqual({ notesCollapsed: true });
 
     unmount();
     renderSplit();
     expect(screen.getByRole("button", { name: "Show notes" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show notes" }));
     // Back at the split it had.
+    expect(divider().getAttribute("aria-valuenow")).toBe("68");
+    expect(stored()).toEqual({ notesCollapsed: false });
+  });
+
+  it("keeps a share the candidate chose (under the earlier default, say) through a collapse", () => {
+    window.localStorage.setItem(SIDE_SPLIT_KEY, JSON.stringify({ interview: 60, notesCollapsed: false }));
+    renderSplit();
     expect(divider().getAttribute("aria-valuenow")).toBe("60");
-    expect(stored()).toEqual({ interview: 60, notesCollapsed: false });
+    fireEvent.click(screen.getByRole("button", { name: "Hide notes" }));
+    expect(stored()).toEqual({ interview: 60, notesCollapsed: true });
+    fireEvent.click(screen.getByRole("button", { name: "Show notes" }));
+    expect(divider().getAttribute("aria-valuenow")).toBe("60");
   });
 
   it("collapses and shows the notes with Enter on the divider, as other resizable panels do", () => {
     renderSplit();
     fireEvent.keyDown(divider(), { key: "Enter" });
-    expect(stored()).toEqual({ interview: 60, notesCollapsed: true });
+    expect(stored()).toEqual({ notesCollapsed: true });
     expect(screen.queryByRole("separator")).toBeNull();
   });
 
