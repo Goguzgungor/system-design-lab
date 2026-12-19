@@ -9,9 +9,11 @@ import { QuestionNotFound } from "@/components/questions/question-not-found";
 import { DifficultyBadge } from "@/components/questions/difficulty-badge";
 import { StartAttemptButton } from "@/components/questions/start-attempt-button";
 import { RefreshOnReturn } from "@/components/refresh-on-return";
+import { DebriefPanel } from "@/components/review/debrief-panel";
 import { DiagramCompare } from "@/components/review/diagram-compare";
 import { EvaluationPanel } from "@/components/review/evaluation-panel";
 import { FollowUps } from "@/components/review/follow-ups";
+import { InterviewTranscript } from "@/components/review/interview-transcript";
 import { KeypointChecklist } from "@/components/review/keypoint-checklist";
 import { ReferenceSolution } from "@/components/review/reference-solution";
 import { pickReferenceSections } from "@/components/review/reference-tabs";
@@ -27,6 +29,9 @@ import { runContext } from "@/lib/evaluation/run-context";
 import { lastOutcome } from "@/lib/evaluation/stale";
 import { evaluationView } from "@/lib/evaluation/view";
 import { formatDateTime, formatDuration, isOverTimeLimit } from "@/lib/format";
+import { getConversationState } from "@/lib/interview/runner";
+import { getConversation } from "@/lib/interview/store";
+import type { ChatMessage, ConversationState } from "@/lib/interview/types";
 import { isEmptyAttempt } from "@/lib/review/empty-attempt";
 import { reviewSection } from "@/lib/review/sections";
 import { attemptHref, questionHref } from "@/lib/routes";
@@ -37,6 +42,26 @@ import { cn } from "@/lib/utils";
 async function loadQuestion(slug: string) {
   "use cache";
   return getQuestion(slug);
+}
+
+/** What was said in the interview. An unreadable thread doesn't keep the review from showing: none is shown. */
+async function loadInterview(slug: string, attemptId: string): Promise<ChatMessage[]> {
+  try {
+    return await getConversation(slug, attemptId, "interview");
+  } catch (err) {
+    console.error(`review ${slug}/${attemptId}: could not read the interview: ${(err as Error).message}`);
+    return [];
+  }
+}
+
+/** The debrief so far, with the reply running for it (after a reload mid-reply). Unreadable: it starts empty. */
+async function loadDebrief(slug: string, attemptId: string): Promise<ConversationState> {
+  try {
+    return await getConversationState(slug, attemptId, "debrief");
+  } catch (err) {
+    console.error(`review ${slug}/${attemptId}: could not read the debrief: ${(err as Error).message}`);
+    return { messages: [], pending: null, error: null };
+  }
 }
 
 export async function generateMetadata({
@@ -70,15 +95,21 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
   if (!attempt) notFound();
   // Only a finished attempt has a review; an open one carries on in the workspace.
   if (attempt.status !== "finished") redirect(attemptHref(slug, attemptId));
-  const [scene, attempts, evaluation, settings] = await Promise.all([
+  const [scene, attempts, evaluation, settings, interview] = await Promise.all([
     getScene(slug, attemptId),
     listAttempts(slug),
     getEvaluationState(slug, attemptId),
     getSettings(),
+    loadInterview(slug, attemptId),
   ]);
-  // Only the latest run's result counts, once that run is done.
-  const { current } = evaluationView(evaluation);
-  const followUps = current ? await getFollowUps(slug, attemptId) : [];
+  // Only the latest run's result counts, once that run is done. The debrief goes on about the result
+  // there is: the current one, or the one before a new run while it runs (on hold) or after it failed.
+  const { current, previous } = evaluationView(evaluation);
+  const discussed = current ?? previous;
+  const [followUps, debrief] = await Promise.all([
+    current ? getFollowUps(slug, attemptId) : [],
+    discussed ? loadDebrief(slug, attemptId) : null,
+  ]);
 
   // Newest first, so the first attempt ever made is number 1.
   const index = attempts.findIndex((a) => a.id === attempt.id);
@@ -144,7 +175,7 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
         </div>
       </header>
 
-      <ReviewNav attemptId={attempt.id} />
+      <ReviewNav attemptId={attempt.id} omit={interview.length ? [] : ["interview"]} />
 
       <div {...reviewSection(attempt.id, "evaluation", "mt-6")}>
         <EvaluationPanel
@@ -154,6 +185,14 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
           settings={settings}
           timeoutMs={runContext().timeoutMs}
           empty={isEmptyAttempt(scene?.elements, attempt.notes)}
+          debrief={
+            discussed &&
+            debrief && (
+              // A new result is a fresh start from the server's state (a run's outcome can come with a
+              // reply recorded meanwhile); while a run goes on, the discussion stays as it is.
+              <DebriefPanel key={discussed.sessionId} slug={slug} attemptId={attempt.id} initial={debrief} />
+            )
+          }
         >
           {current && (
             <FollowUps
@@ -166,6 +205,12 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
           )}
         </EvaluationPanel>
       </div>
+
+      {interview.length > 0 && (
+        <div {...reviewSection(attempt.id, "interview", "mt-10")}>
+          <InterviewTranscript messages={interview} />
+        </div>
+      )}
 
       <div {...reviewSection(attempt.id, "compare", "mt-10")}>
         <DiagramCompare scene={scene} graph={question.graph} />

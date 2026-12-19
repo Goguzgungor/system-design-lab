@@ -2,10 +2,10 @@ import type { ShownEvidence } from "@/lib/evaluation/evidence";
 import { cn } from "@/lib/utils";
 
 /**
- * What an assessment rests on: the candidate's own words when the quote was found verbatim in their
- * notes or diagram, otherwise the interviewer's paraphrase (never labelled as the candidate's), or that
- * the interviewer found nothing (its claim, so attributed to it). Nothing when there is nothing to show
- * (see `shownEvidence`).
+ * What an assessment rests on: the candidate's own words when the quote was found verbatim, as written
+ * (notes or diagram) or as said (one of their interview messages), otherwise the interviewer's paraphrase
+ * (never labelled as the candidate's), or that the interviewer found nothing (its claim, so attributed to
+ * it). Nothing when there is nothing to show (see `shownEvidence`).
  */
 export function EvidenceQuote({ shown, className }: { shown: ShownEvidence; className?: string }) {
   if (!shown) return null;
@@ -17,7 +17,7 @@ export function EvidenceQuote({ shown, className }: { shown: ShownEvidence; clas
       ) : (
         <>
           <span className="font-medium text-foreground/80">
-            {shown.kind === "quote" ? "You wrote:" : "Interviewer's paraphrase:"}
+            {shown.kind === "paraphrase" ? "Interviewer's paraphrase:" : shown.from === "said" ? "You said:" : "You wrote:"}
           </span>{" "}
           <span className="break-words">{shown.kind === "quote" ? `“${shown.text}”` : shown.text}</span>
         </>

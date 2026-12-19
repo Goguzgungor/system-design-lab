@@ -3,7 +3,7 @@
 import { ChevronRightIcon, CircleAlertIcon, LoaderCircleIcon, MessageSquareTextIcon, RotateCwIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { CliErrorFix, EvaluatorStatusLine, useEvaluatorStatus } from "@/components/evaluator-status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -30,6 +30,7 @@ import {
   isTakingLong,
   pollStep,
   startConflictOutcome,
+  type EvaluationPhase,
 } from "@/lib/evaluation/view";
 import { formatDateTime, formatDuration, formatElapsedSeconds } from "@/lib/format";
 import { feedbackLanguageLabel, verdictLabel } from "@/lib/labels";
@@ -40,6 +41,31 @@ const errorMessage = (err: unknown) => (err instanceof Error ? err.message : Str
 /** How long a run takes, for the copy (measured: about 20 s with sonnet). */
 const TIMING = "Usually under a minute with sonnet; opus can take a few minutes.";
 
+/** What the evaluation panel shares with the debrief under it (see `useEvaluationRun`). */
+export interface EvaluationRun {
+  phase: EvaluationPhase;
+  /**
+   * There is an evaluation to discuss: the current one, or the one before a new run while that run is
+   * going or after it failed.
+   */
+  evaluated: boolean;
+  /** When the run behind the current result started: what was said before then, it read. Null without one. */
+  currentSince: string | null;
+  /** The interviewer can't be reached here (the status check says the CLI is missing). */
+  unavailable: boolean;
+  /** A new run is being asked for. */
+  starting: boolean;
+  /** Asks for a new run that reads the discussion: the panel's own start, confirming first like "Run again". */
+  reevaluate: () => void;
+}
+
+const EvaluationRunContext = createContext<EvaluationRun | null>(null);
+
+/** The evaluation run of the panel this is rendered in (its `debrief`); null outside one. */
+export function useEvaluationRun(): EvaluationRun | null {
+  return useContext(EvaluationRunContext);
+}
+
 /**
  * The AI interviewer's evaluation of a finished attempt: ask for one, follow a run (it polls while the
  * page is visible, so a reload or coming back picks it up), see why one failed and retry, or read the
@@ -47,6 +73,9 @@ const TIMING = "Usually under a minute with sonnet; opus can take a few minutes.
  *
  * The latest run's status decides what is shown: a result from an earlier run appears only as the
  * previous evaluation of a failed run, never as the current one.
+ *
+ * `debrief` comes under the panel, in every phase, with the run in reach (`useEvaluationRun`): its
+ * "Re-evaluate with this discussion" starts a run here, so it shows and is followed like any other.
  */
 export function EvaluationPanel({
   slug,
@@ -55,6 +84,7 @@ export function EvaluationPanel({
   settings,
   timeoutMs,
   empty,
+  debrief,
   children,
 }: {
   slug: string;
@@ -67,6 +97,8 @@ export function EvaluationPanel({
   timeoutMs: number;
   /** Nothing drawn and every note blank: starting asks for confirmation first. */
   empty: boolean;
+  /** The discussion of the evaluation, shown under the panel (see `useEvaluationRun`). */
+  debrief?: ReactNode;
   children?: ReactNode;
 }) {
   const router = useRouter();
@@ -84,6 +116,9 @@ export function EvaluationPanel({
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // What asked for the run being confirmed: "Run again" (or the first run), or the debrief. Kept while the
+  // dialog closes, so its words don't change as it fades.
+  const [confirmFor, setConfirmFor] = useState<"run" | "debrief">("run");
 
   // Leaving the page (Next keeps it hidden for Back) closes the confirmation.
   useLayoutEffect(() => () => setConfirmOpen(false), []);
@@ -123,13 +158,25 @@ export function EvaluationPanel({
     };
   }, [view.phase, slug, attemptId, router]);
 
-  async function start() {
+  // A run asked for from the debrief below: the panel shrinks to its running state, which would leave the
+  // reader somewhere further down the page, so it is brought into view once it shows the run.
+  const sectionRef = useRef<HTMLElement>(null);
+  const revealRunRef = useRef(false);
+  useEffect(() => {
+    if (view.phase !== "running" || !revealRunRef.current) return;
+    revealRunRef.current = false;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    sectionRef.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  }, [view.phase]);
+
+  async function start(origin = confirmFor) {
     setConfirmOpen(false);
     setStarting(true);
     setStartError(null);
     try {
       const summary = await startEvaluationRequest(slug, attemptId);
       // The last result stays as the previous one until this run succeeds.
+      revealRunRef.current = origin === "debrief";
       setState((current) => ({ ...current, summary }));
       router.refresh();
     } catch (err) {
@@ -149,12 +196,22 @@ export function EvaluationPanel({
 
   // Starting asks first when it would replace a result or evaluate an empty attempt.
   const replaces = view.current || view.previous ? (view.phase === "done" ? "current" : "previous") : null;
-  function requestStart() {
+  function requestStart(origin: "run" | "debrief" = "run") {
+    setConfirmFor(origin);
     if (replaces || empty) setConfirmOpen(true);
-    else void start();
+    else void start(origin);
   }
 
   const startDisabled = starting || unavailable;
+  const run: EvaluationRun = {
+    phase: view.phase,
+    evaluated: Boolean(view.current ?? view.previous),
+    currentSince: view.current && view.summary ? view.summary.startedAt : null,
+    unavailable,
+    starting,
+    reevaluate: () => requestStart("debrief"),
+  };
+  const fromDebrief = confirmFor === "debrief" && !empty;
   const startErrorNote = startError && (
     <p role="alert" className="text-[13px] text-destructive">
       Couldn&apos;t start the evaluation: {startError}
@@ -162,140 +219,156 @@ export function EvaluationPanel({
   );
 
   return (
-    <section aria-labelledby={headingId} data-phase={view.phase} className="rounded-xl border">
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-5 py-2.5">
-        <h2 id={headingId} className="flex items-center gap-2 text-sm font-medium">
-          <MessageSquareTextIcon className="size-4 text-muted-foreground" aria-hidden />
-          Interviewer evaluation
-        </h2>
-        {view.phase === "done" && (
-          <Button variant="outline" size="sm" onClick={requestStart} disabled={startDisabled}>
-            {starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
-            Run again
-          </Button>
-        )}
-      </div>
+    <EvaluationRunContext value={run}>
+      <section ref={sectionRef} aria-labelledby={headingId} data-phase={view.phase} className="scroll-mt-16 rounded-xl border">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-5 py-2.5">
+          <h2 id={headingId} className="flex items-center gap-2 text-sm font-medium">
+            <MessageSquareTextIcon className="size-4 text-muted-foreground" aria-hidden />
+            Interviewer evaluation
+          </h2>
+          {view.phase === "done" && (
+            <Button variant="outline" size="sm" onClick={() => requestStart()} disabled={startDisabled}>
+              {starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
+              Run again
+            </Button>
+          )}
+        </div>
 
-      <div className="flex flex-col gap-4 px-5 py-5">
-        {view.phase === "never" && (
-          <>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="max-w-prose">
-                <p className="text-sm">
-                  An AI interviewer grades your diagram and notes against the rubric and this question&apos;s key points
-                  (asking clarifying questions counts, as in a real interview), then asks follow-up questions. {TIMING}{" "}
-                  You can leave the page meanwhile.
-                </p>
-                <p className="mt-1.5 text-[13px] text-muted-foreground">
-                  Model <span className="font-medium text-foreground">{settings.evaluatorModel}</span>, feedback in{" "}
-                  {feedbackLanguageLabel(settings.feedbackLanguage)} ·{" "}
-                  <Link href="/settings" className="underline underline-offset-4 hover:text-foreground">
-                    Change
-                  </Link>
-                </p>
-                {empty && (
-                  <p className="mt-2 text-[13px] text-amber-700 dark:text-amber-400">{EMPTY_ATTEMPT_NOTE}</p>
-                )}
+        <div className="flex flex-col gap-4 px-5 py-5">
+          {view.phase === "never" && (
+            <>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="max-w-prose">
+                  <p className="text-sm">
+                    An AI interviewer grades your diagram, your notes and what you said in the interview against the
+                    rubric and this question&apos;s key points (asking clarifying questions counts, as in a real
+                    interview), then asks follow-up questions. {TIMING}{" "}
+                    You can leave the page meanwhile.
+                  </p>
+                  <p className="mt-1.5 text-[13px] text-muted-foreground">
+                    Model <span className="font-medium text-foreground">{settings.evaluatorModel}</span>, feedback in{" "}
+                    {feedbackLanguageLabel(settings.feedbackLanguage)} ·{" "}
+                    <Link href="/settings" className="underline underline-offset-4 hover:text-foreground">
+                      Change
+                    </Link>
+                  </p>
+                  {empty && (
+                    <p className="mt-2 text-[13px] text-amber-700 dark:text-amber-400">{EMPTY_ATTEMPT_NOTE}</p>
+                  )}
+                </div>
+                <Button onClick={() => requestStart()} disabled={startDisabled} className="shrink-0 self-start">
+                  {starting ? <LoaderCircleIcon className="animate-spin" /> : <MessageSquareTextIcon />}
+                  Ask the interviewer
+                </Button>
               </div>
-              <Button onClick={requestStart} disabled={startDisabled} className="shrink-0 self-start">
-                {starting ? <LoaderCircleIcon className="animate-spin" /> : <MessageSquareTextIcon />}
-                Ask the interviewer
-              </Button>
-            </div>
-            {statusLine}
-            {startErrorNote}
-          </>
-        )}
-
-        {view.phase === "running" && view.summary && (
-          <>
-            <Running
-              startedAt={view.summary.startedAt}
-              model={view.summary.model ?? settings.evaluatorModel}
-              timeoutMs={timeoutMs}
-            />
-            {view.previous && <PreviousEvaluation result={view.previous} />}
-          </>
-        )}
-
-        {view.phase === "error" && (
-          <>
-            <Alert variant="destructive">
-              <CircleAlertIcon />
-              <AlertTitle>The evaluation failed</AlertTitle>
-              <AlertDescription>
-                <div>{view.summary?.error ?? "No reason was recorded."}</div>
-                {/* `claude --version` works without a login, so only a run tells; installing is the status line's. */}
-                {view.summary?.error && (
-                  <CliErrorFix
-                    error={view.summary.error}
-                    only={["login", "timeout"]}
-                    model={view.summary.model}
-                    className="mt-1"
-                  />
-                )}
-              </AlertDescription>
-            </Alert>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <Button onClick={requestStart} disabled={startDisabled}>
-                {starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
-                Try again
-              </Button>
               {statusLine}
-            </div>
-            {startErrorNote}
-            {view.previous && <PreviousEvaluation result={view.previous} />}
-          </>
-        )}
+              {startErrorNote}
+            </>
+          )}
 
-        {view.phase === "done" && (
-          <>
-            {/* Beside "Run again" in the header: why it is disabled, or why it didn't start. */}
-            {unavailable && statusLine}
-            {startErrorNote}
-            {view.current ? (
-              <>
-                <EvaluationReport result={view.current} />
-                {view.current.sessionId === serverSessionId && children}
-              </>
-            ) : (
-              <Alert>
+          {view.phase === "running" && view.summary && (
+            <>
+              <Running
+                startedAt={view.summary.startedAt}
+                model={view.summary.model ?? settings.evaluatorModel}
+                timeoutMs={timeoutMs}
+              />
+              {view.previous && <PreviousEvaluation result={view.previous} />}
+            </>
+          )}
+
+          {view.phase === "error" && (
+            <>
+              <Alert variant="destructive">
                 <CircleAlertIcon />
-                <AlertTitle>The evaluation&apos;s details couldn&apos;t be read</AlertTitle>
+                <AlertTitle>The evaluation failed</AlertTitle>
                 <AlertDescription>
-                  Its file is missing or was changed by hand. Run the evaluation again for a new one.
+                  <div>{view.summary?.error ?? "No reason was recorded."}</div>
+                  {/* `claude --version` works without a login, so only a run tells; installing is the status line's. */}
+                  {view.summary?.error && (
+                    <CliErrorFix
+                      error={view.summary.error}
+                      only={["login", "timeout"]}
+                      model={view.summary.model}
+                      className="mt-1"
+                    />
+                  )}
                 </AlertDescription>
               </Alert>
-            )}
-          </>
-        )}
-      </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <Button onClick={() => requestStart()} disabled={startDisabled}>
+                  {starting ? <LoaderCircleIcon className="animate-spin" /> : <RotateCwIcon />}
+                  Try again
+                </Button>
+                {statusLine}
+              </div>
+              {startErrorNote}
+              {view.previous && <PreviousEvaluation result={view.previous} />}
+            </>
+          )}
 
-      <Dialog open={confirmOpen} onOpenChange={(open) => !starting && setConfirmOpen(open)}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>
-              {empty ? "Evaluate an empty attempt?" : replaces ? "Run the evaluation again?" : "Ask the interviewer?"}
-            </DialogTitle>
-            <DialogDescription>
-              {empty && <>{EMPTY_ATTEMPT_NOTE} </>}
-              {replaces && (
+          {view.phase === "done" && (
+            <>
+              {/* Beside "Run again" in the header: why it is disabled, or why it didn't start. */}
+              {unavailable && statusLine}
+              {startErrorNote}
+              {view.current ? (
                 <>
-                  A new evaluation with {settings.evaluatorModel} replaces the {replaces} result and your follow-up
-                  answers once it succeeds.
+                  <EvaluationReport result={view.current} />
+                  {view.current.sessionId === serverSessionId && children}
                 </>
+              ) : (
+                <Alert>
+                  <CircleAlertIcon />
+                  <AlertTitle>The evaluation&apos;s details couldn&apos;t be read</AlertTitle>
+                  <AlertDescription>
+                    Its file is missing or was changed by hand. Run the evaluation again for a new one.
+                  </AlertDescription>
+                </Alert>
               )}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-            <Button onClick={() => void start()}>
-              {empty ? "Evaluate anyway" : replaces ? "Run again" : "Ask the interviewer"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </section>
+            </>
+          )}
+        </div>
+
+        <Dialog open={confirmOpen} onOpenChange={(open) => !starting && setConfirmOpen(open)}>
+          <DialogContent showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle>
+                {empty
+                  ? "Evaluate an empty attempt?"
+                  : fromDebrief
+                    ? "Re-evaluate with this discussion?"
+                    : replaces
+                      ? "Run the evaluation again?"
+                      : "Ask the interviewer?"}
+              </DialogTitle>
+              <DialogDescription>
+                {empty && <>{EMPTY_ATTEMPT_NOTE} </>}
+                {replaces &&
+                  (fromDebrief ? (
+                    <>
+                      A new evaluation with {settings.evaluatorModel} reads this discussion too. It replaces the{" "}
+                      {replaces} result and your follow-up answers once it succeeds.
+                    </>
+                  ) : (
+                    <>
+                      A new evaluation with {settings.evaluatorModel} replaces the {replaces} result and your follow-up
+                      answers once it succeeds.
+                    </>
+                  ))}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+              <Button onClick={() => void start()}>
+                {empty ? "Evaluate anyway" : fromDebrief ? "Re-evaluate" : replaces ? "Run again" : "Ask the interviewer"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </section>
+      {debrief}
+    </EvaluationRunContext>
   );
 }
 

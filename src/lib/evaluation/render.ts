@@ -3,6 +3,7 @@ import { formatDateTime } from "@/lib/format";
 import { verdictLabel } from "@/lib/labels";
 import { shownEvidence, type ShownEvidence } from "./evidence";
 import { DIMENSIONS, type EvaluationResult, type KeyPointStatus, type Shortcoming } from "./types";
+import { unreadableThreadNotes } from "./view";
 
 const STATUS_LABEL: Record<KeyPointStatus, string> = { covered: "Covered", partial: "Partial", missing: "Missing" };
 
@@ -21,19 +22,25 @@ const item = (s: string, indent = "  ") =>
 /** The model's claim, not checked in code (unlike a quote), so it is attributed to the interviewer. */
 const NOT_FOUND = "The interviewer found nothing on this in the notes or diagram";
 const PARAPHRASE = "Interviewer's paraphrase:";
+const SAID = "You said:";
 
-/** A key point's evidence cell: the candidate's words in quotes, the evaluator's paraphrase, or a dash. */
+/**
+ * A key point's evidence cell: the candidate's words in quotes (labelled when said in the interview, as a
+ * bare quote has always been the notes or diagram), the evaluator's paraphrase, or a dash.
+ */
 function evidenceCell(shown: ShownEvidence): string {
   if (!shown) return "–";
   if (shown.kind === "not-found") return NOT_FOUND;
-  return cell(shown.kind === "quote" ? `“${shown.text}”` : `${PARAPHRASE} ${shown.text}`);
+  if (shown.kind === "paraphrase") return cell(`${PARAPHRASE} ${shown.text}`);
+  return cell(shown.from === "said" ? `${SAID} “${shown.text}”` : `“${shown.text}”`);
 }
 
 /** The line under a gap, on one line so it stays inside the nested list. */
 function gapEvidenceLine(shown: ShownEvidence): string {
   if (!shown) return "";
   if (shown.kind === "not-found") return `\n  - ${NOT_FOUND}.`;
-  return `\n  - ${shown.kind === "quote" ? `You wrote: “${shown.text}”` : `${PARAPHRASE} ${shown.text}`}`;
+  if (shown.kind === "paraphrase") return `\n  - ${PARAPHRASE} ${shown.text}`;
+  return `\n  - ${shown.from === "said" ? SAID : "You wrote:"} “${shown.text}”`;
 }
 
 /** A backed shortcoming and what backs it. */
@@ -49,6 +56,7 @@ export function renderEvaluationMarkdown(r: EvaluationResult, question: Question
     "",
     r.summary,
     "",
+    ...unreadableThreadNotes(r).flatMap((note) => [`> ${note}`, ""]),
     "## Dimensions",
     "",
   ];

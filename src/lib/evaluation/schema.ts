@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { THREADS } from "@/lib/interview/types";
 import {
   DIMENSIONS,
   GAP_SEVERITIES,
   GENERAL_GAP,
   KEY_POINT_STATUSES,
+  QUOTE_SOURCES,
   VERDICTS,
   type EvaluationOutput,
 } from "./types";
@@ -259,11 +261,12 @@ export function evaluationOutputSchemaFor(keyPointIds: readonly string[]) {
 export const followUpGradeSchema = z.object({ score: scoreSchema, feedback: modelText, idealAnswer: modelText });
 
 /**
- * Whether a quote is verbatim is computed in code (`markVerbatim`) before saving: read back from a saved
- * file, never taken from the model (the model's schema has no such field, so zod strips it).
+ * Whether a quote is verbatim, and where it was found, is computed in code (`markVerbatim`) before saving:
+ * read back from a saved file, never taken from the model (the model's schema has no such fields, so zod
+ * strips them).
  */
 const storedShape = outputShape({ keyPoint: z.string(), gapKeyPoint: z.string().optional() }, LATER_FIELDS.stored);
-const quoteCheck = { verbatim: z.boolean().optional() };
+const quoteCheck = { verbatim: z.boolean().optional(), quotedFrom: z.enum(QUOTE_SOURCES).optional() };
 
 /** Shape of a saved `evaluation.json`, checked on read so a hand-edited file never reaches the UI. */
 export const storedEvaluationSchema = z
@@ -271,6 +274,8 @@ export const storedEvaluationSchema = z
     ...storedShape,
     keyPoints: z.array(storedShape.keyPoints.element.extend(quoteCheck)),
     gaps: z.array(storedShape.gaps.element.extend(quoteCheck)),
+    // Recorded by the runner when a thread couldn't be read; the review says so.
+    unreadableThreads: z.array(z.enum(THREADS)).optional(),
     // Recorded by `backShortcomings` for debugging the grader; never shown.
     unbackedShortcomings: z
       .array(z.object({ dimension: z.enum(DIMENSION_IDS), what: modelText, basis: z.string() }))

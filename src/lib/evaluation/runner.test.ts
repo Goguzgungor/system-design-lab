@@ -12,6 +12,8 @@ import {
   updateAttempt,
 } from "@/lib/attempts/store";
 import type { Attempt, EvaluationOutcome, EvaluationSummary } from "@/lib/attempts/types";
+import { appendMessages } from "@/lib/interview/store";
+import type { ChatMessage } from "@/lib/interview/types";
 import { saveSettings } from "@/lib/settings";
 import { restoreSafeEnv } from "@/test/safe-env";
 import {
@@ -47,7 +49,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   restoreSafeEnv();
-  for (const k of ["CONTENT_DIR", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "CLAUDE_TIMEOUT_MS"]) {
+  for (const k of ["CONTENT_DIR", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_MODE", "FAKE_CLAUDE_DELAY_MS", "FAKE_CLAUDE_GAP_EVIDENCE", "CLAUDE_TIMEOUT_MS"]) {
     delete process.env[k];
   }
   await fs.rm(dir, { recursive: true, force: true });
@@ -385,6 +387,113 @@ describe("startEvaluation", () => {
   it("only evaluates finished attempts", async () => {
     const a = await createAttempt(SLUG);
     await expect(startEvaluation(SLUG, a.id)).rejects.toBeInstanceOf(AttemptNotFinishedError);
+  });
+});
+
+describe("startEvaluation with the conversation", () => {
+  const at = "2026-12-19T10:00:00.000Z";
+  const msg = (id: string, role: ChatMessage["role"], text: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+    id,
+    role,
+    text,
+    at,
+    ...extra,
+  });
+  const SAID = "I'd hash the long URL with a salt and retry on a collision: no counter to coordinate.";
+  const DISPUTE = "The evaluation says collisions are unhandled, but I said salt and retry in the interview.";
+  const interview = [
+    msg("1", "candidate", "Do links expire?", { kind: "clarification", clarification: 3 }),
+    msg("2", "interviewer", "Not by default.", { kind: "clarification", clarification: 3 }),
+    msg("3", "candidate", SAID),
+    msg("4", "interviewer", "Fair. What happens on a hot link?"),
+  ];
+  const debrief = [msg("d1", "candidate", DISPUTE), msg("d2", "interviewer", "You did say that; it should count.")];
+
+  it("gives the evaluator the interview and, once there is one, the debrief", async () => {
+    const a = await finishedAttempt();
+    await appendMessages(SLUG, a.id, "interview", interview);
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    const first = (await calls())[0].prompt;
+    expect(first).toContain(`<candidate_message>\n${SAID}\n</candidate_message>`);
+    expect(first).toContain("Fair. What happens on a hot link?");
+    // Revealed 0 and 2, picked 3 in the conversation.
+    expect(first).toContain("Clarifying questions the candidate asked: 3 of 5.");
+    expect(first).not.toContain("# Debrief after the previous evaluation");
+
+    await appendMessages(SLUG, a.id, "debrief", debrief);
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    const second = (await calls())[1].prompt;
+    expect(second).toContain(`<candidate_message>\n${SAID}\n</candidate_message>`);
+    expect(second).toContain("# Debrief after the previous evaluation");
+    expect(second).toContain(`<candidate_message>\n${DISPUTE}\n</candidate_message>`);
+    expect(second).toContain("You did say that; it should count.");
+  });
+
+  it("takes a quote of the candidate's interview message as theirs, never one of the debrief", async () => {
+    const a = await finishedAttempt();
+    await appendMessages(SLUG, a.id, "interview", interview);
+    await appendMessages(SLUG, a.id, "debrief", debrief);
+    process.env.FAKE_CLAUDE_GAP_EVIDENCE = "hash the long URL with a salt and retry on a collision";
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    // Found only in what they said: shown as "You said:", so the source is saved with the result.
+    expect((await getEvaluation(SLUG, a.id))?.gaps[0]).toMatchObject({ verbatim: true, quotedFrom: "said" });
+
+    process.env.FAKE_CLAUDE_GAP_EVIDENCE = "collisions are unhandled, but I said salt and retry";
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    const fromDebrief = (await getEvaluation(SLUG, a.id))?.gaps[0];
+    expect(fromDebrief).toMatchObject({ verbatim: false });
+    expect(fromDebrief).not.toHaveProperty("quotedFrom");
+
+    // A quote of the notes is written, conversation or not.
+    delete process.env.FAKE_CLAUDE_GAP_EVIDENCE;
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect((await getEvaluation(SLUG, a.id))?.gaps[0]).toMatchObject({ verbatim: true, quotedFrom: "written" });
+  });
+
+  it("grades without the conversation when interview.json can't be read, with a warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const a = await finishedAttempt();
+    await fs.writeFile(path.join(attemptDir(SLUG, a.id), "interview.json"), "{ not json");
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect((await calls())[0].prompt).not.toContain("# Interview conversation");
+    expect(evaluatorWarnings(warn).join("\n")).toMatch(/interview\.json/);
+    // Recorded with the result, so the review can say that the evaluation went without it.
+    expect((await getEvaluation(SLUG, a.id))?.unreadableThreads).toEqual(["interview"]);
+    expect(await fs.readFile(path.join(attemptDir(SLUG, a.id), "evaluation.md"), "utf8")).toContain(
+      "The interview conversation couldn't be read, so this evaluation didn't include it.",
+    );
+    warn.mockRestore();
+  });
+
+  it("tells the evaluator, and the follow-ups after it, that the conversation is part of one answer", async () => {
+    const systemPrompt = ({ args }: { args: string[] }) => args[args.indexOf("--system-prompt") + 1];
+    const without = await finishedAttempt();
+    await startEvaluation(SLUG, without.id);
+    expect((await settled(without.id)).status).toBe("done");
+    expect(systemPrompt((await calls())[0])).not.toMatch(/as one answer/);
+
+    const a = await finishedAttempt();
+    await appendMessages(SLUG, a.id, "interview", interview);
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect(systemPrompt((await calls())[1])).toMatch(/as one answer: what they said in the interview conversation/);
+    await startFollowUpGrading(SLUG, a.id, 1, "Serve stale entries and fall back to the database.");
+    await gradingEnded(a.id, 1);
+    expect(systemPrompt((await calls())[2])).toMatch(/as one answer: what they said in the interview conversation/);
+  });
+
+  it("records no unread thread when every thread could be read, or there is none", async () => {
+    const a = await finishedAttempt();
+    await appendMessages(SLUG, a.id, "interview", interview);
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect(await getEvaluation(SLUG, a.id)).not.toHaveProperty("unreadableThreads");
   });
 });
 

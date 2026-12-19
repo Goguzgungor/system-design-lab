@@ -26,9 +26,10 @@ function scrollToSection(nav: HTMLElement | null, id: ReviewSection, smooth: boo
  * The review page's sections as a bar that stays at the top: a long page (an evaluation, the
  * comparison, key points, notes, the reference) is one click from each part. The section in view is
  * marked. Sections are looked up inside this page only (see reviewSection in lib/review/sections);
- * their links name the attempt, and a page opened from one starts at its section.
+ * their links name the attempt, and a page opened from one starts at its section. `omit` lists the
+ * sections this page doesn't show (an interview where nothing was said).
  */
-export function ReviewNav({ attemptId }: { attemptId: string }) {
+export function ReviewNav({ attemptId, omit = [] }: { attemptId: string; omit?: readonly ReviewSection[] }) {
   const navRef = useRef<HTMLElement>(null);
   // The section last jumped to: of sections side by side (key points and notes), it is the one marked.
   const pickedRef = useRef<ReviewSection | null>(null);
@@ -84,7 +85,7 @@ export function ReviewNav({ attemptId }: { attemptId: string }) {
       aria-label="Review sections"
       className="sticky top-0 z-30 -mx-2 mt-6 flex h-11 items-center gap-1 overflow-x-auto border-b bg-background/95 px-2 backdrop-blur-sm"
     >
-      {REVIEW_SECTIONS.map(({ id, label }) => (
+      {REVIEW_SECTIONS.filter(({ id }) => !omit.includes(id)).map(({ id, label }) => (
         <a
           key={id}
           href={`#${reviewSectionId(attemptId, id)}`}

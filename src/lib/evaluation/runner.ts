@@ -18,10 +18,12 @@ import { designElements } from "@/lib/canvas/markers";
 import { getQuestion } from "@/lib/content/load";
 import type { Question } from "@/lib/content/parse";
 import { CorruptFileError, readJson, writeFileAtomic } from "@/lib/fs/atomic";
+import { getConversation } from "@/lib/interview/store";
+import { THREADS, type ChatMessage, type Thread } from "@/lib/interview/types";
 import { getSettings, type Settings } from "@/lib/settings";
 import { ClaudeCliError, resolveBin, runClaude } from "./claude-cli";
 import { backShortcomings } from "./backing";
-import { candidateText, markVerbatim } from "./evidence";
+import { candidateSaid, candidateText, markVerbatim } from "./evidence";
 import { buildEvaluationPrompt, buildFollowUpPrompt, buildSystemPrompt } from "./prompt";
 import { renderEvaluationMarkdown } from "./render";
 import {
@@ -154,6 +156,21 @@ async function readValidated<T>(file: string, schema: z.ZodType<T>): Promise<T |
   return null;
 }
 
+/**
+ * A conversation thread of the attempt, for grading; null when it can't be read. An unreadable one doesn't
+ * keep the attempt from being graded: it goes without it, with a warning (as the workspace does with an
+ * unreadable interview), and the result records it (`unreadableThreads`) so the review says so.
+ */
+async function readThread(slug: string, id: string, thread: Thread): Promise<ChatMessage[] | null> {
+  try {
+    return await getConversation(slug, id, thread);
+  } catch (err) {
+    if (!(err instanceof CorruptFileError)) throw err;
+    console.warn(`evaluation: grading ${slug}/${id} without its unreadable ${thread}.json`);
+    return null;
+  }
+}
+
 /** Runs a zod parse of the model's output; a mismatch becomes a readable `ClaudeCliError`. */
 function validated<T>(parse: () => T): T {
   try {
@@ -243,6 +260,9 @@ async function runEvaluation(
   try {
     const attempt = await requireAttempt(slug, id);
     const elements = (await getScene(slug, id))?.elements ?? [];
+    const threads = await Promise.all(THREADS.map((thread) => readThread(slug, id, thread)));
+    const unreadableThreads = THREADS.filter((_, i) => threads[i] === null);
+    const [interview, debrief] = threads.map((messages) => messages ?? []);
     const graph = extractGraph(elements);
     const keyPointIds = question.keyPoints.map((k) => k.id);
     const graphText = isEmptyGraph(graph) ? "" : graphToText(graph);
@@ -252,27 +272,33 @@ async function runEvaluation(
       canvasElements: liveElementCount(elements),
       notes: attempt.notes,
       elapsedSeconds: attempt.elapsedSeconds,
-      revealedClarifications: attempt.revealedClarifications.length,
+      revealedClarifications: attempt.revealedClarifications,
+      interview,
+      // A discussion of the previous evaluation, on a re-run.
+      ...(debrief.length > 0 && { debrief }),
     });
     const run = await runClaude({
       prompt,
-      systemPrompt: buildSystemPrompt(settings.feedbackLanguage),
+      systemPrompt: buildSystemPrompt(settings.feedbackLanguage, { conversation: interview.length > 0 }),
       jsonSchema: evaluationJsonSchemaFor(keyPointIds),
       model,
       cwd: await evaluatorCwd(env.dataDir),
       bin: env.bin,
     });
-    // Quotes are checked against what the model was shown, so only the candidate's words read as theirs;
-    // a shortcoming no key point or gap backs is beyond the bar, so it is dropped (and recorded).
+    // Quotes are checked against what the model was shown, so only the candidate's words read as theirs
+    // (written, or said in the interview, never in the debrief); a shortcoming no key point or gap backs is
+    // beyond the bar, so it is dropped (and recorded).
     const output = backShortcomings(
       markVerbatim(
         validated(() => parseEvaluationOutput(run.structured, keyPointIds)),
         candidateText(graphText, attempt.notes),
+        candidateSaid(interview),
       ),
       question.keyPoints,
     );
     const result: EvaluationResult = {
       ...output,
+      ...(unreadableThreads.length > 0 && { unreadableThreads }),
       score: computeScore(output.dimensions, question.keyPoints, output.keyPoints),
       model,
       sessionId: run.sessionId,
@@ -470,9 +496,11 @@ async function gradeFollowUp(
   const ours = (f: FollowUp) => f.grading?.startedAt === run.startedAt;
   try {
     const settings = await getSettings();
+    // The evaluation's session graded the conversation as part of the answer: the follow-up does too.
+    const conversation = ((await readThread(slug, id, "interview")) ?? []).length > 0;
     const result = await runClaude({
       prompt: buildFollowUpPrompt({ question, answer: run.answer }),
-      systemPrompt: buildSystemPrompt(settings.feedbackLanguage),
+      systemPrompt: buildSystemPrompt(settings.feedbackLanguage, { conversation }),
       jsonSchema: followUpGradeJsonSchema,
       model: evaluation.model,
       resumeSessionId: evaluation.sessionId,

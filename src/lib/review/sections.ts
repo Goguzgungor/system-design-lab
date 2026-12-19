@@ -1,6 +1,8 @@
 /** The review page's sections, in page order, as its in-page nav lists them. */
 export const REVIEW_SECTIONS = [
   { id: "evaluation", label: "Evaluation" },
+  // Shown only when something was said in the interview.
+  { id: "interview", label: "Interview" },
   { id: "compare", label: "Compare" },
   { id: "key-points", label: "Key points" },
   { id: "notes", label: "Notes" },
