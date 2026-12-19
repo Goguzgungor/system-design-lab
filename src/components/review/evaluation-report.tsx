@@ -202,7 +202,7 @@ export function EvaluationReport({ result }: { result: EvaluationResult }) {
                       </span>
                     </div>
                     <p className="mt-0.5 text-muted-foreground">{g.detail}</p>
-                    <EvidenceQuote shown={shownEvidence(g, true)} className="mt-1.5" />
+                    <EvidenceQuote shown={shownEvidence(g, true)} interview={result.gradedInterview} className="mt-1.5" />
                     <ComponentLinks text={`${g.title} ${g.detail}`} />
                   </li>
                 ))}

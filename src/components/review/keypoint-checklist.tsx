@@ -28,10 +28,13 @@ function Assessment({
   status,
   reason,
   evidence,
+  interview,
 }: {
   status: KeyPointStatus;
   reason: string;
   evidence: { evidence?: string; verbatim?: boolean };
+  /** The evaluation graded an interview too (see `EvidenceQuote`). */
+  interview?: boolean;
 }) {
   return (
     <div className="mt-2 flex items-start gap-2 text-[13px] leading-5">
@@ -48,7 +51,7 @@ function Assessment({
       <div className="min-w-0">
         <p className="text-muted-foreground">{reason}</p>
         {/* "Not found" only beside a missing status; beside covered or partial it would contradict it. */}
-        <EvidenceQuote shown={shownEvidence(evidence, status === "missing")} className="mt-1" />
+        <EvidenceQuote shown={shownEvidence(evidence, status === "missing")} interview={interview} className="mt-1" />
       </div>
     </div>
   );
@@ -112,7 +115,7 @@ export function KeypointChecklist({
   /** Key point id → components of the diagram that signal it. */
   hints: Record<string, ComponentId[]>;
   /** The current evaluation's assessment of each key point; none counts as missing, as in the score. */
-  evaluation?: Pick<EvaluationResult, "keyPoints">;
+  evaluation?: Pick<EvaluationResult, "keyPoints" | "gradedInterview">;
 }) {
   const headingId = useId();
   const [checked, setChecked] = useState(selfCheck);
@@ -219,6 +222,7 @@ export function KeypointChecklist({
                       status={assessment?.status ?? "missing"}
                       reason={assessment?.reason ?? "Not assessed by the interviewer."}
                       evidence={assessment ?? {}}
+                      interview={evaluation?.gradedInterview}
                     />
                   )}
                 </div>

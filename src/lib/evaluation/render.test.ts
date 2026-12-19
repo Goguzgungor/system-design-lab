@@ -120,6 +120,21 @@ describe("renderEvaluationMarkdown with evidence", () => {
     expect(md).toContain("- **No rate limit** (minor): Creation is open.\n  - The interviewer found nothing on this in the notes or diagram.");
   });
 
+  it("says nothing was found in the interview either when the evaluation graded one", () => {
+    const graded = renderEvaluationMarkdown(
+      {
+        ...result,
+        gradedInterview: true,
+        keyPoints: [{ id: "point-3", evidence: "", status: "missing", reason: "Nothing on expiry." }],
+        gaps: [{ title: "No rate limit", evidence: "", detail: "Creation is open.", severity: "minor" }],
+      },
+      question,
+    );
+    expect(graded).toMatch(/Point 3 \| \d \| Missing \| The interviewer found nothing on this in the notes, diagram or interview \|/);
+    expect(graded).toContain("  - The interviewer found nothing on this in the notes, diagram or interview.");
+    expect(graded).not.toContain("in the notes or diagram");
+  });
+
   it("shows a quote that is not in the candidate's text as the interviewer's paraphrase", () => {
     expect(md).toMatch(/Point 5 \| \d \| Partial \| Interviewer's paraphrase: codes are random \| Paraphrased\. \|/);
     expect(md).toContain("- **Weak expiry** (minor): No sweeper.\n  - Interviewer's paraphrase: links expire");

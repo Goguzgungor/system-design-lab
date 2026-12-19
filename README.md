@@ -19,8 +19,8 @@ The practice loop:
    live interviewer you talk to (see [The interview](#the-interview)).
 3. Finish. The review screen shows your diagram next to the reference diagram, a
    key-point self-check, and the reference solution in tabs. A finished attempt with
-   a drawing or notes counts as **Solved**; a question with attempts but none of
-   those is **Attempted**. An empty finished attempt is labelled "Finished · empty"
+   a drawing, notes or a message you typed to the interviewer counts as **Solved**; a
+   question with attempts but none of those is **Attempted**. An empty finished attempt is labelled "Finished · empty"
    (finishing one warns you first).
 4. Optionally run the AI interviewer evaluation: a 0-100 score, a verdict, 7 rubric
    dimensions, gaps, and follow-up questions you can answer and get graded on. It
@@ -133,14 +133,19 @@ data/
     followups.json               follow-up questions, your answers, their grading
     interview.json               the workspace conversation with the interviewer
     debrief.json                 the review-page discussion after an evaluation
-  .evaluator/                      empty working directory the claude CLI runs in
+  .evaluator/                    empty working directory the CLI runs in for evaluations
+  .interviewer/                  empty working directory the CLI runs in for the
+                                 interviewer (replies, check-ins, Find gaps, debrief)
 ```
 
 The attempt id looks like `20261218-143005-k3x9` (local date, time, random suffix).
 Files are written atomically (temp file, fsync, then rename), and a corrupt or
 hand-edited evaluation/follow-up file is ignored with a warning rather than crashing
 the page. A corrupt `attempt.json` makes the workspace show "Not saved: Corrupt data
-file ...: fix or remove it" and stop retrying. `sceneSavedAt` strictly increases, and
+file ...: fix or remove it" and stop retrying. A corrupt `interview.json` or
+`debrief.json` keeps its page working: the conversation says its saved file can't be
+read and takes no new messages (the drawing and notes are unaffected), and the server
+log names the file. `sceneSavedAt` strictly increases, and
 deleting a question's last attempt removes its empty folder.
 
 ## Environment variables
@@ -278,7 +283,9 @@ database for the key-point signals.
 - Palette hover cards link to `/components#<id>`; new shapes land to the right of
   the style panel.
 - Unsaved work is kept as a draft in the tab (sessionStorage) for 7 days. "Unsaved —
-  retrying" means keep the tab open; closing or reloading asks first.
+  retrying" means keep the tab open; closing or reloading asks first. A message
+  being typed to the interviewer is kept in the tab until it is sent, and Finish
+  warns about one still unsent.
 - Two tabs on one attempt: the stale tab shows "Changed in another tab — reload to
   continue" and its drawing is read-only (notes still save). If it has its own
   drawing edits it offers "Copy my version" (a new attempt with the drawing, notes,

@@ -302,6 +302,7 @@ async function runEvaluation(
     const result: EvaluationResult = {
       ...output,
       ...(unreadableThreads.length > 0 && { unreadableThreads }),
+      ...(interview.length > 0 && { gradedInterview: true as const }),
       score: computeScore(output.dimensions, question.keyPoints, output.keyPoints),
       model,
       sessionId: run.sessionId,

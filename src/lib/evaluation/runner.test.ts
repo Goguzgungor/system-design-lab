@@ -503,6 +503,19 @@ describe("startEvaluation with the conversation", () => {
     expect(systemPrompt((await calls())[1])).toContain("<candidate_message>");
   });
 
+  it("records that it graded an interview, so “found nothing” says where it looked", async () => {
+    const plain = await finishedAttempt();
+    await startEvaluation(SLUG, plain.id);
+    expect((await settled(plain.id)).status).toBe("done");
+    expect(await getEvaluation(SLUG, plain.id)).not.toHaveProperty("gradedInterview");
+
+    const a = await finishedAttempt();
+    await appendMessages(SLUG, a.id, "interview", interview);
+    await startEvaluation(SLUG, a.id);
+    expect((await settled(a.id)).status).toBe("done");
+    expect((await getEvaluation(SLUG, a.id))?.gradedInterview).toBe(true);
+  });
+
   it("records no unread thread when every thread could be read, or there is none", async () => {
     const a = await finishedAttempt();
     await appendMessages(SLUG, a.id, "interview", interview);

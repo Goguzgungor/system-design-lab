@@ -140,7 +140,8 @@ export function SettingsForm({ initial }: { initial: Settings }) {
         label={<Label htmlFor={interviewerModelId}>Interviewer model</Label>}
         description={
           <>
-            The Claude model the interviewer talks with you in: replies and check-ins during practice (passed to{" "}
+            The Claude model the interviewer talks with you in: replies, check-ins and Find gaps during practice,
+            and the discussion after an evaluation (passed to{" "}
             <code className="font-mono text-xs whitespace-nowrap">claude --model</code>). Evaluations use the
             evaluator model.
             <span className="mt-1.5 block text-foreground">

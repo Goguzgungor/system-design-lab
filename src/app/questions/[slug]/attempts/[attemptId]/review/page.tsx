@@ -209,7 +209,7 @@ async function Review({ params }: Pick<PageProps<"/questions/[slug]/attempts/[at
             keyPoints={question.keyPoints}
             selfCheck={attempt.selfCheck}
             hints={hints}
-            evaluation={current && { keyPoints: current.keyPoints }}
+            evaluation={current && { keyPoints: current.keyPoints, gradedInterview: current.gradedInterview }}
           />
         </div>
         <div {...reviewSection(attempt.id, "notes")}>

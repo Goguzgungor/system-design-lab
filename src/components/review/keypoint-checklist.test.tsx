@@ -53,6 +53,12 @@ describe("KeypointChecklist", () => {
     expect(html.split("You wrote:").length - 1).toBe(1);
   });
 
+  it("says nothing was found in the interview either when the evaluation graded one", () => {
+    const html = render({ gradedInterview: true, keyPoints: [{ id: "kp-b", evidence: "", status: "missing", reason: "Nothing on codes." }] });
+    expect(html).toContain("The interviewer found nothing on this in your notes, diagram or interview.");
+    expect(html).not.toContain("in your notes or diagram");
+  });
+
   it("labels a quote of what the candidate said in the interview “You said”", () => {
     const html = render({
       keyPoints: [

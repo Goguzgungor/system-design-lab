@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# Production image of the app: `next build` + `next start`, with the Claude Code CLI for evaluations.
+# Production image of the app: `next build` + `next start`, with the Claude Code CLI for the interviewer
+# and evaluations.
 # Run it through compose.yaml (`docker compose up -d --build`); see "Run it in Docker" in README.md.
 
 ARG NODE_VERSION=24.13.0

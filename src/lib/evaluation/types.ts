@@ -125,6 +125,11 @@ export interface EvaluationResult {
    */
   unreadableThreads?: Thread[];
   /**
+   * The evaluation graded an interview conversation too, so "found nothing" names it with the notes and
+   * the diagram. Absent without one, and in evaluations saved before this was recorded.
+   */
+  gradedInterview?: true;
+  /**
    * Shortcomings the model listed without a key point or gap to back them: kept out of the report, recorded
    * for debugging the grader. Absent in evaluations saved before shortcomings were checked.
    */

@@ -75,6 +75,16 @@ describe("EvaluationReport", () => {
     expect(html).toContain("The interviewer found nothing on this in your notes or diagram.");
   });
 
+  it("says nothing was found in the interview either when the evaluation graded one", () => {
+    const html = renderToStaticMarkup(
+      <EvaluationReport
+        result={evaluationResult({ gradedInterview: true, gaps: [{ title: "No push", evidence: "", detail: "d", severity: "minor" }] })}
+      />,
+    );
+    expect(html).toContain("The interviewer found nothing on this in your notes, diagram or interview.");
+    expect(html).not.toContain("in your notes or diagram");
+  });
+
   it("shows a quote that is not word for word in the candidate's text as a paraphrase, without quote marks", () => {
     const html = renderToStaticMarkup(
       <EvaluationReport

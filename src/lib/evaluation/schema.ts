@@ -276,6 +276,8 @@ export const storedEvaluationSchema = z
     gaps: z.array(storedShape.gaps.element.extend(quoteCheck)),
     // Recorded by the runner when a thread couldn't be read; the review says so.
     unreadableThreads: z.array(z.enum(THREADS)).optional(),
+    // Recorded by the runner when it graded an interview conversation too.
+    gradedInterview: z.literal(true).optional(),
     // Recorded by `backShortcomings` for debugging the grader; never shown.
     unbackedShortcomings: z
       .array(z.object({ dimension: z.enum(DIMENSION_IDS), what: modelText, basis: z.string() }))
