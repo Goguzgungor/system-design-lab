@@ -59,14 +59,36 @@ and what it costs if wrong. Rework any you disagree with.
 
 Copied verbatim from the v2 build ledger, in the order made. Same terms as above: rework any you disagree with.
 
+Ruling: run T1 (isolated git worktree, node_modules symlinked) in parallel with T2 (main tree, branch v2); then T3 ∥ T5 after both merge; T4 after T3; T6 last — owner asked for agents and to keep going until it works; file overlap is small — cost if wrong: a merge conflict resolved by the controller.
+
+Ruling: implementers on opus (multi-file judgment work), task reviewers on sonnet, final whole-branch review on opus — cost if wrong: a weaker review on big diffs (final opus review is the net).
+
+Ruling: ports — T1 3100, T2 3110, T3 3120, T5 3130, T4 3140, T6 3101; 3000 is the owner's Docker container, never touched.
+
 - Ruling: stateless conversation turns (stream replies, check-ins, later gaps) pass `--no-session-persistence` — they are never resumed, and each turn otherwise leaves a CLI session file; evaluation keeps sessions (follow-ups resume them) — goes into T2's first fix round — cost if wrong: none
+
+- Ruling (T2 concern): debrief open when a stored evaluation result exists and no run is in progress (a failed re-run keeps the earlier result) — matches "once an evaluation is done" in spirit — cost if wrong: none
+
+- Ruling (T2 concern): raw CLI error text stays in `error`; Task 3 maps it to interviewer-facing copy (no CLI words in the conversation UI) and puts the raw reason behind a details toggle / Settings hint — carried into T3 dispatch
+
 - Ruling: start Task 3 now in the main tree while Task 1 still runs in its worktree — T3 depends only on T2; T1 files (canvas, review canvases, content) are disjoint from T3's (workspace layout, interview components, settings form) — cost if wrong: a small merge conflict
+
+- Ruling (T2 concern → T3): the conversation UI never shows the raw CLI error; it maps it to interviewer-facing copy (couldn't answer / took too long / unavailable — check Settings) with Retry; the Settings page's existing status line carries the technical reason
+
 - Ruling: merged v2 (c39b04e) into the T1 worktree branch (cbd53fa) so Task 5 can build on T1+T2 there while T3 still works in the main tree — cost if wrong: none (clean merge)
+
 - Ruling: elevate T1 minor 1 (primary-db card accuracy: MongoDB/Aurora examples, semi-sync tip, 10k tx/s threshold) and minor 2 (overlay ignores shape opacity) into follow-up round 1 — content accuracy is an anti-goal in v1's design; both cheap — cost if wrong: one short round
+
 - Ruling: elevate T3 minors 1+2+5 (extract interview wiring into hooks with tests for hidden/finished/conflicted gating and check-in memory), 3 (stale "problem and notes" copy), 4 (raw error in non-409 toast) into follow-up round 1 — smaller workspace.tsx cuts the coming T5 merge; the rest are user-visible or the never-raw rule — cost if wrong: one short round
+
 - Ruling: Task 4 starts after T3's follow-up commits (same tree; avoid two agents committing in one working copy)
+
 - Ruling: Task 4 runs in its own isolated worktree (from v2 b10d00d) instead of the main tree, so a possible T3 fix round can't collide with it — cost if wrong: one more merge
+
 - Ruling: fix round 1 for T5 with controller visual findings 1–6 (toolbar overflow, fit to graph not leftovers, attached-text and edge-label layout room, note legibility, frame title room) + review minors 1 (copy leak), 3 (DRY geometry), 4 (elbow split arrows), 5 (fixture coverage) — the owner asked explicitly for a tidy that makes drawings neat; overlaps after tidy fail that intent — cost if wrong: one longer round
+
 - Ruling: elevate T4 minor 4 (spoken components/flows must count for architecture; drawing-omission never a gap unless misleading) — the owner's core v1 complaint — plus minor 2 ("You said:" label), minor 1 (visible note when conversation unreadable), controller line-length cap, into fix round 1 — cost if wrong: one round + 1 CLI check
+
 - Ruling: fix round 2 for T5 — arrow-bound non-node shapes laid out with the graph (layout-only) so their arrows don't cross the diagram — the owner's "derli toplu" intent; re-reviewer called it by-design Minor, controller elevates — cost if wrong: one short round
+
 - Ruling: T4 fix round 2 — root cause is the `general` gap definition + architecture bar framed on the drawing; redefine both when a conversation exists, simplify overlapping check steps; ≤2 real calls (one on opus = app default evaluatorModel, one sonnet) — G4 is the owner's core complaint — cost if wrong: one more round
