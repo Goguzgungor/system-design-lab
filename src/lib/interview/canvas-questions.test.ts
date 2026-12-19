@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canvasQuestions } from "./canvas-questions";
-import { shownQuestion } from "./gaps";
+import { shownQuestion } from "./shown-question";
 
 const flag = { sdlMarker: true };
 

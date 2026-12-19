@@ -1,5 +1,5 @@
 import { elementsById, isMarker } from "@/lib/canvas/markers";
-import { shownQuestion } from "./gaps";
+import { shownQuestion } from "./shown-question";
 import { GAP_MARKERS_MAX } from "./prompt";
 
 type El = Record<string, unknown>;
