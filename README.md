@@ -251,7 +251,9 @@ conversation (kept in `interview.json`).
   should I focus on next?"), at any time.
 - **Check-ins.** While the attempt is open, the interviewer may speak first: one
   question or one piece of advice, only when your notes or drawing changed since its
-  last look, and it stays silent when it has nothing worth saying. It never interrupts
+  last look: when nothing changed it stays silent, and so it does when it has nothing
+  worth saying. If its last question still waits for an answer, it may speak about
+  your new work, but never repeats or presses that question. It never interrupts
   while you are typing, while the attempt is paused or the tab hidden. Set the
   frequency in Settings: Off (it speaks only when you write to it), Occasional
   (default: first after 3 minutes, then at most every 6) or Frequent (2 and 3).
@@ -263,7 +265,9 @@ The interviewer model is its own setting (default sonnet, for speed); the
 evaluation keeps its own model (default opus). Because the evaluation reads the
 conversation, what you said counts as your answer and can be quoted as evidence; an
 assumption the interviewer stated or accepted sets the scope of the attempt; and
-something you only addressed after a hint still counts, with the reason saying so.
+something you addressed only after the interviewer named it still counts toward its
+key point, but is labelled "after a prompt" and keeps its dimension below 4 (see
+[How evaluation runs](#how-evaluation-runs)).
 
 ### Canvas helpers
 
@@ -273,20 +277,27 @@ Three buttons sit at the top right of the canvas.
   the same layout engine as the reference diagrams, keeping shape sizes, labels,
   colours and arrow labels. Free text in or next to a shape moves with it; anything
   that isn't part of the graph keeps its arrangement and moves below the layout. One
-  Ctrl/⌘ Z undoes it. It needs no CLI.
+  Ctrl/⌘ Z undoes it. Afterwards the view fits the graph but never goes below 50%: a
+  bigger graph shows from its top-left corner. It needs no CLI.
 - **Find gaps.** Asks the interviewer for up to four things you may have forgotten.
   Each becomes a "?" note on the canvas: a dashed amber box with a short question,
   joined by a dashed arrow to the component it is about (or placed beside the
-  drawing). Running it again replaces the old notes. The notes are never part of the
-  graded design.
+  drawing). Running it again replaces the old notes, and the view goes to the first
+  one; the toast's "Next note" steps through the rest. A question shows whole, up to
+  160 characters; a longer one is cut after a sentence or a word. The notes are never
+  part of the graded design.
 - **Clear ? notes** (shown only when there are notes) removes them.
 
 ### Component badges
 
 Every component on every canvas (workspace, the review's read-only panes and the
 reference diagrams) carries a small badge with its own icon, in its category's
-accent colour, at the shape's upper-left corner; it never covers the label. Read
-Replica has a dashed outline. **Primary DB (Writes)** is the component for the
+accent colour, at the shape's upper-left corner; it never covers the label. Types
+are told apart at a glance, even at 50% zoom, by tone (light, base or deep within the
+category's hue), corners and outline: Client is hollow (it is your user's device,
+outside the system), DNS and the indexes (search, geospatial, vector) have a dotted
+outline, External Service is grey and dashed, and Read Replica has a dashed outline.
+The full table is in [docs/design.md](docs/design.md). **Primary DB (Writes)** is the component for the
 database that takes the writes and feeds the replicas: bold outline, aliases
 primary, leader, master, writer and write replica, and it counts as a relational
 database for the key-point signals.
@@ -296,6 +307,12 @@ database for the key-point signals.
 - The timer runs only while the workspace tab is visible, and toasts at 5 minutes
   left and at 0.
 - Ctrl/⌘ `\` hides or shows the interview and notes panel (remembered).
+- The interview and the notes share the panel, split by a divider: drag it, or focus
+  it and use the arrow keys (page keys go further, Home and End to the limits);
+  Enter, or the notes' Hide button, collapses the notes to their tab strip so the
+  interview has the whole height, and focus moves to the Show button (and back to the
+  divider when the notes return). A double-click on the divider restores the default
+  split. The split and the collapse are remembered.
 - Palette hover cards link to `/components#<id>`; new shapes land to the right of
   the style panel.
 - Unsaved work is kept as a draft in the tab (sessionStorage) for 7 days. "Unsaved —
