@@ -122,6 +122,15 @@ const evaluatorWarnings = (warn: { mock: { calls: unknown[][] } }) =>
   warn.mock.calls.filter(([message]) => String(message).startsWith("evaluation:"));
 
 describe("startEvaluation", () => {
+  it("keeps the CLI session of an evaluation and of its follow-up grading, which resumes it", async () => {
+    const a = await evaluatedAttempt();
+    await answered(a.id, 0, "Shard by link id.");
+    const [evaluation, grading] = await calls();
+    expect(evaluation.args).not.toContain("--no-session-persistence");
+    expect(grading.args).toEqual(expect.arrayContaining(["--resume", "fake-session-1"]));
+    expect(grading.args).not.toContain("--no-session-persistence");
+  });
+
   it("runs the CLI in the background and saves the result, its Markdown and the follow-ups", async () => {
     await saveSettings({ evaluatorModel: "sonnet" });
     const a = await finishedAttempt();

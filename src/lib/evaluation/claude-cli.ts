@@ -28,14 +28,22 @@ export interface RunClaudeOptions {
   jsonSchema: object;
   model: string;
   resumeSessionId?: string;
+  /**
+   * Whether the CLI saves the session to disk so it can be resumed (default true: evaluations and their
+   * follow-up grading resume it). False for one-off turns: `--no-session-persistence`, and no session id needed.
+   */
+  persistSession?: boolean;
   /** Defaults to `CLAUDE_TIMEOUT_MS` from the environment, else 10 minutes. */
   timeoutMs?: number;
   cwd: string;
   bin?: string;
+  /** Aborting it stops the CLI (its whole process group) and rejects with "cancelled". */
+  signal?: AbortSignal;
 }
 
 export interface RunClaudeResult {
   structured: unknown;
+  /** Empty when the session is not persisted and the CLI names none. */
   sessionId: string;
   durationMs: number;
 }
@@ -85,7 +93,7 @@ interface Exit {
   signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
-  aborted: "timeout" | "overflow" | null;
+  aborted: "timeout" | "overflow" | "cancelled" | null;
 }
 
 /**
@@ -93,12 +101,12 @@ interface Exit {
  * own process group, so a timeout or runaway output kills it with anything it started. Settles on
  * `close` normally, or shortly after `exit` when a stray process keeps the pipes open. `onStdout` gets
  * stdout as it arrives, decoded (a character split across chunks arrives whole), until the run settles
- * or is aborted.
+ * or is aborted. Aborting `signal` stops the CLI like a timeout does.
  */
 function exec(
   bin: string,
   args: string[],
-  opts: { input: string; cwd?: string; timeoutMs: number; onStdout?: (chunk: string) => void },
+  opts: { input: string; cwd?: string; timeoutMs: number; onStdout?: (chunk: string) => void; signal?: AbortSignal },
 ): Promise<Exit> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
@@ -118,6 +126,7 @@ function exec(
 
     const finish = () => {
       settled = true;
+      opts.signal?.removeEventListener("abort", cancel);
       clearTimeout(timer);
       clearTimeout(graceTimer);
       clearTimeout(drainTimer);
@@ -150,6 +159,9 @@ function exec(
       if (exit) settle();
     };
     const timer = setTimeout(() => abort("timeout"), opts.timeoutMs);
+    const cancel = () => abort("cancelled");
+    if (opts.signal?.aborted) cancel();
+    else opts.signal?.addEventListener("abort", cancel, { once: true });
 
     const collect = (into: Buffer[], onChunk?: (chunk: Buffer) => void) => (chunk: Buffer) => {
       if (aborted || settled) return;
@@ -186,7 +198,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function parseResult(exit: Exit): { structured: unknown; sessionId: string } {
+function parseResult(exit: Exit, requireSession: boolean): { structured: unknown; sessionId: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(exit.stdout);
@@ -210,15 +222,15 @@ function parseResult(exit: Exit): { structured: unknown; sessionId: string } {
   if (result.structured_output === undefined || result.structured_output === null) {
     throw new ClaudeCliError(`claude returned no structured output: ${snippet(resultText || exit.stderr) || "no details"}`);
   }
-  if (typeof result.session_id !== "string" || !result.session_id) {
-    throw new ClaudeCliError("claude returned no session id");
-  }
-  return { structured: result.structured_output, sessionId: result.session_id };
+  const sessionId = typeof result.session_id === "string" ? result.session_id : "";
+  if (requireSession && !sessionId) throw new ClaudeCliError("claude returned no session id");
+  return { structured: result.structured_output, sessionId };
 }
 
 export function buildClaudeArgs(opts: RunClaudeOptions): string[] {
   const args = ["-p", "--safe-mode", "--tools", "", "--output-format", "json", "--model", opts.model];
   args.push("--json-schema", JSON.stringify(opts.jsonSchema));
+  if (opts.persistSession === false) args.push("--no-session-persistence");
   if (opts.resumeSessionId) args.push("--resume", opts.resumeSessionId);
   if (opts.systemPrompt) {
     args.push("--system-prompt", opts.systemPrompt);
@@ -233,17 +245,31 @@ export function buildClaudeArgs(opts: RunClaudeOptions): string[] {
  * One `claude -p` turn with no tools and a JSON-schema answer. The prompt goes on stdin;
  * `resumeSessionId` continues an earlier session, and `systemPrompt` is sent whenever given; on a
  * resumed turn it replaces the session's recorded one (`--system-prompt-snapshot off`), so the current
- * persona and feedback language apply to follow-up grading. Any failure is a `ClaudeCliError`.
+ * persona and feedback language apply to follow-up grading. `persistSession: false` runs a one-off turn
+ * that leaves no session on disk. Any failure is a `ClaudeCliError`.
  */
 export async function runClaude(opts: RunClaudeOptions): Promise<RunClaudeResult> {
   const timeoutMs = opts.timeoutMs ?? claudeTimeoutMs();
   const started = Date.now();
-  const exit = await exec(resolveBin(opts.bin), buildClaudeArgs(opts), { input: opts.prompt, cwd: opts.cwd, timeoutMs });
+  throwIfCancelled(opts.signal);
+  const exit = await exec(resolveBin(opts.bin), buildClaudeArgs(opts), {
+    input: opts.prompt,
+    cwd: opts.cwd,
+    timeoutMs,
+    signal: opts.signal,
+  });
   throwIfAborted(exit, timeoutMs);
-  return { ...parseResult(exit), durationMs: Date.now() - started };
+  return { ...parseResult(exit, opts.persistSession !== false), durationMs: Date.now() - started };
+}
+
+const CANCELLED = "cancelled";
+
+function throwIfCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ClaudeCliError(CANCELLED);
 }
 
 function throwIfAborted(exit: Exit, timeoutMs: number): void {
+  if (exit.aborted === "cancelled") throw new ClaudeCliError(CANCELLED);
   if (exit.aborted === "timeout") throw new ClaudeCliError(`timed out after ${describeDuration(timeoutMs)}`);
   if (exit.aborted === "overflow") {
     throw new ClaudeCliError(`claude printed more than ${MAX_OUTPUT_BYTES / 1024 / 1024} MB of output and was stopped`);
@@ -260,11 +286,13 @@ export interface StreamClaudeOptions {
   bin?: string;
   /** Called with the reply so far each time more of it arrives. */
   onText?: (textSoFar: string) => void;
+  /** Aborting it stops the CLI (its whole process group) and rejects with "cancelled". */
+  signal?: AbortSignal;
 }
 
 function buildStreamArgs(opts: StreamClaudeOptions): string[] {
   const args = ["-p", "--safe-mode", "--tools", "", "--output-format", "stream-json", "--verbose"];
-  args.push("--include-partial-messages", "--model", opts.model);
+  args.push("--include-partial-messages", "--no-session-persistence", "--model", opts.model);
   if (opts.systemPrompt) args.push("--system-prompt", opts.systemPrompt);
   return args;
 }
@@ -272,8 +300,9 @@ function buildStreamArgs(opts: StreamClaudeOptions): string[] {
 /**
  * One `claude -p` turn with no tools and a plain-text answer, streamed: the CLI prints one JSON event
  * per line, and the text of each `content_block_delta` is passed on through `onText` as it arrives. The
- * prompt goes on stdin. Resolves with the final `result` event's text. Any failure (a non-zero exit, an
- * error result, no result at all, a timeout, runaway output) is a `ClaudeCliError`.
+ * prompt goes on stdin. A streamed turn is never resumed, so it leaves no session on disk
+ * (`--no-session-persistence`). Resolves with the final `result` event's text. Any failure (a non-zero
+ * exit, an error result, no result at all, a timeout, runaway output, a cancel) is a `ClaudeCliError`.
  */
 export async function streamClaude(opts: StreamClaudeOptions): Promise<{ text: string; durationMs: number }> {
   const timeoutMs = opts.timeoutMs ?? claudeTimeoutMs();
@@ -314,11 +343,13 @@ export async function streamClaude(opts: StreamClaudeOptions): Promise<{ text: s
     }
   };
 
+  throwIfCancelled(opts.signal);
   const exit = await exec(resolveBin(opts.bin), buildStreamArgs(opts), {
     input: opts.prompt,
     cwd: opts.cwd,
     timeoutMs,
     onStdout,
+    signal: opts.signal,
   });
   throwIfAborted(exit, timeoutMs);
   onLine(buffered);

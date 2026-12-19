@@ -9,6 +9,7 @@ import {
   saveScene,
   setEvaluationSummary,
   updateAttempt,
+  withAttemptLock,
 } from "@/lib/attempts/store";
 import { evaluationResult } from "@/lib/evaluation/__fixtures__/evaluation-result";
 import { saveSettings } from "@/lib/settings";
@@ -33,7 +34,16 @@ import type { ConversationState, Thread } from "./types";
 const SLUG = "url-shortener";
 const FAKE = path.resolve(import.meta.dirname, "../evaluation/__fixtures__/fake-claude-interviewer.mjs");
 const REPLY = "Good question. Let's say 10 million daily users. What does that mean for storage?";
-const FAKE_ENV = ["CONTENT_DIR", "FAKE_RECORD", "FAKE_FAIL", "FAKE_CHECKIN", "FAKE_DELTA_MS", "FAKE_SLOW_MS", "FAKE_REPLY"];
+const FAKE_ENV = [
+  "CONTENT_DIR",
+  "FAKE_RECORD",
+  "FAKE_FAIL",
+  "FAKE_CHECKIN",
+  "FAKE_DELTA_MS",
+  "FAKE_SLOW_MS",
+  "FAKE_REPLY",
+  "FAKE_KILLED",
+];
 let dir: string;
 let record: string;
 
@@ -174,6 +184,8 @@ describe("say", () => {
     expect(first.stdin).toContain("10 min of the 35 min limit");
     expect(first.args.slice(first.args.indexOf("--model"), first.args.indexOf("--model") + 2)).toEqual(["--model", "sonnet"]);
     expect(first.args).toContain("--include-partial-messages");
+    // Turns are stateless: no session is left on disk.
+    expect(first.args).toContain("--no-session-persistence");
     expect(first.args[first.args.indexOf("--system-prompt") + 1]).toMatch(/interviewer in a live system design interview/);
     // The CLI runs in an empty folder of its own under the data folder, never in the repo.
     expect(first.cwd).toBe(await fs.realpath(path.join(dir, ".interviewer")));
@@ -275,6 +287,7 @@ describe("startCheckIn", () => {
     expect(done).toEqual({ messages: [], pending: null, error: null });
     const { args } = await recorded();
     expect(args).toContain("--json-schema");
+    expect(args).toContain("--no-session-persistence");
     expect(args).not.toContain("--include-partial-messages");
   });
 
@@ -312,6 +325,89 @@ describe("startCheckIn", () => {
     const done = await settled(id);
     expect(done.error).toBeNull();
     expect(done.messages.map((m) => m.kind)).toEqual(["checkin"]);
+  });
+});
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Whether something holds the thread right now: a running turn, or a clarification being added. */
+const holding = (id: string) =>
+  Promise.race([turnDone(SLUG, id, "interview").then(() => false), sleep(25).then(() => true)]);
+
+describe("a silent check-in never blocks the candidate", () => {
+  it("gives way to a message sent while it runs: no conflict, the reply is stored, the check-in never speaks", async () => {
+    process.env.FAKE_SLOW_MS = "600";
+    const id = await openAttempt();
+    expect((await startCheckIn(SLUG, id)).pending?.kind).toBe("checkin");
+    const started = await say(SLUG, id, "interview", "Can I use Cassandra for the links?");
+    expect(started.pending).toEqual({ kind: "reply", partial: "" });
+
+    const done = await settled(id);
+    // Long enough for the check-in to have ended, had it been left to run.
+    await sleep(400);
+    const after = await getConversationState(SLUG, id, "interview");
+    expect(after).toEqual(done);
+    expect(after.error).toBeNull();
+    expect(after.messages.map((m) => [m.role, m.kind])).toEqual([
+      ["candidate", undefined],
+      ["interviewer", undefined],
+    ]);
+  });
+
+  it("stops the check-in's CLI when it gives way", async () => {
+    process.env.FAKE_SLOW_MS = "600";
+    process.env.FAKE_KILLED = path.join(dir, "killed.txt");
+    const id = await openAttempt();
+    await startCheckIn(SLUG, id);
+    await vi.waitFor(() => fs.stat(record), { timeout: 3_000, interval: 20 });
+    await say(SLUG, id, "interview", "Can I use Cassandra for the links?");
+    const done = await settled(id);
+    expect(await fs.readFile(process.env.FAKE_KILLED, "utf8")).toBe("checkin\n");
+    expect(done.messages.map((m) => m.kind)).not.toContain("checkin");
+    expect(done.error).toBeNull();
+  });
+
+  it("gives way to an authored clarifying question too", async () => {
+    process.env.FAKE_SLOW_MS = "400";
+    const id = await openAttempt();
+    await startCheckIn(SLUG, id);
+    const state = await clarify(SLUG, id, 0);
+    expect(state.pending).toBeNull();
+    expect(state.messages.map((m) => m.text)).toEqual(["Question 0?", "Answer 0."]);
+    await sleep(700);
+    expect((await getConversation(SLUG, id, "interview")).map((m) => m.text)).toEqual(["Question 0?", "Answer 0."]);
+    expect((await getConversationState(SLUG, id, "interview")).error).toBeNull();
+  });
+
+  it("does not give way to another check-in", async () => {
+    process.env.FAKE_SLOW_MS = "300";
+    const id = await openAttempt();
+    await startCheckIn(SLUG, id);
+    await expect(startCheckIn(SLUG, id)).rejects.toBeInstanceOf(ConversationBusyError);
+    await settled(id);
+  });
+});
+
+describe("clarify holds the thread", () => {
+  it("while it adds the question and answer, so a message sent meanwhile is refused", async () => {
+    const id = await openAttempt();
+    // Hold the attempt's file lock, so the clarification stays in the middle of being added.
+    let unlock!: () => void;
+    const locked = withAttemptLock(SLUG, id, () => new Promise<void>((resolve) => (unlock = resolve)));
+    const clarifying = clarify(SLUG, id, 3);
+    await vi.waitFor(async () => expect(await holding(id)).toBe(true), { timeout: 3_000, interval: 10 });
+
+    await expect(say(SLUG, id, "interview", "What about scale?")).rejects.toBeInstanceOf(ConversationBusyError);
+    await expect(startCheckIn(SLUG, id)).rejects.toBeInstanceOf(ConversationBusyError);
+    await expect(clarify(SLUG, id, 4)).rejects.toBeInstanceOf(ConversationBusyError);
+
+    unlock();
+    await locked;
+    expect((await clarifying).messages.map((m) => m.text)).toEqual(["Question 3?", "Answer 3."]);
+    expect(await holding(id)).toBe(false);
+    // Then the thread is free again.
+    await say(SLUG, id, "interview", "What about scale?");
+    expect((await settled(id)).messages.map((m) => m.text)).toEqual(["Question 3?", "Answer 3.", "What about scale?", REPLY]);
   });
 });
 

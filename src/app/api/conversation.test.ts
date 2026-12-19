@@ -87,6 +87,20 @@ describe("conversation API", () => {
     expect((await stateOf(id)).messages.map((m) => m.text)).toEqual(["One", expect.any(String)]);
   });
 
+  it("a message sent during a silent check-in is accepted (202): the check-in gives way", async () => {
+    process.env.FAKE_SLOW_MS = "300";
+    const id = await attempt();
+    expect((await conversation.POST(post({ thread: "interview", action: "checkin" }), ctx(SLUG, id))).status).toBe(202);
+    const res = await conversation.POST(post({ thread: "interview", action: "say", text: "Can I shard by link?" }), ctx(SLUG, id));
+    expect(res.status).toBe(202);
+    expect(((await res.json()) as ConversationState).pending?.kind).toBe("reply");
+    await turnDone(SLUG, id, "interview");
+    expect((await stateOf(id)).messages.map((m) => [m.role, m.kind])).toEqual([
+      ["candidate", undefined],
+      ["interviewer", undefined],
+    ]);
+  });
+
   it("refuses an empty or over-long message with 400", async () => {
     const id = await attempt();
     for (const text of ["", "   \n ", "x".repeat(4001)]) {

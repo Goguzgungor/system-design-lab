@@ -34,6 +34,8 @@ afterEach(async () => {
     "FAKE_RECORD",
     "FAKE_NO_RESULT",
     "FAKE_SPLIT_UTF8",
+    "FAKE_NO_SESSION",
+    "FAKE_KILLED",
   ]) {
     delete process.env[k];
   }
@@ -82,8 +84,51 @@ describe("runClaude", () => {
       "--system-prompt",
       "You are an interviewer.",
     ]);
+    // Evaluations are resumed by follow-up grading: their sessions are kept.
+    expect(structured.args).not.toContain("--no-session-persistence");
     expect(r.sessionId).toBe("fake-session-1");
     expect(r.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("with persistSession false, leaves no session on disk and needs no session id", async () => {
+    const record = path.join(scratch, "record.json");
+    process.env.FAKE_RECORD = record;
+    process.env.FAKE_NO_SESSION = "1";
+    const checkIn = { ...base, bin: INTERVIEWER, jsonSchema: { type: "object" } };
+    const r = await runClaude({ ...checkIn, persistSession: false });
+    expect(r).toMatchObject({ structured: { interject: true }, sessionId: "" });
+    const { args } = JSON.parse(await fs.readFile(record, "utf8")) as { args: string[] };
+    expect(args).toContain("--no-session-persistence");
+    expect(args).not.toContain("--resume");
+    // A persisted session still needs its id, to be resumed.
+    await expect(runClaude(checkIn)).rejects.toThrow(/no session id/);
+  });
+
+  it("stops the CLI and rejects with \"cancelled\" when its signal is aborted", async () => {
+    const killed = path.join(scratch, "killed.txt");
+    const record = path.join(scratch, "record.json");
+    process.env.FAKE_KILLED = killed;
+    process.env.FAKE_RECORD = record;
+    process.env.FAKE_SLOW_MS = "5000";
+    const controller = new AbortController();
+    const started = Date.now();
+    const run = runClaude({ ...base, bin: INTERVIEWER, persistSession: false, signal: controller.signal });
+    // Once the CLI has started (it records its call first).
+    await vi.waitFor(() => fs.stat(record), { timeout: 3_000, interval: 20 });
+    controller.abort();
+    const err = await run.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ClaudeCliError);
+    expect((err as Error).message).toBe("cancelled");
+    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(await fs.readFile(killed, "utf8")).toBe("checkin\n");
+  });
+
+  it("never starts the CLI when its signal is already aborted", async () => {
+    const record = path.join(scratch, "record.json");
+    process.env.FAKE_RECORD = record;
+    await expect(runClaude({ ...base, bin: INTERVIEWER, signal: AbortSignal.abort() })).rejects.toThrow("cancelled");
+    await expect(streamClaude({ prompt: "x", model: "haiku", cwd: os.tmpdir(), bin: INTERVIEWER, signal: AbortSignal.abort() })).rejects.toThrow("cancelled");
+    await expect(fs.stat(record)).rejects.toThrow(/ENOENT/);
   });
 
   it("resumes a session by id", async () => {
@@ -201,7 +246,7 @@ describe("streamClaude", () => {
     expect(seen.at(-1)).toBe(REPLY);
   });
 
-  it("streams with partial messages, sends the prompt on stdin and the system prompt as an argument, never a schema", async () => {
+  it("streams with partial messages and no saved session, the prompt on stdin and the system prompt as an argument, never a schema", async () => {
     const record = path.join(scratch, "record.json");
     process.env.FAKE_RECORD = record;
     await streamClaude({ ...turn, systemPrompt: "You are the interviewer." });
@@ -216,6 +261,7 @@ describe("streamClaude", () => {
       "stream-json",
       "--verbose",
       "--include-partial-messages",
+      "--no-session-persistence",
       "--model",
       "haiku",
       "--system-prompt",
@@ -259,6 +305,19 @@ describe("streamClaude", () => {
 
   it("explains when the CLI is not installed", async () => {
     await expect(streamClaude({ ...turn, bin: MISSING })).rejects.toThrow(/claude CLI not found/);
+  });
+
+  it("stops the CLI and rejects with \"cancelled\" when its signal is aborted", async () => {
+    const killed = path.join(scratch, "killed.txt");
+    process.env.FAKE_KILLED = killed;
+    process.env.FAKE_SLOW_MS = "5000";
+    const controller = new AbortController();
+    let streamed = "";
+    const run = streamClaude({ ...turn, signal: controller.signal, onText: (t) => (streamed = t) });
+    await vi.waitFor(() => expect(streamed).toBe(REPLY), { timeout: 3_000, interval: 20 });
+    controller.abort();
+    await expect(run).rejects.toThrow(/^cancelled$/);
+    expect(await fs.readFile(killed, "utf8")).toBe("reply\n");
   });
 });
 

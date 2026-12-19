@@ -11,7 +11,9 @@
 //   FAKE_NO_RESULT=1 streams the deltas but never prints a result line
 //   FAKE_SPLIT_UTF8=1 writes every line in two pieces, split inside a multi-byte character when it has one
 //   FAKE_SLOW_MS     waits this long before the result
+//   FAKE_NO_SESSION=1 leaves session_id out of the check-in result
 //   FAKE_RECORD      writes { args, stdin, cwd } of the call to this file
+//   FAKE_KILLED      on SIGTERM, appends "reply" or "checkin" (which call was stopped) to this file
 import fs from "node:fs";
 
 const args = process.argv.slice(2);
@@ -24,6 +26,11 @@ const flag = (name) => {
   return i === -1 ? undefined : args[i + 1];
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const streaming = flag("--output-format") === "stream-json";
+process.on("SIGTERM", () => {
+  if (process.env.FAKE_KILLED) fs.appendFileSync(process.env.FAKE_KILLED, `${streaming ? "reply" : "checkin"}\n`);
+  process.exit(143);
+});
 
 let stdin = "";
 process.stdin.setEncoding("utf8");
@@ -51,7 +58,7 @@ const slow = Number(process.env.FAKE_SLOW_MS ?? 0);
 const fail = process.env.FAKE_FAIL === "1";
 const base = { type: "result", subtype: "success", duration_ms: 5, session_id: "s" };
 
-if (flag("--output-format") === "stream-json") {
+if (streaming) {
   await line({ type: "system", subtype: "init", session_id: "s", model: flag("--model") });
   if (fail) {
     await line({ ...base, subtype: "error", is_error: true, result: "Invalid API key · Please run /login" });
@@ -80,5 +87,7 @@ if (flag("--output-format") === "stream-json") {
     process.env.FAKE_CHECKIN === "pass"
       ? { interject: false, message: "" }
       : { interject: true, message: "What are the functional requirements?" };
-  process.stdout.write(JSON.stringify({ ...base, is_error: false, result: "", structured_output: structured }));
+  const { session_id, ...noSession } = base;
+  const result = process.env.FAKE_NO_SESSION === "1" ? noSession : { ...base, session_id };
+  process.stdout.write(JSON.stringify({ ...result, is_error: false, result: "", structured_output: structured }));
 }

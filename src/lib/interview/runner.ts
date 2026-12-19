@@ -57,7 +57,8 @@ export class ClarificationNotFoundError extends Error {
 
 type TurnKind = "reply" | "checkin";
 interface Job {
-  kind: TurnKind;
+  /** "clarify": an authored question and answer being added; it holds the thread but shows nothing. */
+  kind: TurnKind | "clarify";
   startedAt: string;
   /** A reply's text so far. */
   partial: string;
@@ -65,9 +66,11 @@ interface Job {
   messageId: string;
   /** Settles once the turn has recorded its outcome (its message, or its error) and left `jobs`. */
   done: Promise<void>;
+  /** Aborted when the candidate speaks over a check-in: its CLI is stopped and its outcome dropped. */
+  superseded: AbortController;
 }
 type RunnerState = {
-  /** The running turn of each attempt and thread: at most one. */
+  /** What holds each attempt and thread: a running turn or a clarification being added; at most one. */
   jobs: Map<string, Job>;
   /** Why the last turn of each attempt and thread failed, until another turn starts. */
   errors: Map<string, { kind: TurnKind; message: string }>;
@@ -127,8 +130,8 @@ const unanswered = (messages: ChatMessage[]) => messages.at(-1)?.role === "candi
 /** The state shown for `messages`: the running turn, else (on an open thread) why the last one failed. */
 function stateOf(key: string, messages: ChatMessage[], open: boolean): ConversationState {
   const job = state.jobs.get(key);
-  // A turn whose message is already stored is only leaving `jobs`.
-  if (job && !messages.some((m) => m.id === job.messageId)) {
+  // A turn whose message is already stored is only leaving `jobs`; a clarification is never pending.
+  if (job && job.kind !== "clarify" && !messages.some((m) => m.id === job.messageId)) {
     return { messages, pending: { kind: job.kind, partial: job.kind === "reply" ? job.partial : "" }, error: null };
   }
   if (!open) return { messages, pending: null, error: null };
@@ -148,24 +151,42 @@ export async function getConversationState(slug: string, id: string, thread: Thr
   return stateOf(key, messages, (await closedReason(slug, id, attempt, thread)) === null);
 }
 
-/** Marks a turn as running. Call it right after checking `state.jobs`, with no await in between. */
-function claim(key: string, kind: TurnKind): Job {
-  const job: Job = { kind, startedAt: now(), partial: "", messageId: randomUUID(), done: Promise.resolve() };
+/**
+ * Takes the thread for a turn or a clarification, without an await between the checks and the claim. A
+ * running check-in gives way to anything the candidate does (it is silent, so nothing visible is
+ * answering): it is stopped and its outcome dropped. Anything else holding the thread makes it busy.
+ */
+function claim<K extends Job["kind"]>(key: string, kind: K): Job & { kind: K } {
+  const current = state.jobs.get(key);
+  if (current) {
+    if (current.kind !== "checkin" || kind === "checkin") throw new ConversationBusyError();
+    current.superseded.abort();
+  }
+  const job: Job & { kind: K } = {
+    kind,
+    startedAt: now(),
+    partial: "",
+    messageId: randomUUID(),
+    done: Promise.resolve(),
+    superseded: new AbortController(),
+  };
   state.jobs.set(key, job);
   return job;
 }
 
+function release(key: string, job: Job): void {
+  if (state.jobs.get(key) === job) state.jobs.delete(key);
+}
+
 /** Runs the turn in the background: its outcome is its stored message, or its error. Never rejects. */
-function launch(key: string, job: Job, turn: () => Promise<void>): void {
+function launch(key: string, job: Job & { kind: TurnKind }, turn: () => Promise<void>): void {
   job.done = turn()
     .catch((err: unknown) => {
-      // A deleted attempt has nobody to tell.
-      if (err instanceof AttemptNotFoundError) return;
+      // A deleted attempt has nobody to tell, and a superseded check-in has nothing to say.
+      if (err instanceof AttemptNotFoundError || job.superseded.signal.aborted) return;
       state.errors.set(key, { kind: job.kind, message: err instanceof Error ? err.message : String(err) });
     })
-    .finally(() => {
-      if (state.jobs.get(key) === job) state.jobs.delete(key);
-    });
+    .finally(() => release(key, job));
 }
 
 /** The candidate says something; the interviewer's reply starts in the background (poll the state). */
@@ -173,13 +194,12 @@ export function say(slug: string, id: string, thread: Thread, text: string): Pro
   return inJobEnv(async (env) => {
     const key = jobKey(slug, id, thread);
     await openThread(slug, id, thread);
-    if (state.jobs.has(key)) throw new ConversationBusyError();
     const job = claim(key, "reply");
     let messages: ChatMessage[];
     try {
       messages = await appendMessages(slug, id, thread, [{ id: randomUUID(), role: "candidate", text: text.trim(), at: now() }]);
     } catch (err) {
-      state.jobs.delete(key);
+      release(key, job);
       throw err;
     }
     state.errors.delete(key);
@@ -188,19 +208,27 @@ export function say(slug: string, id: string, thread: Thread, text: string): Pro
   });
 }
 
-/** The candidate picks authored clarifying question `index`: its question and answer are added at once. */
+/**
+ * The candidate picks authored clarifying question `index`: its question and answer are added at once.
+ * It holds the thread while they are added, so no other turn can start in between.
+ */
 export async function clarify(slug: string, id: string, index: number): Promise<ConversationState> {
   const key = jobKey(slug, id, "interview");
   const { question } = await openThread(slug, id, "interview");
   const qa = Number.isInteger(index) && index >= 0 ? question.clarifyingQuestions[index] : undefined;
   if (!qa) throw new ClarificationNotFoundError(index);
   // The answer is the interviewer's turn too: it must not land in the middle of another one.
-  if (state.jobs.has(key)) throw new ConversationBusyError();
+  const job = claim(key, "clarify");
   const at = now();
-  const messages = await appendMessages(slug, id, "interview", [
+  const adding = appendMessages(slug, id, "interview", [
     { id: randomUUID(), role: "candidate", text: qa.question, at, kind: "clarification", clarification: index },
     { id: randomUUID(), role: "interviewer", text: qa.answer, at, kind: "clarification", clarification: index },
   ]);
+  job.done = adding.then(
+    () => release(key, job),
+    () => release(key, job),
+  );
+  const messages = await adding;
   state.errors.delete(key);
   return stateOf(key, messages, true);
 }
@@ -223,15 +251,17 @@ export function startCheckIn(slug: string, id: string): Promise<ConversationStat
   });
 }
 
-/** Answers the candidate's unanswered last message again, or repeats a failed check-in. */
+/**
+ * Answers the candidate's unanswered last message again (a running check-in gives way to it, as to
+ * `say`), or repeats a failed check-in.
+ */
 export function retry(slug: string, id: string, thread: Thread): Promise<ConversationState> {
   return inJobEnv(async (env) => {
     const key = jobKey(slug, id, thread);
     await openThread(slug, id, thread);
     const messages = await getConversation(slug, id, thread);
-    if (state.jobs.has(key)) throw new ConversationBusyError();
     let turn: () => Promise<void>;
-    let job: Job;
+    let job: Job & { kind: TurnKind };
     if (unanswered(messages)) {
       job = claim(key, "reply");
       turn = () => reply(slug, id, thread, job, env);
@@ -309,6 +339,9 @@ const checkInAnswerSchema = z.object({ interject: z.boolean(), message: z.string
 async function checkIn(slug: string, id: string, job: Job, env: JobEnv): Promise<void> {
   const ctx = await turnContext(slug, id, "interview");
   const run = await runClaude({
+    // A one-off turn, never resumed; stopped when the candidate speaks first.
+    persistSession: false,
+    signal: job.superseded.signal,
     prompt: buildInterviewTurnPrompt({
       question: ctx.question,
       notes: ctx.attempt.notes,
@@ -328,7 +361,8 @@ async function checkIn(slug: string, id: string, job: Job, env: JobEnv): Promise
   const parsed = checkInAnswerSchema.safeParse(run.structured);
   if (!parsed.success) throw new ClaudeCliError("claude's check-in does not match the expected format");
   const message = parsed.data.message.trim();
-  if (!parsed.data.interject || !message) return;
+  // Checked right before the append, with no await in between: once the candidate has spoken, it stays unsaid.
+  if (!parsed.data.interject || !message || job.superseded.signal.aborted) return;
   await appendMessages(slug, id, "interview", [
     { id: job.messageId, role: "interviewer", text: message, at: now(), kind: "checkin" },
   ]);
