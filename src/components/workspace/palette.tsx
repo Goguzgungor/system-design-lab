@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useState, type DragEvent, type MouseEvent, t
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CATEGORY_STYLE, shapeFor } from "@/lib/canvas/styles";
+import { componentLook } from "@/lib/canvas/styles";
 import { cn } from "@/lib/utils";
 import { newComponentSize, newComponentSkeleton } from "@/lib/workspace/new-component";
 import { groupPalette, searchPalette, type PaletteEntry } from "@/lib/workspace/palette";
@@ -47,17 +47,27 @@ const REVEAL_MS = 200;
 /** Drag data naming the dragged component, read by the canvas drop handler below. */
 const COMPONENT_DRAG_TYPE = "application/x-sdl-component";
 
+/** A swatch's outline, as the component's shape has it on the canvas. */
+const SWATCH_OUTLINE = {
+  solid: "border",
+  bold: "border-2",
+  dashed: "border border-dashed",
+  dotted: "border border-dotted",
+} as const;
+
+/** The component as it looks on the canvas, in small: its fill, shape, corners and outline (see componentLook). */
 function Swatch({ component }: { component: PaletteComponent }) {
-  const ellipse = shapeFor(component.category) === "ellipse";
+  const look = componentLook(component.id);
   return (
     <span
       aria-hidden
       className={cn(
-        "grid size-5 shrink-0 place-items-center border border-[#1e1e1e]/70 text-[#1e1e1e] [&_svg]:size-3",
-        ellipse ? "rounded-full" : "rounded-[5px]",
+        "grid size-5 shrink-0 place-items-center border-[#1e1e1e]/70 text-[#1e1e1e] [&_svg]:size-3",
+        SWATCH_OUTLINE[look.outline],
+        look.shape === "ellipse" ? "rounded-full" : look.corners === "sharp" ? "rounded-[1px]" : "rounded-[5px]",
         DARK_CANVAS_FILTER,
       )}
-      style={{ backgroundColor: CATEGORY_STYLE[component.category].background }}
+      style={{ backgroundColor: look.backgroundColor }}
     >
       {component.icon}
     </span>

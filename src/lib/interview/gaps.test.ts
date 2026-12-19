@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttempt, finishAttempt, saveScene } from "@/lib/attempts/store";
 import { saveSettings } from "@/lib/settings";
 import { restoreSafeEnv } from "@/test/safe-env";
-import { GAP_QUESTION_MAX, GapsBusyError, GapsConflictError, findGaps } from "./gaps";
+import { GAP_QUESTION_MAX, GAP_QUESTION_SHOWN_MAX, GapsBusyError, GapsConflictError, findGaps, shownQuestion } from "./gaps";
 import { appendMessages } from "./store";
 
 const SLUG = "url-shortener";
@@ -57,7 +57,7 @@ async function drawnAttempt(): Promise<string> {
 const long = "Does your read-to-write assumption match what we agreed, and what does it do to your sizing estimate?";
 
 describe("findGaps", () => {
-  it("maps node names back to element ids, drops unknown ones, shortens long questions and keeps at most 4", async () => {
+  it("maps node names back to element ids, drops unknown ones, keeps longer questions whole and keeps at most 4", async () => {
     process.env.FAKE_STRUCTURED = JSON.stringify({
       markers: [
         { anchor: "N2", question: "  What happens   when this fails? " },
@@ -73,12 +73,9 @@ describe("findGaps", () => {
     expect(markers).toHaveLength(4);
     expect(markers[0]).toEqual({ anchorId: "api", question: "What happens when this fails?" });
     expect(markers[1]).toEqual({ anchorId: null, question: "How do links expire?" });
-    expect(markers[2].anchorId).toBeNull();
-    expect(markers[2].question.length).toBeLessThanOrEqual(GAP_QUESTION_MAX);
-    expect(markers[2].question.endsWith("…")).toBe(true);
-    expect(long.startsWith(markers[2].question.slice(0, -1))).toBe(true);
-    // Cut between words, not in the middle of one.
-    expect(markers[2].question).toBe("Does your read-to-write assumption match what we agreed, and what does it do to your…");
+    // Asked for at most 90 characters, a longer question (here 101) is still shown whole: never cut.
+    expect(long.length).toBeGreaterThan(GAP_QUESTION_MAX);
+    expect(markers[2]).toEqual({ anchorId: null, question: long });
     expect(markers[3]).toEqual({ anchorId: null, question: "What are the read and write rates?" });
 
     // A one-off call on the interviewer's model, in its own empty folder, the old note left out.
@@ -88,6 +85,19 @@ describe("findGaps", () => {
     expect(call.stdin).toContain("- N2 [Microservice] Shortener API");
     expect(call.stdin).toContain("- N3 [Cache] Redis");
     expect(call.stdin).not.toContain("An old question");
+  });
+
+  it("cuts a question past 160 characters at a word, with an ellipsis", async () => {
+    const rambling = `${"Where does a guest far from the primary write, and how long do they wait for the confirmation ".repeat(2).trim()}?`;
+    process.env.FAKE_STRUCTURED = JSON.stringify({ markers: [{ anchor: "N1", question: rambling }] });
+    const id = await drawnAttempt();
+    const [marker] = (await findGaps(SLUG, id)).markers;
+    expect(rambling.length).toBeGreaterThan(GAP_QUESTION_SHOWN_MAX);
+    expect(marker.question.length).toBeLessThanOrEqual(GAP_QUESTION_SHOWN_MAX);
+    expect(marker.question).toMatch(/\S…$/);
+    expect(rambling.startsWith(marker.question.slice(0, -1))).toBe(true);
+    // Cut between words, never in one.
+    expect(rambling.slice(marker.question.length - 1)).toMatch(/^[\s,;:]/);
   });
 
   it("puts the interview so far in the prompt", async () => {
@@ -135,5 +145,32 @@ describe("findGaps", () => {
     process.env.FAKE_STRUCTURED = JSON.stringify({ gaps: ["no markers here"] });
     const id = await drawnAttempt();
     await expect(findGaps(SLUG, id)).rejects.toThrow(/expected format/);
+  });
+});
+
+describe("shownQuestion", () => {
+  it("keeps a question up to 160 characters whole, on one line", () => {
+    const question = `${"x".repeat(70)} ${"y".repeat(89)}`;
+    expect(question.length).toBe(GAP_QUESTION_SHOWN_MAX);
+    expect(shownQuestion(question)).toBe(question);
+    expect(shownQuestion("  What happens\n when   it fails? ")).toBe("What happens when it fails?");
+  });
+
+  it("past 160 characters cuts after the last whole sentence when that keeps most of the room", () => {
+    const first = "You resolve to the nearest region, but there's one primary. Where do far-away guests write, and how long do they wait?";
+    const question = `${first} And what happens to their booking if that region fails in the middle of it?`;
+    expect(question.length).toBeGreaterThan(GAP_QUESTION_SHOWN_MAX);
+    expect(shownQuestion(question)).toBe(`${first} …`);
+  });
+
+  it("cuts at the last word when no sentence ends late enough, never inside a word", () => {
+    const question = `Short one? ${"word ".repeat(40).trim()}`;
+    const shown = shownQuestion(question);
+    expect(shown.length).toBeLessThanOrEqual(GAP_QUESTION_SHOWN_MAX);
+    expect(shown).toMatch(/ word…$/);
+  });
+
+  it("cuts a single overlong word where it must", () => {
+    expect(shownQuestion("x".repeat(400))).toBe(`${"x".repeat(GAP_QUESTION_SHOWN_MAX - 1)}…`);
   });
 });

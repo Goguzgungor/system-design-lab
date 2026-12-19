@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, expect, it } from "vitest";
 import {
+  MARKER_FONT_SIZE,
   MARKER_STYLE,
   bindMarkerArrows,
   designElements,
@@ -10,6 +11,7 @@ import {
   placeMarkers,
   removeMarkers,
 } from "./markers";
+import { LINE_HEIGHT, wrapText } from "./text";
 
 describe("isMarker", () => {
   const rect = { id: "m", type: "rectangle", customData: { sdlMarker: true } };
@@ -93,6 +95,21 @@ describe("placeMarkers", () => {
     expect(markerAnchors(out)).toEqual(new Map([[arrow.id, "api"]]));
     // The box remembers its shape too, for when its arrow is deleted.
     expect(note.customData).toEqual({ sdlMarker: true, anchorId: "api" });
+  });
+
+  it("shows a long question in full, wrapped into a taller note", () => {
+    const question =
+      "You resolve to the nearest region, but there's one primary. Where do far-away guests write, and how long do they wait for it?";
+    expect(question.length).toBeGreaterThan(90);
+    const [short] = boxes(placeMarkers([{ anchorId: null, question: "Where do the logs go?" }], [api]));
+    const [tall] = boxes(placeMarkers([{ anchorId: null, question }], [api]));
+    expect(tall.label.text).toBe(`? ${question}`);
+    expect(tall.width).toBe(short.width);
+    // Room for every wrapped line of the question (16 px Excalifont, 1.25 line height).
+    const lines = wrapText(`? ${question}`, MARKER_FONT_SIZE, tall.width - 24).text.split("\n").length;
+    expect(lines).toBeGreaterThanOrEqual(6);
+    expect(tall.height).toBeGreaterThanOrEqual(lines * MARKER_FONT_SIZE * LINE_HEIGHT + 10);
+    expect(tall.height).toBeGreaterThan(short.height);
   });
 
   it("puts it below when the right is taken, and never over a component's badge", () => {

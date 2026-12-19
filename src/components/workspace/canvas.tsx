@@ -1,12 +1,14 @@
 "use client";
 
 import "@excalidraw/excalidraw/index.css";
+import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState, ExcalidrawProps } from "@excalidraw/excalidraw/types";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ComponentBadges, type ComponentBadgesHandle } from "@/components/canvas/component-badges";
 import { useResolvedTheme } from "@/hooks/use-theme";
 import type { StoredScene } from "@/lib/attempts/types";
+import { createLabelEditWatch, fitLabelInShape } from "@/lib/canvas/label-fit";
 import { loadExcalidraw, type ExcalidrawModule } from "@/lib/canvas/load-excalidraw";
 import { useDprRepaint } from "@/lib/excalidraw/use-dpr-repaint";
 import { createEditorPhase } from "@/lib/workspace/editor-phase";
@@ -85,6 +87,16 @@ const Editor = dynamic(
 const LIBRARY_TAB = "library";
 
 /**
+ * Once the candidate has edited a component's label, widens the shape where a word of it would break
+ * between its letters (see fitLabelInShape), as its own undoable step.
+ */
+function fitEditedLabel(api: ExcalidrawImperativeAPI | null, shapeId: string): void {
+  if (!api || api.getAppState().viewModeEnabled) return;
+  const fitted = fitLabelInShape(api.getSceneElementsIncludingDeleted(), shapeId);
+  if (fitted) api.updateScene({ elements: fitted as ExcalidrawElement[], captureUpdate: "IMMEDIATELY" });
+}
+
+/**
  * The attempt's Excalidraw canvas. Opens the stored scene, follows the app theme, and reports the
  * saved part of the scene (see `toStoredScene`) whenever it changes. `readOnly` switches to Excalidraw's
  * view mode (pan and zoom only). Component shapes carry their badges (see ComponentBadges).
@@ -123,6 +135,8 @@ export function Canvas({
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const onSceneChangeRef = useRef(onSceneChange);
   const badgesRef = useRef<ComponentBadgesHandle>(null);
+  // Which component label is being edited, to fit its shape to it once the edit ends (see label-fit.ts).
+  const [labelWatch] = useState(createLabelEditWatch);
   // Excalidraw's own element, where the badges go (once the editor is ready).
   const [badgeHost, setBadgeHost] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -167,6 +181,8 @@ export function Canvas({
   const onChange = useCallback<NonNullable<ExcalidrawProps["onChange"]>>(
     (elements, appState, files) => {
       badgesRef.current?.update(elements, appState);
+      const edited = labelWatch(appState.editingTextElement, elements);
+      if (edited) queueMicrotask(() => fitEditedLabel(apiRef.current, edited));
       if (appState.openSidebar?.tab === LIBRARY_TAB) {
         queueMicrotask(() => apiRef.current?.updateScene({ appState: { openSidebar: null } }));
       }
@@ -186,7 +202,7 @@ export function Canvas({
       latestSceneRef.current = stored;
       onSceneChangeRef.current(stored);
     },
-    [phase],
+    [phase, labelWatch],
   );
 
   return (

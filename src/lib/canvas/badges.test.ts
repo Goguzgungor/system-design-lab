@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { COMPONENT_NAME_BY_ID, type ComponentId } from "@/lib/content/constants";
+import { COMPONENT_IDS, COMPONENT_NAME_BY_ID, type ComponentId } from "@/lib/content/constants";
+import { parseQuestion } from "@/lib/content/parse";
+import { COMPONENT_LABEL_FONT_SIZE, newComponentSize } from "@/lib/workspace/new-component";
 import {
   BADGE_SIZE,
   badgeBox,
@@ -10,8 +14,9 @@ import {
   withBadges,
 } from "./badges";
 import { COMPONENT_ICONS } from "./component-icons";
-import { componentSkeleton } from "./skeletons";
-import { CATEGORY_ACCENT, strokeFor } from "./styles";
+import { LABEL_FONT_SIZE, referenceSkeletons } from "./layout";
+import { CATEGORY_ACCENT, componentLook } from "./styles";
+import { LINE_HEIGHT, textWidth, wrapText } from "./text";
 
 const centreOf = (box: { x: number; y: number; size: number }) => ({ x: box.x + box.size / 2, y: box.y + box.size / 2 });
 
@@ -33,28 +38,68 @@ function shape(id: string, componentId: ComponentId | null, extra: Record<string
   };
 }
 
+/** Excalidraw's adaptive corner radius for a rounded rectangle (a quarter of its short side, at most 32). */
+const cornerRadius = (width: number, height: number) => Math.min(Math.min(width, height) / 4, 32);
+
+type Box = { minX: number; minY: number; maxX: number; maxY: number };
+
+/** Whether a circle and a box share some area. */
+const circleMeetsBox = (c: { x: number; y: number; r: number }, b: Box) =>
+  Math.hypot(Math.max(b.minX - c.x, 0, c.x - b.maxX), Math.max(b.minY - c.y, 0, c.y - b.maxY)) < c.r;
+
+/**
+ * The boxes of a shape's label lines, relative to the shape, centred in it as Excalidraw lays out bound
+ * text (centre aligned, middle), wrapped by `wrapText` to the label room less a little slack.
+ */
+function labelLines(type: string, size: { width: number; height: number }, text: string, fontSize: number): Box[] {
+  const room = type === "ellipse" ? Math.round((size.width / 2) * Math.SQRT2) - 10 : size.width - 10;
+  const lines = wrapText(text, fontSize, room - 4).text.split("\n");
+  const lineHeight = fontSize * LINE_HEIGHT;
+  const top = size.height / 2 - (lines.length * lineHeight) / 2;
+  return lines.map((line, i) => {
+    const width = textWidth(line, fontSize);
+    return {
+      minX: size.width / 2 - width / 2,
+      maxX: size.width / 2 + width / 2,
+      minY: top + i * lineHeight,
+      maxY: top + (i + 1) * lineHeight,
+    };
+  });
+}
+
 const decode = (dataURL: string) => atob(dataURL.slice(dataURL.indexOf(",") + 1));
 
 describe("badgeBox", () => {
-  it("straddles a rectangle's top edge near its left end", () => {
-    const box = badgeBox({ type: "rectangle", x: 0, y: 0, width: 180, height: 72 });
-    const centre = centreOf(box);
-    expect(box.size).toBe(BADGE_SIZE);
-    expect(centre.x).toBeGreaterThanOrEqual(0);
-    expect(centre.x).toBeLessThanOrEqual(40);
-    expect(Math.abs(centre.y)).toBeLessThanOrEqual(2);
+  it("is large enough to read at 50% zoom", () => {
+    expect(BADGE_SIZE).toBeGreaterThanOrEqual(36);
+    expect(BADGE_SIZE).toBeLessThanOrEqual(40);
+    expect(badgeBox({ type: "rectangle", x: 0, y: 0, width: 180, height: 72 }).size).toBe(BADGE_SIZE);
   });
 
-  it("sits on an ellipse's outline at its upper left", () => {
+  it("sits on a box's top-left corner, over a rounded corner's outline as well as a sharp one's", () => {
+    const centre = centreOf(badgeBox({ type: "rectangle", x: 10, y: 20, width: 180, height: 72 }));
+    expect(centre).toEqual({ x: 10, y: 20 });
+    // Where a rounded corner's arc turns is inside the badge, so the badge straddles the outline.
+    for (const [width, height] of [
+      [180, 72],
+      [140, 134],
+      [400, 300],
+    ]) {
+      const arc = cornerRadius(width, height) * (1 - Math.SQRT1_2);
+      expect(Math.hypot(arc, arc)).toBeLessThan(BADGE_SIZE / 2);
+    }
+  });
+
+  it("straddles an ellipse's outline at its upper left, mostly outside it", () => {
     const ellipse = { type: "ellipse", x: 10, y: 20, width: 180, height: 84 };
     const centre = centreOf(badgeBox(ellipse));
     const [cx, cy, a, b] = [10 + 90, 20 + 42, 90, 42];
     expect(centre.x).toBeLessThan(cx);
     expect(centre.y).toBeLessThan(cy);
-    // Distance from the badge's centre to the outline, along the ray from the ellipse's centre.
+    // Outside the outline, within the badge's radius of it (along the ray from the ellipse's centre).
     const k = Math.hypot((centre.x - cx) / a, (centre.y - cy) / b);
-    const offOutline = Math.hypot(centre.x - cx, centre.y - cy) * Math.abs(1 - 1 / k);
-    expect(offOutline).toBeLessThanOrEqual(2);
+    expect(k).toBeGreaterThan(1);
+    expect(Math.hypot(centre.x - cx, centre.y - cy) * (1 - 1 / k)).toBeLessThan(BADGE_SIZE / 2);
   });
 
   it("never covers the shape's centre, where its label is", () => {
@@ -69,6 +114,44 @@ describe("badgeBox", () => {
       }
     }
   });
+
+  it.each(COMPONENT_IDS)("keeps clear of the name of a %s added from the palette", (id) => {
+    const look = componentLook(id);
+    const size = newComponentSize({ id, name: COMPONENT_NAME_BY_ID[id] });
+    const box = badgeBox({ type: look.shape, x: 0, y: 0, ...size });
+    const circle = { ...centreOf(box), r: box.size / 2 };
+    for (const line of labelLines(look.shape, size, COMPONENT_NAME_BY_ID[id], COMPONENT_LABEL_FONT_SIZE)) {
+      expect(circleMeetsBox(circle, line), JSON.stringify(line)).toBe(false);
+    }
+  });
+
+  it("keeps clear of every label and every other shape in the reference diagrams, both ways round", () => {
+    const dir = path.resolve(import.meta.dirname, "../../../content/questions");
+    const files = fs.readdirSync(dir).filter((n) => n.endsWith(".md") && !n.startsWith("_"));
+    expect(files.length).toBeGreaterThanOrEqual(40);
+    type RefShape = { id: string; type: string; x: number; y: number; width: number; height: number; label: { text: string } };
+    for (const file of files) {
+      const parsed = parseQuestion(file, fs.readFileSync(path.join(dir, file), "utf8"));
+      if (!parsed.value) throw new Error(parsed.errors.join("; "));
+      for (const direction of ["LR", "TB"] as const) {
+        const skeletons = referenceSkeletons(parsed.value.graph, { direction }) as unknown as RefShape[];
+        const shapes = skeletons.filter((s) => s.type !== "arrow");
+        for (const shape of shapes) {
+          const box = badgeBox(shape);
+          const circle = { ...centreOf(box), r: box.size / 2 };
+          for (const line of labelLines(shape.type, shape, shape.label.text, LABEL_FONT_SIZE)) {
+            const at = { minX: line.minX + shape.x, maxX: line.maxX + shape.x, minY: line.minY + shape.y, maxY: line.maxY + shape.y };
+            expect(circleMeetsBox(circle, at), `${file} ${direction} ${shape.id}`).toBe(false);
+          }
+          for (const other of shapes) {
+            if (other === shape) continue;
+            const bounds = { minX: other.x, minY: other.y, maxX: other.x + other.width, maxY: other.y + other.height };
+            expect(circleMeetsBox(circle, bounds), `${file} ${direction} ${shape.id} over ${other.id}`).toBe(false);
+          }
+        }
+      }
+    }
+  });
 });
 
 describe("componentBadgeSvg", () => {
@@ -78,6 +161,12 @@ describe("componentBadgeSvg", () => {
     expect(svg).toContain(`width="${BADGE_SIZE}"`);
     for (const [, attrs] of COMPONENT_ICONS.dns.node) if (attrs.d) expect(svg).toContain(`d="${attrs.d}"`);
     expect(svg).toContain(CATEGORY_ACCENT.edge);
+  });
+
+  it("lets the icon fill most of the badge, so it still reads when the badge is small", () => {
+    const [, scale] = componentBadgeSvg("load-balancer", "light").match(/scale\(([\d.]+)\)/) ?? [];
+    // Lucide draws in a 24-unit box.
+    expect(24 * Number(scale)).toBeGreaterThanOrEqual(0.68 * BADGE_SIZE);
   });
 
   it("in dark mode uses the colours Excalidraw's dark filter turns the light badge into", () => {
@@ -204,23 +293,5 @@ describe("screenBadges", () => {
     const editing = { ...view, editingTextElement: { id: "a-label", containerId: "a" } };
     const placed = screenBadges([shape("a", "cache"), shape("b", "cache")], editing);
     expect(placed.map((b) => b.shapeId)).toEqual(["b"]);
-  });
-});
-
-describe("outlines", () => {
-  it("dashes Read Replica and makes Primary DB (Writes) bold", () => {
-    expect(strokeFor("read-replica")).toEqual({ strokeStyle: "dashed" });
-    expect(strokeFor("primary-db")).toEqual({ strokeWidth: 4 });
-    expect(strokeFor("sql-db")).toEqual({});
-    expect(strokeFor("cache")).toEqual({});
-  });
-
-  it("are applied wherever shapes are built", () => {
-    const at = { x: 0, y: 0 };
-    const of = (id: ComponentId) => componentSkeleton({ id, name: COMPONENT_NAME_BY_ID[id] }, at) as unknown as object;
-    expect(of("read-replica")).toMatchObject({ strokeStyle: "dashed" });
-    expect(of("primary-db")).toMatchObject({ strokeWidth: 4 });
-    expect(of("sql-db")).not.toHaveProperty("strokeStyle");
-    expect(of("sql-db")).not.toHaveProperty("strokeWidth");
   });
 });

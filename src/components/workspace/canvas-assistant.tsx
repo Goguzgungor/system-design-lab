@@ -1,23 +1,26 @@
 "use client";
 
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import type { ExcalidrawProps } from "@excalidraw/excalidraw/types";
+import type { ExcalidrawProps, NormalizedZoomValue } from "@excalidraw/excalidraw/types";
 import { CircleHelpIcon, EraserIcon, LayoutGridIcon, LoaderCircleIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { findGapsRequest } from "@/lib/api/gaps-client";
-import { graphElements } from "@/lib/canvas/extract";
+import type { Bounds } from "@/lib/canvas/geometry";
 import { bindMarkerArrows, markerAnchors, placeMarkers, removeMarkers } from "@/lib/canvas/markers";
 import { tidyScene } from "@/lib/canvas/tidy";
+import { nextNoteIndex, noteView, tidyView, type View, type Viewport } from "@/lib/canvas/view";
 import { gapsErrorMessage } from "@/lib/interview/gaps-view";
 import type { CanvasHandle } from "./canvas";
 
 /** Room Excalidraw's own UI takes at the top (toolbar) and bottom (zoom and undo) of the canvas. */
 const UI_INSET = { top: 64, bottom: 56, left: 0, right: 0 };
-/** Share of the room the drawing fills when the view is fitted to it. */
-const FIT_SHARE = 0.9;
+/** How long the view takes to move to a result. */
+const MOVE_MS = 280;
+/** How long the Find gaps toast stays, so "Next note" can be reached. */
+const NOTES_TOAST_MS = 15_000;
 /**
  * How the buttons fit the corner Excalidraw's toolbar (550px, in the middle of the top edge) leaves them,
  * by canvas width (px): with their labels from LABELS_FROM (the widest bar, "Looking for gaps…", is 233px),
@@ -37,41 +40,71 @@ const showsMarkers = (elements: readonly ExcalidrawElement[]) =>
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Excalidraw's own zoom limits. */
-const MIN_ZOOM = 0.1;
-
-/**
- * Fits the view to the elements with these ids, zoomed out only as far as they need and never in past
- * `maxZoom` (100% at most).
- */
-function fitView({ api, lib }: CanvasHandle, ids: ReadonlySet<string>, maxZoom = 1): void {
-  const shown = api.getSceneElements().filter((e) => ids.has(e.id));
-  if (!shown.length) return;
-  // Excalidraw rounds a fitted zoom down to a 10% step (30% where 38% fits): the zoom is worked out here
-  // and given to it as both its least and its most.
-  const [x1, y1, x2, y2] = lib.getCommonBounds(shown);
+/** The canvas and the room Excalidraw's UI leaves on it, for view.ts. */
+function viewportOf({ api }: CanvasHandle): Viewport {
   const { width, height } = api.getAppState();
-  const room = { width: width - UI_INSET.left - UI_INSET.right, height: height - UI_INSET.top - UI_INSET.bottom };
-  const fits = Math.min(room.width / Math.max(1, x2 - x1), room.height / Math.max(1, y2 - y1)) * FIT_SHARE;
-  const zoom = Math.max(MIN_ZOOM, Math.min(1, maxZoom, fits));
-  api.scrollToContent(shown, {
-    fitToViewport: true,
-    viewportZoomFactor: FIT_SHARE,
-    minZoom: zoom,
-    maxZoom: zoom,
-    canvasOffsets: UI_INSET,
-    animate: !reducedMotion(),
-  });
+  return { width, height, inset: UI_INSET };
 }
 
-/** Whether every one of `elements` shows in the current view (below the toolbar, above the footer). */
-function inView({ api }: CanvasHandle, elements: readonly ExcalidrawElement[]): boolean {
-  const { scrollX, scrollY, zoom, width, height } = api.getAppState();
-  const left = -scrollX;
-  const top = -scrollY + UI_INSET.top / zoom.value;
-  const right = -scrollX + width / zoom.value;
-  const bottom = -scrollY + (height - UI_INSET.bottom) / zoom.value;
-  return elements.every((e) => e.x >= left && e.y >= top && e.x + e.width <= right && e.y + e.height <= bottom);
+/** The bounds of the scene's live elements with these ids, or null when there are none. */
+function boundsOf({ api, lib }: CanvasHandle, ids: ReadonlySet<string>): Bounds | null {
+  const shown = api.getSceneElements().filter((e) => ids.has(e.id));
+  if (!shown.length) return null;
+  const [minX, minY, maxX, maxY] = lib.getCommonBounds(shown);
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Moves the view to `to`, briefly animated (the point in the middle of the room and the zoom glide
+ * together) unless motion is reduced. A view change: nothing to undo.
+ */
+function moveView(canvas: CanvasHandle, to: View): void {
+  const { api, lib } = canvas;
+  const set = ({ zoom, scrollX, scrollY }: View) =>
+    api.updateScene({
+      appState: { zoom: { value: zoom as NormalizedZoomValue }, scrollX, scrollY },
+      captureUpdate: lib.CaptureUpdateAction.NEVER,
+    });
+  if (reducedMotion()) {
+    set(to);
+    return;
+  }
+  const { inset, width, height } = viewportOf(canvas);
+  const middle = { x: (inset.left + width - inset.right) / 2, y: (inset.top + height - inset.bottom) / 2 };
+  const now = api.getAppState();
+  const from: View = { zoom: now.zoom.value, scrollX: now.scrollX, scrollY: now.scrollY };
+  // The scene point in the middle of the room, before and after.
+  const at = (v: View) => ({ x: middle.x / v.zoom - v.scrollX, y: middle.y / v.zoom - v.scrollY });
+  const [a, b] = [at(from), at(to)];
+  const start = performance.now();
+  const step = (time: number) => {
+    const t = Math.min(1, (time - start) / MOVE_MS);
+    const eased = 1 - (1 - t) ** 3;
+    const zoom = from.zoom + (to.zoom - from.zoom) * eased;
+    const point = { x: a.x + (b.x - a.x) * eased, y: a.y + (b.y - a.y) * eased };
+    set(t < 1 ? { zoom, scrollX: middle.x / zoom - point.x, scrollY: middle.y / zoom - point.y } : to);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/** The "?" notes' boxes on the canvas, in drawing order (the order Find gaps placed them). */
+const noteBoxes = (elements: readonly ExcalidrawElement[]) =>
+  elements.filter((e) => !e.isDeleted && e.customData?.sdlMarker === true && e.type === "rectangle");
+
+/**
+ * Shows one "?" note at a readable zoom (see noteView), with the shape it is about when both fit. Returns
+ * whether the note is still on the canvas.
+ */
+function showNote(canvas: CanvasHandle, noteId: string): boolean {
+  const live = canvas.api.getSceneElements();
+  const note = noteBoxes(live).find((e) => e.id === noteId);
+  if (!note) return false;
+  const anchorId = note.customData?.anchorId;
+  const anchor = typeof anchorId === "string" ? boundsOf(canvas, new Set([anchorId])) : null;
+  const box = { minX: note.x, minY: note.y, maxX: note.x + note.width, maxY: note.y + note.height };
+  moveView(canvas, noteView(box, viewportOf(canvas), canvas.api.getAppState().zoom.value, anchor));
+  return true;
 }
 
 /**
@@ -80,10 +113,12 @@ function inView({ api }: CanvasHandle, elements: readonly ExcalidrawElement[]): 
  * while the canvas is read-only or the attempt is finished.
  *
  * - Tidy up lays the diagram out (see tidyScene) as one undoable step and fits the view to the laid-out
- *   diagram and its notes (what it moved below them stays out of the way).
+ *   diagram and its notes (what it moved below them stays out of the way), never below 50%: a bigger
+ *   diagram shows from its top-left corner (see tidyView).
  * - Find gaps saves, asks the interviewer what the design is missing, and replaces the "?" notes on the
- *   canvas with the new ones, as one undoable step (see markers.ts). Its failures read in the candidate's
- *   terms (see gapsErrorMessage); the technical reason shows on the Settings page.
+ *   canvas with the new ones, as one undoable step (see markers.ts). The view then goes to the first note
+ *   at a readable zoom (see noteView), and the toast's "Next note" steps through the rest. Its failures
+ *   read in the candidate's terms (see gapsErrorMessage); the technical reason shows on the Settings page.
  */
 export function useCanvasAssistant({
   canvas,
@@ -128,7 +163,8 @@ export function useCanvasAssistant({
       return;
     }
     api.updateScene({ elements: next, captureUpdate: lib.CaptureUpdateAction.IMMEDIATELY });
-    fitView(canvas, new Set(tidied.focus));
+    const laidOut = boundsOf(canvas, new Set(tidied.focus));
+    if (laidOut) moveView(canvas, tidyView(laidOut, viewportOf(canvas)));
     toast.success("Tidied up — Ctrl/⌘ Z to undo");
   }, [canvas]);
 
@@ -166,17 +202,29 @@ export function useCanvasAssistant({
         toast.info("No gaps spotted");
         return;
       }
-      const shown = api.getSceneElements();
-      const added = shown.filter((e) => e.customData?.sdlMarker === true && e.type === "rectangle");
-      // Out of sight, the notes would go unnoticed: zoom out as far as needed (never in) to show them with
-      // the diagram they are about.
-      if (!inView(canvas, added)) {
-        const { nodes, edges } = graphElements(shown);
-        const ids = new Set([...nodes.map((n) => n.elementId), ...edges.map((e) => e.arrowId), ...added.map((e) => e.id)]);
-        fitView(canvas, ids, api.getAppState().zoom.value);
-      }
-      toast.success(found.length === 1 ? "Added 1 ? note" : `Added ${found.length} ? notes`, {
+      // The first note, at a zoom where it reads; "Next note" steps through the others, round and round.
+      const added = noteBoxes(api.getSceneElements()).map((e) => e.id);
+      let current = added[0];
+      if (current) showNote(canvas, current);
+      const stepNote = () => {
+        const live = noteBoxes(canvas.api.getSceneElements()).map((e) => e.id);
+        current = live[nextNoteIndex(live.indexOf(current), live.length)];
+        return current !== undefined && showNote(canvas, current);
+      };
+      const toastId = toast.success(found.length === 1 ? "Added 1 ? note" : `Added ${found.length} ? notes`, {
         description: "Questions to think about. Move or delete them as you like.",
+        duration: NOTES_TOAST_MS,
+        action:
+          added.length > 1
+            ? {
+                label: "Next note",
+                onClick: (event) => {
+                  // The toast stays for the next step; it goes once no note is left.
+                  event.preventDefault();
+                  if (!stepNote()) toast.dismiss(toastId);
+                },
+              }
+            : undefined,
       });
     } catch (err) {
       toast.error("Couldn't look for gaps", { description: gapsErrorMessage(err) });
