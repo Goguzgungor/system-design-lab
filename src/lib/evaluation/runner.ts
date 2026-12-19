@@ -283,7 +283,8 @@ async function runEvaluation(
         conversation: interview.length > 0,
         debrief: debrief.length > 0,
       }),
-      jsonSchema: evaluationJsonSchemaFor(keyPointIds),
+      // With an interview, each key point also says whether it came after the interviewer's prompt.
+      jsonSchema: evaluationJsonSchemaFor(keyPointIds, { conversation: interview.length > 0 }),
       model,
       cwd: await evaluatorCwd(env.dataDir),
       bin: env.bin,

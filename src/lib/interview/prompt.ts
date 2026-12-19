@@ -4,6 +4,7 @@ import { COMPONENT_NAME_BY_ID, QUESTION_SECTIONS, type QuestionSection } from "@
 import type { Question } from "@/lib/content/parse";
 import { formatDuration, isOverTimeLimit } from "@/lib/format";
 import { candidateBlock, neutraliseCandidateTags } from "@/lib/prompt/candidate-block";
+import { PROMPTED_RULES } from "@/lib/prompt/prompted";
 import type { ChatMessage } from "./types";
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -207,6 +208,19 @@ export interface DebriefTurnInput {
   messages: ChatMessage[];
 }
 
+/**
+ * How the debrief judges a challenge to an "after a prompt" mark: the evaluation's own definition. Only
+ * with an interview, where a point can have been prompted.
+ */
+function debriefPromptedRules(interview: ChatMessage[]): string[] {
+  if (!interview.length) return [];
+  return [
+    '- "After a prompt" on a key point of the evaluation means this, the same definition the evaluation grades with:',
+    ...PROMPTED_RULES.map((rule) => `  ${rule}`),
+    '  When the candidate shows that a point marked "after a prompt" was their own (they had it before you named it, or it answered generic probing), or that the evaluation held scope or facts you gave against them, that is a misreading: say so.',
+  ];
+}
+
 /** Stdin of one interviewer turn in the debrief after the evaluation. */
 export function buildDebriefTurnPrompt(input: DebriefTurnInput): string {
   const { question: q } = input;
@@ -245,6 +259,7 @@ export function buildDebriefTurnPrompt(input: DebriefTurnInput): string {
     "- What the candidate described in the interview (components, flows, mechanisms) is part of their design for every key point and every rubric dimension, high-level architecture included (its components and data flow count whether drawn or described), just as the evaluation is told to grade it. A gap or a lower score only because the diagram doesn't show something they described is a misreading: say so. Drawing everything they described is not interview craft, so a craft gap about it is a misreading too. The drawing matters only when it contradicts or misleads about what they described, and then only as a minor point.",
     "- When they argue that their alternative is valid, judge it on its merits for the stated requirements: concede when it is sound, and name the concrete scenario that breaks it when it is not.",
     "- New design ideas raised only in this debrief are not part of the design: they never make a gap covered. You can discuss them, but say they would not change the evaluation.",
+    ...debriefPromptedRules(input.interview),
     "- You cannot change the score yourself. When the candidate is right, you may tell them that re-evaluating with this discussion takes it into account.",
     SPEAKING,
   ].join("\n");

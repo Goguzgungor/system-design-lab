@@ -13,8 +13,10 @@ const norm = (s: string) =>
  * construction, so they are dropped from the dimension and recorded in `unbackedShortcomings`. A dimension
  * scored below 4 with no backed shortcoming left is recorded in `unexplainedScores`. Both are for debugging
  * the grader. A backed shortcoming whose key point the evaluation itself marked `covered` contradicts it:
- * it stays, and is recorded in `shortcomingsOnCoveredKeyPoints` (also for debugging). Dimensions without a
- * shortcomings list (saved before it existed) are left alone.
+ * it stays, and is recorded in `shortcomingsOnCoveredKeyPoints` (also for debugging), unless that key point
+ * came after the interviewer's prompt (`prompted`): it is covered, and holding its dimension below 4 is
+ * what a prompted point costs. Dimensions without a shortcomings list (saved before it existed) are left
+ * alone.
  */
 export function backShortcomings<T extends EvaluationOutput>(
   out: T,
@@ -30,7 +32,8 @@ export function backShortcomings<T extends EvaluationOutput>(
   const unbackedShortcomings: NonNullable<EvaluationOutput["unbackedShortcomings"]> = [];
   const unexplainedScores: NonNullable<EvaluationOutput["unexplainedScores"]> = [];
   const shortcomingsOnCoveredKeyPoints: NonNullable<EvaluationOutput["shortcomingsOnCoveredKeyPoints"]> = [];
-  const covered = new Set(out.keyPoints.filter((k) => k.status === "covered").map((k) => norm(k.id)));
+  // Covered, and the candidate's own: a shortcoming on it contradicts the assessment.
+  const covered = new Set(out.keyPoints.filter((k) => k.status === "covered" && !k.prompted).map((k) => norm(k.id)));
   const dimensions = out.dimensions.map((d) => {
     if (!d.shortcomings) return d;
     const shortcomings: Shortcoming[] = [];

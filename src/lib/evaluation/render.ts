@@ -6,6 +6,8 @@ import { DIMENSIONS, type EvaluationResult, type KeyPointStatus, type Shortcomin
 import { unreadableThreadNotes } from "./view";
 
 const STATUS_LABEL: Record<KeyPointStatus, string> = { covered: "Covered", partial: "Partial", missing: "Missing" };
+/** Beside the status of a key point the candidate addressed only after the interviewer named it. */
+const PROMPTED = "after a prompt";
 
 /** One table cell: a single line with pipes escaped. */
 const cell = (s: string) => s.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|").trim();
@@ -91,7 +93,7 @@ export function renderEvaluationMarkdown(r: EvaluationResult, question: Question
   );
   for (const kp of question.keyPoints) {
     const assessed = r.keyPoints.find((x) => x.id === kp.id);
-    const status = STATUS_LABEL[assessed?.status ?? "missing"];
+    const status = STATUS_LABEL[assessed?.status ?? "missing"] + (assessed?.prompted ? ` (${PROMPTED})` : "");
     const reason = assessed?.reason ?? "Not assessed by the evaluator.";
     const evidence = withEvidence
       ? ` ${evidenceCell(assessed ? shownEvidence(assessed, assessed.status === "missing") : null, notFound(r))} |`

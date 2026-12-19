@@ -62,6 +62,20 @@ describe("evaluationJsonSchemaFor", () => {
     expect(p.gaps.items.properties.evidence).not.toHaveProperty("minLength");
   });
 
+  it("asks whether each key point came after the interviewer's prompt only when there was a conversation", () => {
+    expect(p.keyPoints.items.properties).not.toHaveProperty("prompted");
+    const said = evaluationJsonSchemaFor(IDS, { conversation: true }).properties.keyPoints.items;
+    // After the status (judged as usual), before the reason that says so.
+    expect(said.required).toEqual(["id", "evidence", "status", "prompted", "reason"]);
+    const prompted = said.properties.prompted;
+    expect(prompted?.type).toBe("boolean");
+    expect(prompted?.description).toMatch(/named this specific missing thing or problem[^.]*addressed it only afterwards/);
+    expect(prompted?.description).toMatch(/generic probing/);
+    // The rest of the schema is the same either way.
+    const withoutKeyPoints = (props: object) => Object.entries(props).filter(([key]) => key !== "keyPoints");
+    expect(withoutKeyPoints(evaluationJsonSchemaFor(IDS, { conversation: true }).properties)).toEqual(withoutKeyPoints(p));
+  });
+
   it("ties every gap to a key point or to the rubric first, so anything else is beyond the bar", () => {
     expect(p.gaps.items.properties.keyPoint.enum).toEqual([...IDS, "general"]);
   });
@@ -174,6 +188,28 @@ describe("parseEvaluationOutput", () => {
     expect(out.keyPoints.map((k) => k.evidence)).toEqual(["[Cache] Redis", "GET /messages?after_seq=N", ""]);
     expect(out.gaps[0].evidence).toBe("single writer per conv");
     expect(out.beyondTheBar).toEqual([{ title: "joined_seq", detail: "Reference-only column." }]);
+  });
+
+  it("keeps whether a key point came after a prompt, never beside a missing status", () => {
+    const v = valid();
+    const out = parseEvaluationOutput(
+      {
+        ...v,
+        keyPoints: [
+          { ...v.keyPoints[0], prompted: true }, // b, partial
+          { ...v.keyPoints[1], prompted: true }, // c, missing: nothing was addressed, so nothing came after a prompt
+          { ...v.keyPoints[2], prompted: false }, // a, covered
+        ],
+      },
+      IDS,
+    );
+    expect(out.keyPoints.map((k) => [k.id, k.prompted])).toEqual([
+      ["a", false],
+      ["b", true],
+      ["c", false],
+    ]);
+    // Without a conversation the model is never asked: nothing is recorded.
+    expect(parseEvaluationOutput(valid(), IDS).keyPoints.every((k) => !("prompted" in k))).toBe(true);
   });
 
   it("keeps each gap's key point and each dimension's shortcomings with their basis", () => {
@@ -295,6 +331,15 @@ describe("stored file schemas", () => {
     expect(parsedOlder.data).not.toHaveProperty("beyondTheBar");
     expect(parsedOlder.data?.gaps[0]).not.toHaveProperty("keyPoint");
     expect(parsedOlder.data?.dimensions[0]).not.toHaveProperty("shortcomings");
+    expect(parsedOlder.data?.keyPoints[0]).not.toHaveProperty("prompted");
+
+    // A key point that came after the interviewer's prompt is read back as such.
+    const prompted = storedEvaluationSchema.parse({
+      ...saved,
+      keyPoints: saved.keyPoints.map((k, i) => ({ ...k, prompted: i === 0 })),
+    });
+    expect(prompted.keyPoints.map((k) => k.prompted)).toEqual([true, false, false]);
+    expect(storedEvaluationSchema.safeParse({ ...saved, keyPoints: [{ ...saved.keyPoints[0], prompted: "yes" }] }).success).toBe(false);
 
     const followUps = { sessionId: "s", followUps: [{ index: 0, question: "Q?" }] };
     expect(storedFollowUpsSchema.safeParse(followUps).success).toBe(true);

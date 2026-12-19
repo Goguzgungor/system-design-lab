@@ -83,6 +83,23 @@ describe("KeypointChecklist", () => {
     expect(html).toContain("links expire after a TTL");
   });
 
+  it("labels a key point the candidate addressed only after the interviewer's prompt, and no other", () => {
+    const html = render({
+      gradedInterview: true,
+      keyPoints: [
+        { id: "kp-a", status: "covered", prompted: true, reason: "Added once the interviewer asked about hot links." },
+        { id: "kp-b", status: "partial", prompted: false, reason: "Their own." },
+        // Saved before it was recorded.
+        { id: "kp-c", status: "covered", reason: "Drawn." },
+      ],
+    });
+    const labels = [...html.matchAll(/<span[^>]*data-prompted[^>]*>([^<]*)<\/span>/g)];
+    expect(labels.map((m) => m[1])).toEqual(["After a prompt"]);
+    // Beside the status it qualifies, with what it means for a pointer or a screen reader.
+    expect(html).toMatch(/data-status="covered"[^>]*>Covered<\/span><span[^>]*data-prompted/);
+    expect(labels[0][0]).toContain('title="Raised only after the interviewer pointed it out"');
+  });
+
   it("shows only the self-check without an evaluation", () => {
     const html = render();
     expect(html).not.toContain("data-status");

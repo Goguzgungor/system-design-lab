@@ -166,6 +166,27 @@ describe("renderEvaluationMarkdown with evidence", () => {
     expect(said).toContain("- **Single** (major): No replicas.\n  - You wrote: “one Postgres”");
   });
 
+  it("labels a key point the candidate addressed only after the interviewer's prompt", () => {
+    const prompted = renderEvaluationMarkdown(
+      {
+        ...result,
+        gradedInterview: true,
+        keyPoints: [
+          { id: "point-1", evidence: "an outbox table", verbatim: true, quotedFrom: "said", status: "covered", prompted: true, reason: "After the dual write was named." },
+          { id: "point-2", evidence: "hold for 10 min", verbatim: true, status: "partial", prompted: true, reason: "After the hold was asked about." },
+          { id: "point-3", evidence: "retries are idempotent", verbatim: true, status: "covered", prompted: false, reason: "Their own." },
+        ],
+      },
+      question,
+    );
+    expect(prompted).toMatch(/Point 1 \| \d \| Covered \(after a prompt\) \| You said: “an outbox table” \|/);
+    expect(prompted).toMatch(/Point 2 \| \d \| Partial \(after a prompt\) \| “hold for 10 min” \|/);
+    expect(prompted).toMatch(/Point 3 \| \d \| Covered \| “retries are idempotent” \|/);
+    expect(prompted.split("after a prompt").length - 1).toBe(2);
+    // Saved before it was recorded, or without a conversation: no label.
+    expect(md).not.toContain("after a prompt");
+  });
+
   it("says when a conversation thread couldn't be read for the evaluation, and nothing otherwise", () => {
     const unread = renderEvaluationMarkdown({ ...result, unreadableThreads: ["interview", "debrief"] }, question);
     expect(unread).toContain("> The interview conversation couldn't be read, so this evaluation didn't include it.");
